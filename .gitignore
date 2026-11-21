@@ -1,0 +1,27 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite-journal
+*.bak
+*.backup
+backups/
+
+# Private/imported financial data
+private-data/
+data/private/
+invoices/
+*.pdf
+*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
