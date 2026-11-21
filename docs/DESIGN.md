@@ -74,7 +74,9 @@ Denna kodleverans är avgränsad till ett fungerande lokalt bildflöde med synte
 
 **Verifierat paketprov:** wheel 0.4.0 byggdes och installerades separat. Alla **25 paketfiler** matchade källträdet byte för byte, både i wheel och installation. Det installerade DOM/HTTP-provet körde appens HTML/JS mot riktig Uvicorn, en ny temporär SQLite-databas och lokal Tesseract. De två syntetiska PNG-exemplen gav 3 000 kr respektive 2 000 kr; efter användargranskade datum och statusar visades totalt **5 000 kr inför 2030-11-24** med visningsdatum 2030-11-21. Provet omfattade rättning efter preview, ny preview och commit, exakt återuppladdning, ändrade bildbytes med explicit befintlig matchning utan dubbelfaktura, bildgallring efter commit/avbryt och rensad bild/OCR-vy vid utloggning. Filvalet anpassades till JSDOM:s FileList-begränsning; övrig formulärvalidering behölls. Detta är ett funktionellt DOM-prov, inte visuell mobilrendering. Testserver och temporär databas avvecklades efter provet.
 
-**Kvarvarande provgränser:** installation och prov av den nya funktionen i användarens VM återstår. Ingen faktisk renderad mobilwebbläsare har verifierats i utvecklingsmiljön. OCR-reglerna är generisk etikettläsning; varken faktisk SEB-layout eller faktisk Nordea-layout har provats. Ingen uppgift ges om bankapparnas skärmbildspolicy.
+**Kvarvarande provgränser:** installation och prov av den nya funktionen i användarens VM återstår. Ingen faktisk renderad mobilwebbläsare har verifierats i utvecklingsmiljön. OCR-reglerna är generisk etikettläsning; varken faktisk SEB-layout eller faktisk Nordea-layout har provats.
+
+**Insamlingsblockerare, rapporterad 2026-11-21:** skärmbilder går inte att ta i den provade mobilbanken. Bank, operativsystem och appversion är inte fastställda; fyndet är ingen generell uppgift om båda bankernas policy. Nästa prov gäller en läsbar bild från bankens officiella internetbank i webbläsaren, först på mobil och vid behov dator. Detta måste fungera innan bankavläsningen kan verifieras. Det befintliga PNG/JPEG-flödet kräver ingen mobilkälla. PDF är ett separat, ännu oimplementerat spår och ersätter inte bankens aktuella betalningsstatus. Se [insamling och belägg](MOBILE_IMPORT.md#insamling-verifiera-webbläsarvägen-först).
 
 De ursprungliga bankkriterierna ligger kvar: en befintlig ny e-faktura och en redan signerad framtida betalning ska kontrolleras lokalt i **vardera banken**, med belopp, status, datum, identiteter och listtäckning. Ett godkänt syntetiskt kodflöde gör inte de verkliga bankproven genomförda. Se [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna) och [ACCEPTANCE.md](ACCEPTANCE.md).
 
@@ -212,7 +214,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 
 | Etapp | Leverans | Faktisk status |
 |---|---|---|
-| 0: observation | Fältlista, saldotolkning, statusar och listtäckning för SEB och Nordea | Officiellt SEB-underlag finns; användarnas vyer, användbara skärmbilder och eventuella tillägg ej verifierade |
+| 0: observation | Fältlista, saldotolkning, statusar och listtäckning för SEB och Nordea | Mobilbankens skärmbildsväg blockerad i ett rapporterat prov; webbläsarvägen och verkliga fält behöver verifieras |
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
 | 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
 | 2: bankimport | SEB och Nordea: mobil bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt bildflöde implementerat i 0.4.0 med syntetisk verifiering; verkliga bankvyer och nytt lokalt funktionsprov återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md) |
@@ -223,7 +225,7 @@ Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea.
 
 Panelen i 0.3.0 är redan provad och godkänd av användaren i VM:n. Nästa driftsteg är att installera **0.4.0** och lokal Tesseract med svenska språkdata, därefter prova det nya bildflödet med de syntetiska exempelbilderna i en separat lokal demoplan. [Körguide](RUNNING.md#bildimport-i-paket-040) och [bilddemo med facit](DEMO.md#bildimport-med-påhittade-exempel) beskriver provet. Den tidigare panelacceptansen behöver inte göras om.
 
-För bankimporten är närmaste praktiska steg att lokalt prova användbara skärmbilder av **en befintlig ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea**. Kontrollera status, datum, identiteter och listtäckning enligt [mobilplanen](MOBILE_IMPORT.md). Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, råbilder och OCR-text stannar lokalt utanför Git och gallras enligt planen. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+För bankimporten är närmaste praktiska steg att kontrollera om **en befintlig fakturas detaljvy kan avbildas läsbart i internetbanken via webbläsaren**. Mobilappens blockerade skärmbildsväg ska inte vara krav för provet. När insamlingen fungerar kvarstår avläsning av en ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea, med status, datum, identiteter och listtäckning enligt [insamling och prov](MOBILE_IMPORT.md). Dokumentera bara fältnamn och allmän struktur; incheckade exempel ska vara helt syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
 
 ## Ändrat i v0.8
 

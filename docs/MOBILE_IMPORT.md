@@ -1,6 +1,16 @@
 # Mobil avläsning från SEB och Nordea
 
-Paket **0.4.0**, design 0.8. **Bildimport finns i panelen för SEB och Nordea**, med lokal OCR, redigerbar granskning och samma validerade import som JSON-flödet. Tolkningsreglerna läser generella etiketter; de är ännu inte provade mot bankernas verkliga mobilvyer. Att respektive bankapp tillåter användbara skärmbilder måste provas på den faktiska mobilen. Samlad verifieringsstatus finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Paket **0.4.0**, design 0.8. **Bildimport finns i panelen för SEB och Nordea**, med lokal OCR, redigerbar granskning och samma validerade import som JSON-flödet. Tolkningsreglerna läser generella etiketter; de är ännu inte provade mot bankernas verkliga vyer. **Skärmbildsvägen från mobilbanken är blockerad i ett rapporterat lokalt prov.** Samlad verifieringsstatus finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+
+## Insamling: verifiera webbläsarvägen först
+
+Vid lokalt prov 2026-11-21 rapporterades att skärmbilder inte går att ta i mobilbanken. Rapporten fastställer inte bank, operativsystem eller appversion. Fyndet gäller den provade miljön och ska inte generaliseras till alla SEB- eller Nordea-appar. Mobilappens skärmbilder ska därför inte längre vara en förutsättning för nästa skarpa prov.
+
+Nästa avgränsade prov är att öppna en befintlig fakturas detaljvy i bankens officiella internetbank via mobilens vanliga webbläsare och kontrollera om en läsbar skärmbild går att ta där. SEB beskriver sin internetbank som anpassad för mobil, surfplatta och dator; Nordea anger stöd för webbläsare på både iOS och Android. Det belägger webbåtkomst, inte fungerande skärmbilder i den aktuella miljön. Vid behov provas internetbanken på dator. Först när en användbar bankvy kan samlas in återupptas avläsningsprovet. [SEB:s beskrivning](https://seb.se/juridik-och-sakerhet/tillganglighet/tillganglighetsredogorelse-for-internetbanken-privat), [Nordeas tekniska förutsättningar](https://www.nordea.se/privat/produkter/mobilbank-internetbank/internetbanken.html), kontrollerade 2026-11-21.
+
+Bildflödet i 0.4.0 accepterar PNG/JPEG oavsett om bilden kommer från mobil eller dator. En vanlig skärmbild av en bankvy i webbläsaren kräver därför ingen ny transportkod; bildens läslighet och tolkning behöver fortfarande verifieras. Bankinloggning och verkliga underlag stannar hos användaren.
+
+Faktura-PDF är en möjlig separat källa: SEB beskriver sparande som PDF, och Nordea beskriver att **Visa faktura** i nätbanken öppnar den bifogade fakturan som PDF. **PDF-import är inte implementerad i 0.4.0.** En faktura visar inte i sig om bankens uppdrag just nu är osignerat, signerat, misslyckat eller bokfört. Ett framtida PDF-flöde behöver skilja fakturadokument (`issuer_document`) från bankens aktuella statusvy (`bank_ui`); att bara konvertera fakturan till PNG löser inte denna skillnad. Saldo och kommande autogirodragningar behöver också egna observationer. [SEB e-faktura](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/e-faktura), [Nordea e-faktura](https://www.nordea.se/privat/kundservice/fragor-svar-efaktura.html), kontrollerade 2026-11-21.
 
 ## Flöde och avgränsning
 
@@ -48,7 +58,7 @@ Bildpanelen har två nedladdningsbara exempel: `seb-invoice.png` och `nordea-pay
 
 ## Minsta lokala prov för båda bankerna
 
-De ursprungliga bankproven kvarstår: prova en befintlig ny e-faktura och ett redan signerat framtida uppdrag i **vardera bankens faktiska mobilvy**. Kontrollera skärmbildsmöjlighet, läslighet, belopp, status, datumens betydelse, källperson och konto samt om stabila ID:n finns. Autogiro kontrolleras separat. Verkliga underlag och jämförelser stannar lokalt.
+De ursprungliga bankproven kvarstår: prova en befintlig ny e-faktura och ett redan signerat framtida uppdrag i **vardera bankens faktiska vy**, via en insamlingsväg som först visats fungera. Den rapporterade mobilblockeringen gör att webbläsarvägen provas före fler importförsök. Kontrollera läslighet, belopp, status, datumens betydelse, källperson och konto samt om stabila ID:n finns. Autogiro kontrolleras separat. Verkliga underlag och jämförelser stannar lokalt.
 
 Bankstödet är verifierat först när:
 
