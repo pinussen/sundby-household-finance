@@ -56,6 +56,14 @@ Använd publiceringslämplig Git-identitet och `noreply` för nya commits. En ä
 
 De två befintliga committernas filträd granskades: endast dokumentation och `.gitignore` fanns. Ingen verklig bankexport, kontonummerfil, faktura eller autentiseringshemlighet identifierades i de granskade texterna. Exempelbeloppen är syntetiska. Detta är en avgränsad innehållsgranskning, inte en garanti för alla framtida ändringar.
 
-**Öppet inför publicering:** båda tidigare commits innehåller personlig e-post i author-/committermetadata. Adresserna återges inte här. Uppdaterad Git-identitet tar inte bort dem från historiken. Historiken behöver därför saneras eller en granskad ren publiceringshistorik skapas innan repot kan göras publikt. Ingen historikomskrivning, global kontoändring eller publicering ingår i den här uppdateringen.
+### Auktoriserad metadata-sanering 2026-11-21
+
+Efter användarens uttryckliga godkännande skrevs den dåvarande linjära kedjan om. De tre historiska versionerna behåller respektive filträd, commitmeddelande och datum. Author och committer använder nu offentlig repoidentitet med GitHub `noreply`; föräldralänkarna pekar på de omskrivna versionerna. Ett efterföljande dokumentationscommit uppdaterar denna status och miljöplanen.
+
+Inga gamla e-postadresser eller länkar till gamla commitobjekt återges i dokumentationen. Endast `main` fanns som gren och inga taggar eller pull requests hade identifierats före omskrivningen. Referensen uppdaterades med kontroll av förväntat gammalt SHA. Repot förblir privat och inga globala Git-/kontoinställningar ändras.
+
+**Saneringens gräns:** detta sanerar den aktiva historiken. GitHub beskriver att äldre objekt kan finnas kvar via ursprungliga SHA, cache, forks, pull requests och kloner efter en omskrivning. Ingen garanti om radering ur GitHubs lagring ges. Sådana rester måste hanteras separat före publicering, exempelvis genom verifierad rensning eller en separat granskad publiceringsrepository. [GitHubs dokumentation om borttagning ur historik](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+
+Fortsatt utveckling ska använda en ny klon. Äldre kloner ska inte mergeas/pushas tillbaka; behåll eventuella oincheckade ändringar privat och flytta bara granskade filändringar till den nya klonen.
 
 När publicering blir aktuell omfattar granskningen alla dåvarande grenar/taggar och nåbar historik, borttagna filer, commitmeddelanden, metadata samt eventuella issues, releases och CI-artifakter. Ett rent aktuellt filträd räcker inte ensamt.

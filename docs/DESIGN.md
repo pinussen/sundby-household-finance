@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.3**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
+Designversion **0.4**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -10,11 +10,11 @@ Vardagsfrågorna är: Vilka räkningar finns? Vilka väntar på godkännande? Vi
 
 Den gemensamma överblicken är skild från personlig bankbehörighet. En delad panel ger ingen åtkomst till den andres bankinloggning och kan inte fortsätta hämta personliga fakturor om ingen längre har behörig åtkomst till dem. Lösningen ersätter därför inte hushållets separata kontinuitetsplan.
 
-**Fast krav från v0.3:** källkoden ska kunna publiceras senare. Alla verkliga hushålls- och installationsuppgifter hanteras i VM:en utanför Git-checkouten. Endast helt syntetiska exempel får finnas i repot. Se [PRIVACY.md](PRIVACY.md) för dataplacering, kontoidentifiering och kvarvarande historikfynd.
+**Fast krav från v0.3:** källkoden ska kunna publiceras senare. Alla verkliga hushålls- och installationsuppgifter hanteras i VM:en utanför Git-checkouten. Endast helt syntetiska exempel får finnas i repot. Se [PRIVACY.md](PRIVACY.md) för dataplacering, kontoidentifiering och saneringsstatus.
 
 ## 2. Leveranskontrakt och projektstatus
 
-Den aktuella beställningen är fortsatt analys och dokumentation i det privata repot. Denna uppdatering specificerar första versionen; den startar ingen bankintegration, betalning eller driftsättning.
+Denna etapp omfattar design, användargodkänd sanering av historiska författaruppgifter och en konkret miljöplan. Den startar ingen bankintegration, betalning eller driftsättning. Nästa kodleverans kan utvecklas med syntetiska data samtidigt som en VM/container förbereds, enligt [DEPLOYMENT.md](DEPLOYMENT.md).
 
 | Kriterium för denna analys | Status och belägg |
 |---|---|
@@ -151,7 +151,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 
 ## 8. Teknisk grund
 
-- Liten självhostad tjänst i LXC/VM på Proxmox. FastAPI, SQLite med migrationer och en enkel mobilanpassad frontend är arbetsförslaget; inga versioner eller hårdvarubehov är låsta utan prov.
+- Liten självhostad tjänst i LXC/VM på Proxmox. FastAPI, SQLite med migrationer och en enkel mobilanpassad frontend är arbetsförslaget. Rekommenderad startprofil är en oprivilegierad Debian 13 LXC med 2 vCPU, 2 GiB RAM och 16 GiB disk; värdena är planeringsförslag, inte uppmätta minimikrav. Se [miljöplanen](DEPLOYMENT.md).
 - Två personliga panelkonton. Befintlig lokal SSO används om den finns och passar; annars lokal autentisering. TLS och LAN/VPN-åtkomst. Rättigheter kontrolleras på servern, inte från importens påstådda hushålls-ID.
 - Läs-API: `/api/overview`, `/api/invoices`, `/api/events`, `/api/forecast?days=30`. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken.
 - Browserdelen läser bara tillåtna synliga fält efter användarens egen inloggning. Första transporten är en granskad JSON-fil; direkt lokal synk följer efter ett lyckat prov. Se [importarkitekturen](IMPORT_CONTRACT.md).
@@ -170,7 +170,15 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Närmaste praktiska steg: observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, även maskerade, stannar lokalt. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+Nästa avgränsade kodsteg är syntetisk JSON-import, lokal datamodell, prognos och enkel översikt. Miljön förbereds parallellt; se [DEPLOYMENT.md](DEPLOYMENT.md). Implementation är ännu inte påbörjad.
+
+För bankadaptern är närmaste praktiska steg att observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, även maskerade, stannar lokalt. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.4
+
+- Sanerat författar-/committermetadata i aktiv historik efter uttryckligt godkännande; historiska filträd bevarade.
+- Dokumenterat gränsen mot äldre GitHub-objekt och kloner före framtida publicering.
+- Specificerat en liten driftprofil och nästa kodleverans som kan utvecklas parallellt med miljön.
 
 ## Ändrat i v0.3
 

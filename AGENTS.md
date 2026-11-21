@@ -12,6 +12,7 @@ Treat every tracked file, commit message, issue, build log and artifact as poten
 - Review the exact staged diff before committing. `.gitignore` does not inspect contents or remove previously tracked data. Never force-add runtime data.
 - New commits must use a reviewed public author name and a GitHub `noreply` address for both author and committer. Set identity only for this repository/operation; do not alter global Git or account settings. If the write mechanism cannot set suitable identity, use a supported mechanism that can.
 - Before any public release, review reachable history, commit metadata and any repository artifacts as well as current files. Record a finding without reproducing its private value. Do not publish as part of routine development.
+- The active history was rewritten to remove private author metadata on 2026-11-21. Use a fresh clone of the current history for new work; do not merge or push old history back. Preserve any local uncommitted work separately and transfer only reviewed file changes.
 
 ## Current project scope
 
