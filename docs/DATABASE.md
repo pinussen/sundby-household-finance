@@ -1,0 +1,86 @@
+# Databasval och den första kodgrunden
+
+2026-11-21. Användaren väljer databas vid installation. Samma modeller, transaktionsgräns och migrationskedja används för båda alternativen.
+
+| Val | Lagring | Praktisk innebörd |
+|---|---|---|
+| SQLite, standard | En fil på appens lokala disk i den privata datakatalogen | Ingen separat databastjänst behövs. Databasfil och eventuella sidofiler hör till installationens privata driftdata. |
+| PostgreSQL | En egen databas i en vald PostgreSQL-server, lokalt eller separat | Appen använder en särskild databasroll. Anslutning, behörigheter och databasbackup ordnas i den privata installationen. |
+
+**Ingen automatisk reservdatabas:** om den valda PostgreSQL-servern inte går att nå avbryts operationen med ett neutralt fel. Appen får inte visa en ny tom SQLite-databas som om ekonomin hade försvunnit.
+
+**Att ändra anslutningen flyttar inte tidigare data.** Schema-migrationerna uppgraderar tabellerna i den valda databasen. Ett verktyg för flytt mellan SQLite och PostgreSQL ingår ännu inte; en sådan flytt kräver separat export, import och avstämning innan den gamla kopian tas ur bruk.
+
+## Implementerat nu
+
+- Python 3.12+, SQLAlchemy 2.0, Alembic och valfri PostgreSQL-drivrutin psycopg.
+- `Account`: internt ID, privat kontoalias, banketikett och SEK som valuta.
+- `BalanceSnapshot`: saldotyp, belopp i heltalsören, konto samt separata observations- och effektiva tidpunkter.
+- En gemensam transaktion som antingen sparas helt eller rullas tillbaka. Främmande nycklar aktiveras även i SQLite.
+- Explicit schema-uppgradering. Att skapa en anslutning ändrar inte tabellschemat.
+- Avvisning av flyttalsbelopp, belopp utanför 64-bitars heltal, tidsstämplar utan tidszon och ogiltiga textlängder. Tidpunkter normaliseras till UTC och läses tillbaka med tidszon; framtida bankdatum behandlas separat.
+- Privat konfiguration, kontroll av lokala sökvägar och neutrala fel från CLI/databasskiktets publika operationer.
+
+Detta är en databasgrund. Fakturor, betalningsmodell, importgranskning, prognos, webbgränssnitt och personlig inloggning är ännu inte implementerade. `Account` är ännu inte en behörighetsmodell; inga HTTP-portar eller läs-API:er öppnas av paketet.
+
+Modellerna finns i `src/household_finance/models.py`, transaktionsgränsen i `database.py` och paketerade schema-migrationer i `alembic/`. Högre applikationslogik ska använda samma modeller och `Database.session()` oavsett motor. SQLite-specifik transaktionsinställning och PostgreSQL-drivrutin hålls i databasskiktet. Nya tabelländringar ska läggas i Alembic-kedjan och verifieras på båda motorerna; SQLite kan behöva Alembics batch-migrationer.
+
+## Privat konfiguration
+
+Paketet läser processens miljövariabler. Det laddar inte automatiskt en `.env`-fil från checkouten. [`.env.example`](../.env.example) innehåller bara en mall; verkliga värden placeras utanför repot, exempelvis i en privat tjänstekonfiguration.
+
+| Variabel | Användning |
+|---|---|
+| `HOUSEHOLD_FINANCE_DATA_DIR` | Absolut privat katalog. Standard `/var/lib/household-finance`. |
+| `HOUSEHOLD_FINANCE_DATABASE_URL` | Valfri anslutningssträng. Utelämnad ger SQLite i `finance.sqlite3` under datakatalogen. |
+| `HOUSEHOLD_FINANCE_DATABASE_URL_FILE` | Alternativ till URL-variabeln: absolut sökväg till en privat fil som innehåller URL:en. Båda alternativen samtidigt avvisas. |
+| `HOUSEHOLD_FINANCE_CODE_DIR` | Extra kodcheckout att skydda, särskilt om paketet installeras som wheel på annan plats. Själva paketets kodplacering skyddas också. |
+
+`postgresql://` normaliseras till `postgresql+psycopg://`. En uttrycklig databas och användare krävs. Databasvalet blir aldrig ett redigerbart fält i den framtida webbvyn och en importfil får inte ändra anslutningen.
+
+Lokala datakataloger ska ägas av tjänsteanvändaren och vara privata, normalt `0700`. URL-fil och SQLite-fil ska ägas av samma användare, sakna grupp-/övrig åtkomst och inte vara hårdlänkade; normalt `0600`. Befintliga för breda rättigheter ändras inte tyst. Absoluta, upplösta sökvägar används: data inne i kodträdet, även via symbolisk länk, avvisas. SQLite-filen måste ligga under vald datakatalog. Koden använder ingen minnesdatabas för drift.
+
+Kontrollerna gäller de vägar som den nuvarande kodgrunden använder. Import-, logg- och backupfunktioner ska få motsvarande kontroll när de implementeras. De ersätter inte filsystembehörigheter eller skydd mot serveradministratörer. Se [PRIVACY.md](PRIVACY.md).
+
+## Köra kodgrunden
+
+Använd ett virtuellt Python-miljöpaket med Python 3.12 eller senare. Från checkouten installeras lokal variant med `python -m pip install .`, eller båda drivrutinerna med `python -m pip install '.[postgres]'`. Privata inställningar förs in i processmiljön av installationen; lägg inte verkliga anslutningssträngar i kommandoradsargument eller Git.
+
+De två administrativa kommandona är:
+
+```sh
+household-finance db-upgrade
+household-finance db-check
+```
+
+`db-upgrade` skapar/uppgraderar schemat i den valda databasen och är säkert att köra igen. `db-check` provar enbart anslutningen; det är inget besked att app, import eller datainnehåll är färdigt. Kommandona skriver en neutral resultatkod och exitstatus, aldrig saldo, URL eller SQL-fel med radinnehåll. Databasschemat ska inte uppgraderas samtidigt av flera processer.
+
+I PostgreSQL ska databas och behörigheter skapas av databasadministratören i förväg. Schema-uppgraderingen behöver rätt att skapa/ändra tabeller; den kommande appens vanliga roll ska bara få de läs-/skrivrättigheter som den behöver. Appen skapar inga serverroller. Extern server nås över privat nät med verifierad TLS enligt installationens certifikat. Server, port, roller, lösenord och certifikatuppgifter dokumenteras lokalt.
+
+PostgreSQL:s databasfiler och databasbackup finns där PostgreSQL körs; backup av enbart app-VM:n räcker inte. Lokala importer, eventuell framtida dokumentlagring och anslutningshemligheter behöver också en återställningsplan. Backup och återläsning i den verkliga miljön återstår att verifiera före verkliga ekonomidata.
+
+## Verifiering
+
+En gemensam testsvit körs mot en riktig SQLite-fil och en tillfällig PostgreSQL-server med en separat roll utan superuser-, create-role- eller create-database-rättigheter. Testharnessen tar inte emot en extern databas-URL. Den startar endast ett tillfälligt kluster på loopback, skapar syntetiska testdatabaser och stänger/raderar testklustret efteråt.
+
+Installera testberoenden med `python -m pip install '.[postgres,test]'` och tillhandahåll PostgreSQL:s `initdb` och `pg_ctl` på `PATH` eller i `HOUSEHOLD_FINANCE_TEST_PG_BIN`. Kör som en vanlig användare:
+
+```sh
+python -m pytest --require-postgres -q
+```
+
+Flaggan gör saknad PostgreSQL till ett misslyckat testkrav. Utan flaggan kan PostgreSQL-fallen markeras som överhoppade; en sådan körning bevisar bara de faktiskt körda fallen. Testharnessen kan också använda binärer från ett separat installerat `pgserver`-paket; det är ett valfritt lokalt testhjälpmedel och inget driftberoende.
+
+**Verifierat 2026-11-21:** 62 tester passerade utan överhoppade fall: 23 gemensamma databasfall per motor samt 16 konfigurations-/CLI-fall. Testmiljön använde Python 3.12.14, SQLite 3.53.1, PostgreSQL 16.2, SQLAlchemy 2.0.58, Alembic 1.20.1 och psycopg 3.3.9. PostgreSQL-binärerna kom från ett tillfälligt testverktyg; detta är en redovisning av testversionen, inte en rekommenderad serverpatchnivå. Installationens befintliga PostgreSQL har inte kontaktats eller verifierats.
+
+Paketet byggdes också som wheel och installerades i en separat Pythonmiljö utanför checkouten. Den installationen kunde migrera en tom SQLite-databas, upprepa uppgraderingen, kontrollera anslutningen och spara/läsa tillbaka ett syntetiskt konto. De nödvändiga migrationsfilerna följer alltså med det installerbara paketet.
+
+Fallen täcker migration från tom databas och återkörning, sparning och återläsning efter ny anslutning, stora/negativa heltalsbelopp, UTC, främmande nycklar, unika alias, validering, rollback, dolda feluppgifter samt konfigurationens datagräns. Detta är verifiering av databasskiktet, inte av de ännu ej byggda [panelacceptansfallen](ACCEPTANCE.md).
+
+## Tekniska källor
+
+- [SQLAlchemy: SQLite-transaktioner och främmande nycklar](https://docs.sqlalchemy.org/en/20/dialects/sqlite.html).
+- [SQLAlchemy: portabla datatyper och UTC-hantering](https://docs.sqlalchemy.org/en/20/core/custom_types.html).
+- [Alembic: batch-migrationer för SQLite och andra databaser](https://alembic.sqlalchemy.org/en/latest/batch.html).
+- [PostgreSQL: verifierad TLS](https://www.postgresql.org/docs/current/libpq-ssl.html).
+- [PostgreSQL: backup och återställning](https://www.postgresql.org/docs/current/backup.html).

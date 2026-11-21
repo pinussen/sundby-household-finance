@@ -1,59 +1,74 @@
-# Ekonomikontroll – första driftmiljön och nästa kodleverans
+# Ekonomikontroll – driftmiljö och nästa kodleverans
 
-2026-11-21. Planeringsunderlag; ingen VM/container eller applikation har skapats i detta steg. Alla namn och sökvägar nedan är generiska. Installationens verkliga adresser och uppgifter dokumenteras lokalt, inte i repot.
+2026-11-21. Generisk driftplan, uppdaterad för VM och valbar databas. Installationens verkliga värdnamn, VM-nummer, adresser, konton och hemligheter dokumenteras privat. Första databasgrunden är byggd och verifierad med syntetiska data; ingen körbar webbpanel har driftsatts av detta kodsteg.
 
-## Rekommenderad startprofil
+## En liten VM som grund
 
-En **oprivilegierad LXC med Debian 13** är förstahandsförslaget för den lilla FastAPI-/SQLite-tjänsten. Debian 13 är aktuell stable enligt [Debians versionsöversikt](https://www.debian.org/releases/), kontrollerad 2026-11-21.
+Ubuntu Server 24.04 LTS är den valda generiska basen. Följande är en startprofil, inte uppmätta minimikrav eller identifierande uppgifter om en viss installation.
 
-| Parameter | Startförslag |
+| Parameter | Startprofil |
 |---|---|
-| Typ | Oprivilegierad LXC i Proxmox |
-| Operativsystem | Debian 13, uppdaterad |
+| Typ | VM med separat operativsystemskärna |
+| Operativsystem | Ubuntu Server 24.04 LTS, uppdaterad |
 | CPU | 2 vCPU |
-| Minne | 2 GiB RAM |
-| Disk | 16 GiB på Proxmox-hanterad lagring |
-| Nät | Privat LAN; fjärråtkomst via befintlig VPN |
-| Tjänst | FastAPI/Uvicorn under systemd och separat tjänsteanvändare |
-| Databas | SQLite på gästens lokala disk |
-| HTTPS | Lokal reverse proxy, exempelvis Caddy |
+| Minne | 4 GiB RAM |
+| Disk | 24 GiB |
+| Nät | Privat nät; fjärråtkomst väljs som separat åtkomststeg |
+| Python | 3.12 |
+| Planerad webbtjänst | FastAPI/Uvicorn under systemd med separat tjänsteanvändare |
+| Databas | Lokal SQLite eller separat privat PostgreSQL |
+| Planerad HTTPS | Privat adress och reverse proxy, exempelvis Caddy |
 
-Resurserna är våra startvärden, inte uppmätta minimikrav. En liten VM med samma CPU/minne och exempelvis 20 GiB disk är ett alternativ om separat kärna prioriteras. Proxmox dokumenterar att LXC delar värdens kärna och att oprivilegierade containrar använder UID-mappning; en full VM ger starkare isolering. [Proxmox officiella containerdokumentation](https://github.com/proxmox/pve-docs/blob/master/pct.adoc).
+En VM passar den planerade tjänsten. Det finns inget krav på Docker, GPU, bankwebbläsare eller en AI-modell i gästen. Bankavläsningen ska ske i användarens egen webbläsare. Värdmiljöns administratörer ingår fortfarande i förtroendegränsen.
 
-Appen körs direkt som tjänst i första förslaget. Det finns inget krav på Docker, GPU, bankwebbläsare eller en AI-modell i gästen. Bankavläsningen sker i användarens egen webbläsare. Containerfunktioner som nesting eller extra värdmonteringar aktiveras bara om ett konkret behov senare visas.
+## Databasvalet
+
+**SQLite** är det enkla lokala valet: en databasfil under den privata datakatalogen. **PostgreSQL** använder en databas på den server installatören väljer. Datamodell, migrationskedja och applikationslogik ska vara gemensamma. Konfiguration, aktuellt kodstöd och tester beskrivs i [DATABASE.md](DATABASE.md).
+
+Ange lokal datakatalog med `HOUSEHOLD_FINANCE_DATA_DIR`. Utan separat anslutningsinställning används SQLite-filen `finance.sqlite3` där. För PostgreSQL anges `HOUSEHOLD_FINANCE_DATABASE_URL`, eller `HOUSEHOLD_FINANCE_DATABASE_URL_FILE` som pekar på en privat anslutningsfil utanför checkouten. Faktiska anslutningssträngar hör inte hemma i repot.
+
+Appen ska stanna med ett tydligt fel om den valda databasen inte kan användas. Den får inte tyst börja spara i en annan databas. **Att ändra anslutningsinställningen flyttar inte tidigare data.** Verktyg för överföring mellan SQLite och PostgreSQL ingår inte i första kodsteget.
+
+För separat PostgreSQL ska driftsättningen ge appen en egen databas och begränsad applikationsroll. Migrationer körs uttryckligen med rätt behörighet. Databasanslutningen ska gå över privat nät och verifierad TLS; webbläsarna behöver ingen direkt databasåtkomst. Detta är driftsättningskrav, inte en uppgift om att någon server eller brandvägg redan har ändrats. [PostgreSQLs TLS-dokumentation](https://www.postgresql.org/docs/current/ssl-tcp.html).
 
 ## Koden och driftdata
 
-| Funktion | Generisk sökväg |
+| Funktion | Generisk plats |
 |---|---|
 | Kodcheckout | `/opt/household-finance/app/` |
-| Privat konfiguration | `/etc/household-finance/` |
-| Databas, importer och dokument | `/var/lib/household-finance/` |
+| Privat konfiguration och anslutningshemligheter | `/etc/household-finance/` |
+| Lokal SQLite, importer och dokument | `/var/lib/household-finance/` |
+| PostgreSQL-rader, om det alternativet väljs | Privat lagring på vald databasserver |
 | Driftloggar | `/var/log/household-finance/` eller lokal journal |
 
-Följ [PRIVACY.md](PRIVACY.md): verkliga data får aldrig hamna i checkouten, oavsett om gästen är VM eller LXC. Det kräver separata kataloger, inte nödvändigtvis en separat fysisk disk.
+Följ [PRIVACY.md](PRIVACY.md): verkliga data får aldrig hamna i checkouten. Privata filer behöver egna kataloger och rättigheter. En separat databasserver ändrar var databasraderna finns, men inte gränsen mot Git.
 
-Lägg första datakatalogen på gästens hanterade disk. Proxmox anger att vanliga bind mounts inte säkerhetskopieras av `vzdump`. En separat hanterad mount måste omfattas av backupinställningen; ett bind mount behöver annan uttrycklig backup. [Proxmox dokumentation](https://github.com/proxmox/pve-docs/blob/master/pct.adoc).
+## Backup och återläsning
 
-Backup av appens databas ska vara konsekvent: använd databasens backupmetod eller stoppa tjänsten under kopieringen. Återläsning ska provas före verkliga ekonomidata. Samma krav gäller om hela gästen säkerhetskopieras.
+Backup ska omfatta den **valda databasen** och nödvändiga privata lokala filer. Kryptering, åtkomst till återställningsnyckeln och en provad återläsning behövs före verkliga ekonomidata.
 
-## Vad som kan förberedas nu
+- Med SQLite används en konsekvent databasbackup eller kopiering medan tjänsten är stoppad. VM-backupens konsistens och faktiska datatäckning måste verifieras.
+- Med separat PostgreSQL väljs en uttrycklig databasbackup på den servern, med återläsning till en isolerad miljö. En backup av app-VM:en omfattar inte automatiskt databasen. PostgreSQL beskriver SQL-dump, filbaserad backup och kontinuerlig arkivering som olika metoder med egna förutsättningar. [PostgreSQLs backupdokumentation](https://www.postgresql.org/docs/current/backup.html).
 
-En uppdaterad gäst med privat nätanslutning, administrativ åtkomst och diskplats räcker som grund. Konto, IP-adress, värdnamn, nycklar och faktisk backupdestination hålls i den lokala installationsdokumentationen. Inga publika portöppningar behövs för det planerade intranätet.
+Verkliga backupmål, nycklar och återställningsinstruktioner för den egna installationen stannar i privat driftdokumentation. Automatiserad backup är ännu inte byggd i appen.
 
-Före första installation behöver vi verifiera åtkomsten och välja lokal HTTPS-adress. Paketinstallation, tjänstekonfiguration och datakataloger görs när gästen är tillgänglig. Det finns ännu inget installationsskript att köra.
+## Närmaste driftsteg
 
-## Nästa avgränsade kodleverans
+En uppdaterad VM med administrativ åtkomst och separerade kod-/datakataloger räcker för att förbereda installationen. Nästa åtkomststeg är en privat HTTPS-adress som båda panelanvändarna kan nå. Valet av VPN eller annan privat väg görs för den egna installationen; någon särskild befintlig lösning antas inte här.
 
-Miljön kan förberedas parallellt med en första fungerande kedja byggd på helt syntetiska data:
+Personliga panelinloggningar, serverkontrollerade behörigheter och provad backup krävs innan verkliga ekonomidata tas in. Dessa delar byggs och verifieras separat från databasgrunden. Inga publika portöppningar behövs som förutsättning för utvecklingen med syntetiska data.
 
-1. Datamodell, migrationer och lokal konfiguration med datakatalog utanför kodträdet.
-2. JSON-import med förhandsgranskning och idempotens enligt [importkontraktet](IMPORT_CONTRACT.md).
-3. Saldoprognos och en enkel översikt med fakturastatus, åtgärdsbehov och påfyllnadsvarning.
+## Nästa avgränsade produktleverans
 
-Den leveransen är klar när syntetiska fakturor och betalningar kan importeras, samma import kan köras om utan dubbletter och prognosen klarar relevanta [acceptansfall](ACCEPTANCE.md). Den ska kunna köras lokalt utan bankinloggning. Personlig panelinloggning och driftgränsen ska vara verifierade innan verkliga data används.
+Efter databasgrunden byggs en fungerande kedja med helt syntetiska data:
 
-SEB-adaptern är ett separat spår: observera fältnamn och statusar i en befintlig ny e-faktura och en redan signerad betalning. Verkliga observationer stannar lokalt; endast syntetiska fixtures skrivs till Git. Panelprototypen behöver inte invänta denna observation eller färdig server.
+1. Faktura-/betalningsmodell och JSON-import med förhandsgranskning och idempotens enligt [importkontraktet](IMPORT_CONTRACT.md).
+2. Korrekt status för åtgärdsbehov, osignerat uppdrag, signerad betalning och bokförd händelse.
+3. Saldoprognos och enkel översikt med påfyllnadsvarning och tydlig markering av saknade eller gamla uppgifter.
+
+Leveransen är klar när syntetiska fakturor och betalningar kan importeras, samma import kan köras om utan dubbletter och prognosen klarar relevanta [acceptansfall](ACCEPTANCE.md). Den ska fungera med båda databasvalen och kunna provas utan bankinloggning. Personlig panelinloggning och driftgränsen ska vara verifierade innan verkliga data används.
+
+SEB-adaptern är ett separat spår: observera fältnamn och statusar i en befintlig ny e-faktura och en redan signerad betalning. Verkliga observationer stannar privat; endast syntetiska fixtures skrivs till Git. Panelprototypen behöver inte invänta denna observation eller färdig webbåtkomst till servern.
 
 ## Git efter metadata-saneringen
 

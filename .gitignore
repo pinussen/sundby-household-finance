@@ -59,6 +59,12 @@ venv/
 node_modules/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+.coverage.*
 
 # Source-controlled JSON schemas and wholly synthetic fixtures are allowed.
 # Never move a real export into tests/fixtures to work around these rules.

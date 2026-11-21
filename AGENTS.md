@@ -5,7 +5,7 @@
 Treat every tracked file, commit message, issue, build log and artifact as potentially public. The repository is private today; changing visibility is a separate user decision.
 
 - Keep source code, schemas, migrations, generic documentation and wholly synthetic examples in Git.
-- Keep actual account numbers, account mappings, household identities, invoices, OCR references, balances, transactions, configuration, credentials, logs and backups in the VM's private runtime locations outside the checkout. See [docs/PRIVACY.md](docs/PRIVACY.md).
+- Keep actual account numbers, account mappings, household identities, invoices, OCR references, balances and transactions in the installation's selected private database: local SQLite or a separately hosted PostgreSQL database. Configuration, credentials, local imports, logs and backups stay in private runtime locations outside the checkout. See [docs/PRIVACY.md](docs/PRIVACY.md).
 - Do not read real runtime data to manufacture fixtures. Masked/redacted real exports and screenshots are still private and must not be committed or uploaded to issues, CI, code review or external AI tools.
 - Use independently invented demo identifiers. A real account's suffix or an unsalted hash of its number is not an acceptable public example. Real alias-to-account mappings remain local.
 - Do not include bank cookies, tokens, BankID data, raw bank-page HTML, HAR captures or session URLs in any output or artifact. Import only the approved financial fields into the local app.
@@ -16,4 +16,6 @@ Treat every tracked file, commit message, issue, build log and artifact as poten
 
 ## Current project scope
 
-The project is in design phase. Follow [docs/DESIGN.md](docs/DESIGN.md) for the agreed scope. Bank integrations are read-only; payment authorization remains in the bank. The data-directory and logging requirements are implementation requirements until code and runtime tests exist.
+The first implementation is a database foundation for SQLite and PostgreSQL, with shared models and migrations. Follow [docs/DESIGN.md](docs/DESIGN.md) for scope and verified status. Import, forecast, UI, personal authentication and bank integration remain later steps. Bank integrations are read-only; payment authorization remains in the bank.
+
+Keep business logic independent of the chosen database. A PostgreSQL connection failure must not silently switch storage to SQLite. Changing the configured database does not migrate existing data. Tests use wholly synthetic data and isolated databases; never run them against an existing household database. Only describe a requirement as verified when the relevant tests have actually run.

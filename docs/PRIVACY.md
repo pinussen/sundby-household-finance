@@ -2,32 +2,37 @@
 
 Beslut 2026-11-21. **Repot ska kunna publiceras senare utan att hushållets ekonomi eller installationens hemligheter följer med.** Det förblir privat tills ett separat publiceringsbeslut fattas och historiken har granskats.
 
-Detta dokument anger gränsen för kommande implementation. VM:en och appen är ännu inte skapade; kataloger, behörighetskontroller och loggredaktion nedan är krav, inte redan fungerande skydd.
+Detta dokument anger gränsen för implementation och drift. Första databasgrunden är byggd och verifierad med syntetiska data enligt [DATABASE.md](DATABASE.md); full import, logghantering, personlig inloggning och backup är ännu inte implementerade eller driftverifierade. En förberedd VM innebär inte att dessa appkrav redan är uppfyllda.
 
 ## 1. Var informationen hör hemma
 
-Följande är generiska föreslagna VM-sökvägar, inte uppgifter om en befintlig server.
+Följande är generiska sökvägar och dataplaceringar, inte uppgifter om en befintlig server. Installatören väljer lokal SQLite eller separat privat PostgreSQL.
 
 | Innehåll | Föreslagen plats | I Git? |
 |---|---|---|
 | Kod, schema, migrationer och generell dokumentation | `/opt/household-finance/app/` | Ja |
 | Helt påhittade exempel och test-fixtures | Repo, exempelvis `tests/fixtures/synthetic/` | Ja |
 | Installationens inställningar och hemligheter | `/etc/household-finance/` | Nej |
-| Kontonummer, kontomappning, användare, fakturauppgifter, saldon och transaktioner | Databas under `/var/lib/household-finance/` | Nej |
+| Kontonummer, kontomappning, användare, fakturauppgifter, saldon och transaktioner | SQLite under `/var/lib/household-finance/`, eller vald privat PostgreSQL-databas | Nej |
 | Privata importer/exporter och eventuella dokument | Undermappar `imports/`, `exports/`, `attachments/` i datakatalogen | Nej |
 | Lokala driftloggar | `/var/log/household-finance/` eller systemjournal med begränsad åtkomst | Nej |
 | Krypterade säkerhetskopior | Separat privat backupmål utanför repot; ingen offentlig moln-/CI-artifakt | Nej |
 
-Varaktig hushållsdata hanteras i VM:en. När första filbaserade browserprovet tillfälligt skapar en export på användarens dator sparas den utanför Git-checkouts och molnsynkade mappar. Efter verifierad import till VM:en tas den tillfälliga kopian bort enligt den valda lokala rutinen. Senare direkt synk kan undvika detta filsteg. Radering av en fil beskrivs inte som garanterad fysisk radering av lagringsmediet.
+Med SQLite lagras ekonomidata på appens lokala disk. Med separat PostgreSQL lagras databasraderna på den valda databasservern; anslutningshemligheter och lokala importfiler finns fortfarande i appens privata installation utanför kodträdet. Databasadministratörer och administratörer för respektive värdmiljö ingår därmed i installationens förtroendegräns. Repoåtkomst ska inte ge åtkomst till någon av dessa driftmiljöer.
 
-Driftdata ska vara tillgängliga endast för tjänsten och behörig administratör. Ett möjligt grundläge är privata datakataloger med rättighet 0700 och känsliga filer 0600; faktisk ägare/grupp anpassas till tjänstedriften. Krypterad backup ska kunna återläsas utan att nyckeln ligger tillsammans med den i Git. Ett privat backupmål utanför VM:en kan senare väljas för återställning vid VM-fel.
+När första filbaserade browserprovet tillfälligt skapar en export på användarens dator sparas den utanför Git-checkouts och molnsynkade mappar. Efter verifierad import till panelens valda databas tas den tillfälliga kopian bort enligt den valda lokala rutinen. Senare direkt synk kan undvika detta filsteg. Radering av en fil beskrivs inte som garanterad fysisk radering av lagringsmediet.
+
+Driftdata ska vara tillgängliga endast för tjänsten och behörig administratör. Grundläget är privata datakataloger med rättighet 0700 och känsliga filer 0600. PostgreSQL får en separat databas och begränsad applikationsroll; appen ska inte använda serverns administratörskonto. Serveranslutningen begränsas till privat nät och verifierad TLS. Verkliga adresser, rollnamn, certifikat och lösenord dokumenteras endast privat.
+
+Krypterad backup ska kunna återläsas utan att nyckeln ligger tillsammans med den i Git. En separat PostgreSQL-server kräver en uttrycklig databasbackup; en säkerhetskopia av app-VM:en omfattar inte automatiskt den servern. Både vald databas och privata lokala filer ska omfattas av en provad återställningsrutin. Se [driftplanen](DEPLOYMENT.md).
 
 ## 2. Kontoidentifiering och konfiguration
 
-- Appen tilldelar ett internt konto-ID. Mappningen till faktiskt bankkonto lagras bara i VM:ens databas eller privata konfiguration.
+- Appen tilldelar ett internt konto-ID. Mappningen till faktiskt bankkonto lagras bara i den valda privata databasen eller installationens privata konfiguration.
 - Fixtures använder oberoende påhittade ID:n som `account-demo-1`. Verkliga sista kontosiffror, personliga kontonamn eller en osaltad kontonummerhash får inte användas för att skapa publika exempel.
 - `.env.example` och konfigurationsexempel får enbart innehålla generiska sökvägar och tomma/uppenbart påhittade värden. Inga riktiga värdar, IP-adresser, e-postadresser, bankkonton eller användar-ID:n från installationen kopieras in.
-- Alla runtimevägar ska vara konfigurerbara och som standard ligga utanför kodträdet. Appen ska vid drift med verkliga data stoppa start/import om databas, importer, dokument, loggar eller backupmål hamnar inne i checkouten. Kontrollen ska använda upplösta sökvägar så att symboliska länkar inte kringgår avgränsningen.
+- Alla runtimevägar ska vara konfigurerbara och som standard ligga utanför kodträdet. Appen ska vid drift med verkliga data stoppa start/import om SQLite-fil, anslutningsfil, importer, dokument, loggar eller backupmål hamnar inne i checkouten. Kontrollen ska använda upplösta sökvägar så att symboliska länkar inte kringgår avgränsningen. En separat PostgreSQL-databas ska också vara privat driftlagring; dess dumpfiler får aldrig bli repo- eller CI-artifakter.
+- Databasval och anslutning konfigureras med `HOUSEHOLD_FINANCE_DATA_DIR` och vid behov `HOUSEHOLD_FINANCE_DATABASE_URL` eller `HOUSEHOLD_FINANCE_DATABASE_URL_FILE`. Den senare läser anslutningen från en privat fil utanför checkouten. Verkliga värden hör inte hemma i exempel, kommandoutskrifter eller loggar. Se [DATABASE.md](DATABASE.md).
 - Arbetskopian för kod kan vara skrivskyddad för apptjänsten. Uppdatering av kod ska aldrig innebära kopiering av driftdata in i repot.
 
 ## 3. Vad som aldrig blir exempeldata
@@ -42,7 +47,7 @@ Bankcookies, BankID-data, autentiseringsheaders och banksessioner ska inte samla
 
 Normala loggar får innehålla operation, resultat, antal poster, tidsåtgång och ett internt import-ID. De ska inte innehålla rå payload, kontonummer, OCR, fakturainnehåll, verkliga belopp, autentiseringsuppgifter eller sessionslänkar. Felmeddelanden får inte råka återge hela felande posten.
 
-Privata revisionsuppgifter som behövs för hushållets granskning sparas i den lokala databasen med samma åtkomstskydd som övriga ekonomidata. De skickas inte till GitHub eller en extern loggtjänst.
+Privata revisionsuppgifter som behövs för hushållets granskning sparas i den valda privata databasen med samma åtkomstskydd som övriga ekonomidata. De skickas inte till GitHub eller en extern loggtjänst.
 
 ## 5. Skydd i repot och inför publicering
 

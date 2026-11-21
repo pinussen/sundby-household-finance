@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.4**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
+Designversion **0.5**, 2026-11-21. Status: första databasgrunden är byggd och verifierad mot SQLite och isolerad PostgreSQL. Webbpanel och bankintegration är inte implementerade.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -10,11 +10,11 @@ Vardagsfrågorna är: Vilka räkningar finns? Vilka väntar på godkännande? Vi
 
 Den gemensamma överblicken är skild från personlig bankbehörighet. En delad panel ger ingen åtkomst till den andres bankinloggning och kan inte fortsätta hämta personliga fakturor om ingen längre har behörig åtkomst till dem. Lösningen ersätter därför inte hushållets separata kontinuitetsplan.
 
-**Fast krav från v0.3:** källkoden ska kunna publiceras senare. Alla verkliga hushålls- och installationsuppgifter hanteras i VM:en utanför Git-checkouten. Endast helt syntetiska exempel får finnas i repot. Se [PRIVACY.md](PRIVACY.md) för dataplacering, kontoidentifiering och saneringsstatus.
+**Fast krav från v0.3:** källkoden ska kunna publiceras senare. Alla verkliga hushålls- och installationsuppgifter hålls utanför Git-checkouten. Från v0.5 väljer installatören privat datalagring: lokal SQLite eller separat PostgreSQL. Endast helt syntetiska exempel får finnas i repot. Se [PRIVACY.md](PRIVACY.md) för dataplacering, kontoidentifiering och saneringsstatus.
 
 ## 2. Leveranskontrakt och projektstatus
 
-Denna etapp omfattar design, användargodkänd sanering av historiska författaruppgifter och en konkret miljöplan. Den startar ingen bankintegration, betalning eller driftsättning. Nästa kodleverans kan utvecklas med syntetiska data samtidigt som en VM/container förbereds, enligt [DEPLOYMENT.md](DEPLOYMENT.md).
+Design, användargodkänd sanering av historiska författaruppgifter och miljöplan är genomförda. Det aktuella kodsteget förbereder samma databasgränssnitt för lokal SQLite och separat PostgreSQL. Det ansluter inte till en verklig bank eller befintlig hushållsdatabas och driftsätter ingen webbpanel. Serveråtkomst och personlig inloggning kan förberedas parallellt enligt [DEPLOYMENT.md](DEPLOYMENT.md).
 
 | Kriterium för denna analys | Status och belägg |
 |---|---|
@@ -23,6 +23,17 @@ Denna etapp omfattar design, användargodkänd sanering av historiska författar
 | Beskriv säker import med fullständighet, tid och dubbletthantering | Klart: [importkontrakt](IMPORT_CONTRACT.md) |
 | Specificera status och saldoprognos utan dubbelräkning | Klart: avsnitt 4–6 och [acceptansfall](ACCEPTANCE.md) |
 | Ange när nästa praktiska prov kan anses lyckat | Klart: importkontraktets provkriterier; själva provet är inte gjort |
+
+### Aktuell avgränsning: databasgrunden
+
+Kodsteget omfattar `Account`, `BalanceSnapshot`, transaktioner, gemensamma migrationer och privat konfiguration. Det är klart när:
+
+1. Samma modeller och migrationer kan spara och läsa tillbaka syntetiska uppgifter mot både en verklig SQLite-fil och en isolerad PostgreSQL-testdatabas.
+2. Öresbelopp, negativa saldon och tidszonsmedvetna observationstider bevaras; relationskrav och återställning vid transaktionsfel fungerar i båda motorerna.
+3. SQLite och anslutningshemligheter hålls utanför kodträdet, även vid prövade symboliska länkar, och offentliga felmeddelanden återger inga anslutningsuppgifter eller testposters innehåll.
+4. Felaktig eller otillgänglig vald databas ger ett tydligt fel; appen skapar inte tyst en alternativ databas.
+
+**Status: databasgrunden klar, kriterierna ovan verifierade med syntetiska data.** 62 tester passerade utan överhoppade fall. Testresultat och körinstruktioner hör till [DATABASE.md](DATABASE.md). Inga tester mot en verklig hushållsdatabas ingår. Byte mellan motorerna flyttar inte befintliga data; ett sådant överföringsverktyg ligger utanför detta kodsteg.
 
 För en användbar första panel krävs följande observerbara resultat:
 
@@ -35,7 +46,7 @@ För en användbar första panel krävs följande observerbara resultat:
 
 Kriterierna omfattar från v0.3 även separationen mellan kod och driftdata: verkliga importer får inte skriva till repot, och loggar/fel får inte återge privat innehåll. Det ska verifieras i implementationen före användning med verkliga data.
 
-Samtliga implementationskriterier är **ej testade**. Ett verifierat bankgränssnitt är en förutsättning för bankadaptern, men behöver inte blockera en prototyp med syntetiska data och manuell import.
+Panelens implementationskriterier ovan är **ej testade**. Verifiering av databasgrunden bevisar inte att import, prognos, autentisering eller bankavläsning fungerar. Ett verifierat bankgränssnitt är en förutsättning för bankadaptern, men behöver inte blockera en prototyp med syntetiska data och manuell import.
 
 ## 3. Första versionens omfattning
 
@@ -89,7 +100,7 @@ Ett betalningsbelopp måste även täcka rätt fakturabelopp i rätt valuta inna
 | `ImportBatch` / `Observation` | Källa, person-/kontoavgränsning, tid, fullständighet och parserversion |
 | `Household` / `User` / `AuditEvent` | Behörighet, importör, ändrings- och granskningshistorik |
 
-Pengar lagras som heltal i ören; saldon får vara negativa. Kontohändelser har icke-negativ beloppsstorlek och separat riktning in/ut. Referenser lagras som strängar så att inledande nollor bevaras. Okänt belopp är `null`, aldrig 0. Tid lagras med tidszon, bankdatum tolkas i `Europe/Stockholm`.
+Pengar lagras som heltal i ören; saldon får vara negativa. Kontohändelser har icke-negativ beloppsstorlek och separat riktning in/ut. Referenser lagras som strängar så att inledande nollor bevaras. Okänt belopp är `null`, aldrig 0. Tidsstämplar normaliseras till UTC, bevarar den observerade tidpunkten och återges med tidszon; bankdatum tolkas i `Europe/Stockholm`.
 
 ## 5. Saldoprognosen
 
@@ -151,28 +162,37 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 
 ## 8. Teknisk grund
 
-- Liten självhostad tjänst i LXC/VM på Proxmox. FastAPI, SQLite med migrationer och en enkel mobilanpassad frontend är arbetsförslaget. Rekommenderad startprofil är en oprivilegierad Debian 13 LXC med 2 vCPU, 2 GiB RAM och 16 GiB disk; värdena är planeringsförslag, inte uppmätta minimikrav. Se [miljöplanen](DEPLOYMENT.md).
+- Liten självhostad tjänst i VM, med Ubuntu Server 24.04 LTS som generisk driftprofil. Python 3.12, SQLAlchemy och Alembic används för databasgrunden. FastAPI och en enkel mobilanpassad frontend är nästa arbetsförslag. Se [miljöplanen](DEPLOYMENT.md).
+- Installatören väljer lokal SQLite eller separat PostgreSQL genom privat konfiguration. Samma datamodell, migrationskedja och affärslogik ska fungera med båda. Pengar lagras som heltal i ören; tidsstämplar normaliseras till UTC och återges med tidszon. Ingen automatisk reservdatabas skapas vid anslutningsfel. Se [databasbeslutet](DATABASE.md).
 - Två personliga panelkonton. Befintlig lokal SSO används om den finns och passar; annars lokal autentisering. TLS och LAN/VPN-åtkomst. Rättigheter kontrolleras på servern, inte från importens påstådda hushålls-ID.
 - Läs-API: `/api/overview`, `/api/invoices`, `/api/events`, `/api/forecast?days=30`. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken.
 - Browserdelen läser bara tillåtna synliga fält efter användarens egen inloggning. Första transporten är en granskad JSON-fil; direkt lokal synk följer efter ett lyckat prov. Se [importarkitekturen](IMPORT_CONTRACT.md).
-- Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Kontomappning och driftdata placeras i privata absoluta VM-sökvägar utanför kodträdet, enligt [PRIVACY.md](PRIVACY.md). Importer och loggar får inte hamna i checkouten; maskering gör inte verkliga underlag lämpliga för Git.
-- Krypterad backup, dokumenterad återläsning och minimala filrättigheter före användning med verkliga data. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
+- Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Kontomappning och ekonomidata ligger i den valda privata databasen. Konfiguration, importer och loggar placeras i privata absoluta sökvägar utanför kodträdet, enligt [PRIVACY.md](PRIVACY.md). Maskering gör inte verkliga underlag lämpliga för Git.
+- Krypterad backup, dokumenterad återläsning och minimala rättigheter före användning med verkliga data. Separat PostgreSQL får egen begränsad applikationsroll och privat anslutning med verifierad TLS; databasens backup omfattas inte automatiskt av app-VM:ens backup. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
 
 ## 9. Etapper och nästa beslut
 
 | Etapp | Leverans | Faktisk status |
 |---|---|---|
 | 0: observation | Fältlista från SEB, saldotolkning, statusar och listtäckning; relevanta villkor kontrollerade | Officiella källor granskade; användarens vy och villkor för tillägg ej verifierade |
-| 1: panel | Syntetiska data/manuell import, statusmodell, 30/60/90-dagarsprognos och lokala varningar | Specificerad; ej byggd |
+| 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
+| 1b: panel | Syntetiska data/manuell import, statusmodell, 30/60/90-dagarsprognos och lokala varningar | Specificerad; ej byggd |
 | 2: SEB-avläsning | Användarinitierad export av verifierade vyer, följt av valfri direkt synk | Ej provad |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | Nordea-adapter, HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Nästa avgränsade kodsteg är syntetisk JSON-import, lokal datamodell, prognos och enkel översikt. Miljön förbereds parallellt; se [DEPLOYMENT.md](DEPLOYMENT.md). Implementation är ännu inte påbörjad.
+Efter databasgrunden är nästa avgränsade kodleverans syntetisk JSON-import med förhandsgranskning och idempotens, fakturastatus, prognos och enkel översikt. Utvecklingen kan fortsätta utan bankinloggning medan privat webbåtkomst ordnas; se [DEPLOYMENT.md](DEPLOYMENT.md). Fullständiga faktura- och betalningsmodeller samt personlig autentisering återstår.
 
 För bankadaptern är närmaste praktiska steg att observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, även maskerade, stannar lokalt. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.5
+
+- Gjort databasplacering till installatörens val: lokal SQLite eller separat privat PostgreSQL.
+- Byggt en gemensam kodgrund med modeller för konto/saldo, migrationer och transaktionshantering; 62 tester passerade mot SQLite, isolerad PostgreSQL och privat konfiguration.
+- Anpassat miljöplanen till VM och dokumenterat separat databasbackup och anslutningskonfiguration utanför Git.
+- Bevarat nästa produktleverans: syntetisk import, status och saldoprognos. Automatisk överföring mellan databasmotorer ingår inte.
 
 ## Ändrat i v0.4
 

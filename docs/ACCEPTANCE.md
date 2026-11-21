@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Specificerade fall, inte utförda tester.** Alla belopp och identiteter nedan är syntetiska. Fallen ska verifiera användbarhet och undvika felaktiga ekonomibesked, inte spegla varje intern kodrad.
+2026-11-21. **Specificerade panelfall, inte utförda tester.** Alla belopp och identiteter nedan är syntetiska. Fallen ska verifiera användbarhet och undvika felaktiga ekonomibesked, inte spegla varje intern kodrad. Verifieringen av databasgrunden redovisas separat i [DATABASE.md](DATABASE.md) och innebär inte att panelens fall redan passerar.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -64,11 +64,15 @@ Referens `00012345`, belopp `3 000,50` från syntetisk svensk vy, okänt datum o
 
 Förväntat: referensen behåller nollor, giltigt belopp normaliseras till 300050 öre utan flyttalsfel, okänt datum markeras, text körs aldrig som HTML. Båda behöriga ser samma sparade data. Obehörig åtkomst nekas. Exporten innehåller inga bankcookies, tokens, BankID-uppgifter eller sessionslänkar; inga verkliga fakturor/testexporter ligger i Git.
 
-## Verifieringsordning när implementation beställs
+## Verifieringsordning under implementation
+
+### Databasval från v0.5
+
+Databasgrunden ska provas mot en verklig SQLite-fil och en isolerad PostgreSQL-testdatabas med samma syntetiska fall: migrationer från tom databas och upprepad uppgradering, persistens efter ny anslutning, exakta öresbelopp och negativa saldon, tidsstämplar, relationskrav samt återställning vid transaktionsfel. Ogiltig konfiguration och anslutningsfel ska ge neutrala fel utan innehåll eller hemligheter. Ingen reservdatabas får skapas när vald databas är otillgänglig. Aktuell status och testkommandon anges i [DATABASE.md](DATABASE.md).
 
 ### Tillagt i v0.3: gränsen mot Git
 
-Använd helt syntetiska uppgifter för att prova en installation med privat datakatalog utanför checkouten. Gör import, felaktig import och backup. Förväntat: databasen, temporära filer, loggar och backup skrivs bara till de valda externa katalogerna; kodcheckoutens innehåll ändras inte. Loggar och felmeddelanden återger inte testpostens kontonummer, referens eller payload. Försök därefter ange data-/logg-/backupkatalog inne i checkouten, även via symbolisk länk: start/import ska nekas med ett neutralt fel. Detta är ett kommande implementationstest, inte redan verifierat beteende.
+Använd helt syntetiska uppgifter för att prova en installation med privat datakatalog utanför checkouten. Gör import, felaktig import och backup. Förväntat: rader sparas i vald privat databas, och SQLite-fil, temporära filer, loggar och backup skrivs bara till valda privata platser utanför checkouten. Kodcheckoutens innehåll ändras inte. Loggar och felmeddelanden återger inte testpostens kontonummer, referens eller payload. Försök därefter ange data-/logg-/backupkatalog eller anslutningsfil inne i checkouten, även via symbolisk länk: start/import ska nekas med ett neutralt fel. Import- och backupdelarna är kommande implementationstester, inte redan verifierat beteende.
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 

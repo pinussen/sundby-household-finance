@@ -1,10 +1,10 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.2, 2026-11-21. **Specifikation, inte implementerad integration.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API.
+Version 0.3, 2026-11-21. **Specifikation, inte implementerad integration.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL.
 
 ## 1. Beslut för första provet
 
-Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs. Verklig export sparas utanför Git och molnsynkade mappar, förs till VM:ens privata importkatalog och rensas från klienten efter verifierad import enligt lokal rutin. Se [PRIVACY.md](PRIVACY.md).
+Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs. Verklig export sparas utanför Git och molnsynkade mappar, förs till appens privata importkatalog och rensas från klienten efter verifierad import enligt lokal rutin. Raderna sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
 
 Chrome/Chromium är ett möjligt första testmål; faktisk desktopwebbläsare behöver fastställas. `activeTab` ger tillfällig åtkomst efter en användarhandling och kan kombineras med `scripting`. Ett isolerat content script kan läsa DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts).
 
@@ -76,7 +76,7 @@ En batch kan innehålla flera samlingar, men **varje vy har egen observationstid
 }
 ```
 
-Avsändare, alias, etiketter, ID och siffror är uppdiktade. Detaljer om riktiga bank-ID:n fastställs vid observation, inte från exemplet. Importör och hushåll hämtas från panelens autentisering; `source_user_alias` är källinformation och ger inga behörigheter. Verkliga alias och kopplingen till kontonummer lagras enbart lokalt i VM:en. Publika demo-ID:n får inte härledas från verkliga kontonummer, deras sista siffror eller osaltade hashvärden.
+Avsändare, alias, etiketter, ID och siffror är uppdiktade. Detaljer om riktiga bank-ID:n fastställs vid observation, inte från exemplet. Importör och hushåll hämtas från panelens autentisering; `source_user_alias` är källinformation och ger inga behörigheter. Verkliga alias och kopplingen till kontonummer lagras enbart i installationens privata databas eller konfiguration. Publika demo-ID:n får inte härledas från verkliga kontonummer, deras sista siffror eller osaltade hashvärden.
 
 ## 3. Regler per posttyp
 
@@ -113,6 +113,8 @@ Gemensamma krav: käll-ID om tillgängligt, observationstid, spårbar batch och 
 1. **Förhandsgranska:** validera schema, datatyper, valuta, kontomappning och radantal; visa nya/ändrade poster, osäkra kopplingar och ofullständiga vyer. En privat fakturainkorg kopplas inte automatiskt till valt räkningskonto.
 2. **Bekräfta lokalt:** bind kvittensen till förhandsgranskad innehållshash, servergenererat gransknings-ID och den databasrevision som granskats. Om en annan import ändrat berörda uppgifter krävs ny granskning.
 3. **Spara atomiskt:** observationer, kopplingar och importkvitto sparas tillsammans. Räkna om prognosen från de sparade uppgifterna. Visa antalet importerade poster och kvarvarande begränsningar.
+
+Samma regler ska gälla i SQLite och PostgreSQL. Bekräftelsens revisionskontroll och ändringar måste ingå i samma transaktion; en låsningsmetod som bara fungerar i en motor räcker inte. Import mot en otillgänglig vald databas ska misslyckas tydligt och får inte hamna i en automatiskt skapad reservdatabas.
 
 Första implementationen stoppar filen vid struktur-/schemafel i stället för att tyst importera en del. Korrekt formaterade poster med okänd information får däremot finnas med, med varning. Importerad text renderas som text, aldrig HTML. Förslag på formatfel: `UNSUPPORTED_SCHEMA`, `INVALID_AMOUNT`, `AMBIGUOUS_DATE`, `ACCOUNT_NOT_MAPPED`, `UNKNOWN_STATUS` och `BATCH_CONFLICT`.
 

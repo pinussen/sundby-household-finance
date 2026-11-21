@@ -1,0 +1,21 @@
+"""Migrations must receive a connection from the application's configuration."""
+
+from alembic import context
+
+from household_finance.models import Base
+
+
+config = context.config
+connection = config.attributes.get("connection")
+if connection is None or context.is_offline_mode():
+    raise RuntimeError("MIGRATION_CONNECTION_REQUIRED")
+
+context.configure(
+    connection=connection,
+    target_metadata=Base.metadata,
+    render_as_batch=connection.dialect.name == "sqlite",
+    compare_type=True,
+)
+
+with context.begin_transaction():
+    context.run_migrations()
