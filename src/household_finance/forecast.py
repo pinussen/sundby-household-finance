@@ -514,12 +514,32 @@ def build_overview(
             status = "failed"
         elif any(p.get("payment_state") == "draft" for p in linked) or invoice.get("payment_state") == "draft":
             status = "draft"
-        if state in {"handled", "unknown"} and remaining != 0:
+        # An unknown invoice label does not contradict a separately observed,
+        # trusted signed order that covers its full remaining amount. Without
+        # that order (or with only partial coverage), keep the review warning.
+        if state in {"handled", "unknown"} and remaining != 0 and unscheduled != 0:
             status, action = "needs_review", True
             warn("INVOICE_NOT_PROVEN_PAID", invoice)
-        if (not _trusted(invoice) or any(not _trusted(p) for p in linked)
+        # Import marks an omitted invoice status for review. A separately
+        # linked, trusted payment can answer that one question, but must never
+        # resolve an identity conflict, a disputed link or a cancelled invoice.
+        payment_resolves_missing_label = (
+            status in {"scheduled", "booked"} and bool(linked or settled)
+            and bool(invoice.get("source_record_id"))
+            and invoice.get("invoice_state") != "cancelled"
+            and invoice.get("payment_state") == "unknown"
+            and invoice.get("match_state") != "needs_review"
+            and set(invoice.get("warnings", [])) == {"UNKNOWN_STATUS"}
+        )
+        if (not _trusted(invoice) and not payment_resolves_missing_label
+                or any(not _trusted(p) for p in linked)
                 or key in uncertain_settlement):
             status, action = "needs_review", True
+        elif payment_resolves_missing_label:
+            warnings[:] = [warning for warning in warnings if not (
+                warning.get("record_id") == key
+                and warning["code"] in {"UNKNOWN_STATUS", "MATCH_REVIEW_REQUIRED"}
+            )]
         if invoice.get("payment_state") in {"scheduled", "booked"} and not linked and not settled:
             status, action = "needs_review", True
             warn("PAYMENT_EVIDENCE_MISSING", invoice)
@@ -538,6 +558,12 @@ def build_overview(
             "reference": invoice.get("reference"), "invoice_due_date": invoice.get("invoice_due_date"),
             "funds_required_by": invoice.get("funds_required_by"),
             "observed_at": invoice.get("observed_at"), "source": invoice.get("source"),
+            # Keep the actual observed label visible separately from the
+            # derived, linked-payment conclusion. An invoice label alone does
+            # not fabricate an order or a booked account transaction.
+            "status_original": invoice.get("status_original"),
+            "payment_state_observed": invoice.get("payment_state", "unknown"),
+            "evidence_kind": invoice.get("evidence_kind"),
             "status": status, "label": LABELS[status], "action_required": action,
             "remaining_minor": remaining, "unscheduled_minor": unscheduled,
             "warnings": row_warnings,

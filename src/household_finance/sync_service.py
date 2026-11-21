@@ -1,7 +1,6 @@
-"""Upload-only extension capabilities and an authenticated, atomic review queue.
+"""Scoped automatic browser imports with review only for ambiguous rows.
 
-An upload is an observation draft. Only the separately authenticated panel can
-choose identities and commit a normal import. Scope never comes from the upload.
+Scope is set during personal pairing, never by an uploaded bank observation.
 """
 
 from __future__ import annotations
@@ -15,11 +14,12 @@ from uuid import uuid4
 
 from sqlalchemy import func, select, update
 
-from .image_review import ReviewProfile, _build_reviewed_batch, _candidates_in_session
+from .image_review import ReviewProfile, _build_reviewed_batch, _candidates_in_session, _review
 from .import_models import ImportPreview, ImportReceipt
 from .import_schema import ImportError, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, _receipt_result
 from .models import Account
+from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, remember_review
 from .sync_models import SyncDraft, SyncState, UploadCapability
 from .sync_schema import (
     MAX_SYNC_BYTES, MAX_SYNC_ROWS, CapabilityInput, SyncError, UploadInput, parse_input,
@@ -202,12 +202,23 @@ def _consume_rate(capability, now):
     capability.window_uploads += 1
 
 
+def _summary(draft):
+    if draft.summary is None:
+        return {"new": 0, "updated": 0, "unchanged": 0 if draft.status == "needs_review" else draft.rows_observed,
+                "needs_review": draft.rows_observed if draft.status == "needs_review" else 0}
+    return {key: draft.summary[key] for key in COUNTS}
+
+
 def _upload_reply(draft, *, replayed):
-    return {"draft_id": draft.id, "status": draft.status, "replayed": replayed}
+    result = {"draft_id": draft.id, "status": draft.status, "replayed": replayed}
+    # Edge 0.2 validates the original three-key receipt exactly.
+    if draft.summary is not None and draft.summary.get("reply_version") == 2:
+        result["summary"] = _summary(draft)
+    return result
 
 
 def receive_observation(database, token, payload):
-    """Authenticate, validate and store a draft without touching financial rows."""
+    """Import recognised rows atomically; save only unresolved rows for review."""
     if not isinstance(token, str) or not re.fullmatch(TOKEN_PATTERN, token):
         raise SyncError("SYNC_AUTH_REQUIRED", 401)
     now = _now()
@@ -218,39 +229,43 @@ def receive_observation(database, token, payload):
         _consume_rate(capability, now)
         _purge(session, now)
         try:
-            parsed = parse_input(payload, UploadInput)
-            observation = parsed.observation.model_dump(mode="json")
-            observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
-            if observed_at > now + timedelta(minutes=5):
-                raise SyncError("SYNC_OBSERVATION_IN_FUTURE")
-            digest = sha256(canonical_json(observation).encode()).hexdigest()
-            previous = session.scalar(select(SyncDraft).where(
-                SyncDraft.capability_id == capability.id, SyncDraft.upload_id == parsed.upload_id,
-            ))
-            if previous is not None:
-                if previous.payload_hash != digest:
-                    raise SyncError("SYNC_UPLOAD_CONFLICT", 409)
-                result = _upload_reply(previous, replayed=True)
-            else:
-                actor_drafts = select(func.count()).select_from(SyncDraft).join(
-                    UploadCapability, SyncDraft.capability_id == UploadCapability.id,
-                ).where(UploadCapability.actor == capability.actor)
-                pending = session.scalar(actor_drafts.where(SyncDraft.status == "needs_review"))
-                if pending >= MAX_PENDING_DRAFTS:
-                    raise SyncError("SYNC_DRAFT_LIMIT", 429)
-                if session.scalar(actor_drafts) >= MAX_RETAINED_DRAFTS:
-                    raise SyncError("SYNC_HISTORY_LIMIT", 429)
-                draft = SyncDraft(
-                    id=str(uuid4()), capability_id=capability.id, upload_id=parsed.upload_id,
-                    payload_hash=digest, status="needs_review", observation=observation,
-                    rows_observed=len(observation["records"]), observed_at=observed_at,
-                    received_at=now, expires_at=now + DRAFT_LIFETIME,
-                )
-                session.add(draft)
-                result = _upload_reply(draft, replayed=False)
+            # A rejected import rolls back its financial writes and matching
+            # memory, while the outer transaction still consumes the rate slot.
+            with session.begin_nested():
+                parsed = parse_input(payload, UploadInput)
+                observation = parsed.observation.model_dump(mode="json", exclude_unset=True)
+                observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
+                if observed_at > now + timedelta(minutes=5):
+                    raise SyncError("SYNC_OBSERVATION_IN_FUTURE")
+                digest = sha256(canonical_json(observation).encode()).hexdigest()
+                previous = session.scalar(select(SyncDraft).where(
+                    SyncDraft.capability_id == capability.id, SyncDraft.upload_id == parsed.upload_id,
+                ))
+                if previous is not None:
+                    if previous.payload_hash != digest:
+                        raise SyncError("SYNC_UPLOAD_CONFLICT", 409)
+                    result = _upload_reply(previous, replayed=True)
+                else:
+                    actor_drafts = select(func.count()).select_from(SyncDraft).join(
+                        UploadCapability, SyncDraft.capability_id == UploadCapability.id,
+                    ).where(UploadCapability.actor == capability.actor)
+                    if session.scalar(actor_drafts) >= MAX_RETAINED_DRAFTS:
+                        raise SyncError("SYNC_HISTORY_LIMIT", 429)
+                    draft = SyncDraft(
+                        id=str(uuid4()), capability_id=capability.id, upload_id=parsed.upload_id,
+                        payload_hash=digest, status="needs_review", observation=observation,
+                        rows_observed=len(observation["records"]), observed_at=observed_at,
+                        received_at=now, expires_at=now + DRAFT_LIFETIME,
+                    )
+                    session.add(draft)
+                    automatically_import(session, capability, draft)
+                    pending = session.scalar(actor_drafts.where(SyncDraft.status == "needs_review"))
+                    if pending > MAX_PENDING_DRAFTS:
+                        raise SyncError("SYNC_DRAFT_LIMIT", 429)
+                    result = _upload_reply(draft, replayed=False)
+        except ImportError as error:
+            failure = _review_error(error)
         except SyncError as error:
-            # Invalid authenticated submissions still consume their rate window.
-            # No raw validation error or submitted value is logged or returned.
             failure = error
     if failure is not None:
         raise failure from None
@@ -282,6 +297,8 @@ def _draft_summary(draft, capability):
         "observed_at": draft.observed_at.isoformat(), "received_at": draft.received_at.isoformat(),
         "expires_at": draft.expires_at.isoformat(), "status": draft.status,
         "rows_observed": draft.rows_observed, "preview_id": draft.preview_id,
+        "summary": _summary(draft),
+        "review_reasons": {key: value for key, value in (draft.review_reasons or {}).items() if not key.startswith("_")},
     }
 
 
@@ -305,7 +322,8 @@ def get_draft(database, draft_id, actor):
     with database.session() as session:
         draft, capability = _owned_draft(session, draft_id, actor)
         _active_draft(draft, _now())
-        return {**_draft_summary(draft, capability), "observation": deepcopy(draft.observation)}
+        return {**_draft_summary(draft, capability), "observation": deepcopy(draft.observation),
+                "currency": session.get(Account, capability.account_id).currency}
 
 
 def _review_error(error):
@@ -347,6 +365,16 @@ def preview_draft(database, draft_id, payload, actor):
         # its replacement fails validation, matching the screenshot workflow.
         _forget_preview(session, draft)
         try:
+            reviewed = _review(payload, max_records=MAX_SYNC_ROWS)
+            raw_indices = {row["row_index"] for row in draft.observation["records"]}
+            line_indices = []
+            for line in reviewed.records:
+                match = re.fullmatch(r"(?:dom-row-|row-)([1-9][0-9]*)", line.client_id)
+                if match is None or int(match[1]) not in raw_indices:
+                    raise ImportError("IMAGE_REVIEW_INVALID")
+                line_indices.append(int(match[1]))
+            if len(set(line_indices)) != len(line_indices):
+                raise ImportError("IMAGE_DUPLICATE_RECORD")
             batch = _build_reviewed_batch(
                 session, _draft_summary(draft, capability), payload,
                 batch_id=_batch_id(draft), captured_at=draft.observed_at, profile=SYNC_PROFILE,
@@ -356,6 +384,10 @@ def preview_draft(database, draft_id, payload, actor):
             )
             session.flush()
             draft.preview_id = result["preview_id"]
+            draft.review_reasons = {**(draft.review_reasons or {}), "_review_ids": {
+                str(index): record["record_id"]
+                for index, record in zip(line_indices, result["records"], strict=True)
+            }}
         except ImportError as error:
             failure = _review_error(error)
     if failure is not None:
@@ -390,7 +422,15 @@ def commit_draft(database, draft_id, preview_id, actor):
             result = _commit_in_session(session, preview_id, actor)
         except ImportError as error:
             raise _review_error(error) from None
-        draft.status, draft.observation = "committed", None
+        remember_review(session, capability, draft, preview)
+        counts = _summary(draft)
+        unresolved = counts["needs_review"]
+        counts["new"] += result["counts"]["new"]
+        counts["updated"] += result["counts"]["updated"]
+        counts["unchanged"] += unresolved - result["counts"]["new"] - result["counts"]["updated"]
+        counts["needs_review"] = 0
+        draft.summary = {**counts, "reply_version": (draft.summary or {}).get("reply_version", 1)}
+        draft.status, draft.observation, draft.review_reasons = "committed", None, None
         draft.receipt_id = result["receipt_id"]
         return result
 

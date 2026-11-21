@@ -12,7 +12,7 @@ python3 -m venv .venv
 python -m pip install '.[postgres]'
 ```
 
-`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Panelöverföringen i 0.5.0 kräver migration `0003_extension_sync`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Automatisk tilläggsimport i 0.6.0 kräver migration `0004_automatic_sync`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
 
 ## 2. Välj en separat testdatakatalog
 
@@ -79,21 +79,25 @@ Kör lokala administrationskommandon som den användare som äger installationen
 
 Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med rätt migreringsbehörighet. Start av webbtjänsten ska inte ersätta det steget. Kör inte flera migreringsprocesser samtidigt. `household-finance db-check` kontrollerar anslutningen.
 
-## Panelöverföring i 0.5.0 och Edge 0.2.0
+<a id="panelöverföring-i-050-och-edge-020"></a>
 
-Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.5.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
+## Automatisk import i 0.6.0 och Edge 0.3.0
+
+Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.6.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
 
 ```sh
 household-finance db-upgrade
 ```
 
-Starta därefter om webbtjänsten. Kommandot lägger till synkens tabeller i både SQLite och PostgreSQL; det flyttar inga data mellan motorerna. Webbtjänsten migrerar inte automatiskt. De befintliga panelanvändarna loggar in igen efter omstart. Denna guide innebär inte att uppdateringen har körts i någon verklig VM.
+Starta därefter om webbtjänsten. Migration `0004_automatic_sync` lägger till privata matchningar och importsummeringar i både SQLite och PostgreSQL; det flyttar inga data mellan motorerna. Webbtjänsten migrerar inte automatiskt. De befintliga panelanvändarna loggar in igen efter omstart. Denna guide innebär inte att uppdateringen har körts i någon verklig VM.
 
-Tillägget behöver panelens **exakta HTTPS-origin**, till exempel `https://finance.example.invalid`, utan undersökväg. Ersätt exempeladressen i privat konfiguration. Datorn med Edge ska nå den privata adressen och lita på certifikatet; `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` ska ange samma origin. Reverse proxyn behöver vidarebefordra `Authorization` och låta appen känna igen ursprunglig HTTPS via en betrodd proxy. Den lokala HTTP-demoadressen fungerar för panelprovet men inte för tilläggets uppladdning. Se [driftplanen](DEPLOYMENT.md#paneloverforing-i-050).
+Tillägget behöver panelens **exakta HTTPS-origin**, till exempel `https://finance.example.invalid`, utan undersökväg. Ersätt exempeladressen i privat konfiguration. Datorn med Edge ska nå den privata adressen och lita på certifikatet; `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` ska ange samma origin. Reverse proxyn behöver vidarebefordra `Authorization` och låta appen känna igen ursprunglig HTTPS via en betrodd proxy. Den lokala HTTP-demoadressen fungerar för panelprovet men inte för tilläggets uppladdning. Se [driftplanen](DEPLOYMENT.md#automatisk-import-i-060).
 
-I den inloggade panelen väljer du plan och skapar en separat uppladdningsnyckel för SEB, källperson och vy: fakturor eller betalningar. Betalningsvyn kräver också ett lokalt källkontoalias. Nyckeln visas en gång och används tillsammans med HTTPS-adressen i [Edge 0.2.0](EDGE_EXTENSION.md). Den gäller i 90 dagar, kan återkallas i panelen och ger endast rätt att lämna utkast. Panelens inloggning och granskning använder fortsatt en separat session och CSRF-skydd.
+**Behåll den fungerande paneladressen och kopplingsnyckeln.** Uppdatera tilläggets befintliga filer till Edge 0.3.0 och välj Uppdatera/Reload i Edge. Nycklar från 0.5.0 fungerar också efter migrationen; matchningen är inte knuten till nyckelns livslängd. [Kopplingsguiden](EDGE_EXTENSION.md) beskriver första parkopplingen när den behövs.
 
-Ett uttryckligt klick skickar högst 200 avlästa rader till den valda planens granskningskö. Högst 20 utkast per användare väntar samtidigt, och varje utkast förfaller efter sju dagar. Granska valuta, datum, status och ny eller befintlig identitet innan förhandsgranskning och sparning. Ett identiskt återförsök skapar inte ett nytt utkast. Återkallad nyckel stoppar fler uppladdningar; redan mottagna utkast kan fortfarande granskas av sin ägare. [PRIVACY.md](PRIVACY.md#tillaggsnycklar-och-utkast-i-050) beskriver lagring, gallring och backup.
+Efter **Skicka till panelen** importeras entydiga nya rader direkt och kända rader känns igen. Kvittot visar nya, uppdaterade, redan kända och kvar att granska. Saknad bankvaluta använder räkningsplanens valuta, för närvarande SEK. Bara tvetydiga rader kräver personlig panelinloggning, preview och sparning. En överföringsnyckel har därmed begränsad skrivrätt inom sin plan/källomfattning; den ger fortfarande ingen läsrätt eller bankbetalningsrätt. Återkallning stoppar framtida uppladdningar och automatisk import.
+
+Det närmaste lokala provet är att läsa och skicka samma lista två gånger: andra avläsningen ska visa redan kända poster utan extra kostnader. Nästa verkligt nya faktura ska läggas till. Redan godkänd avläsning och HTTPS-koppling är avslutade prov. Avlästa statusceller kan användas, men SEB:s separata kommande-/historikvyer har ännu inga verifierade läsare. [Integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050) beskriver privat lagring och gallring.
 
 <a id="bildimport-i-paket-040"></a>
 
@@ -149,6 +153,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Användaren har redan godkänt **0.3.0 i VM:n**, bekräftat **SEB-bildavläsningen efter rättningen** och återrapporterat **fungerande avläsning med Edge 0.1.2 på den provade SEB-sidan**. Dessa avgränsade prov är avslutade. Nästa lokala kontroll gäller den nya överföringen med panel 0.5.0 och Edge 0.2.0: HTTPS-vägen, uppladdningsnyckeln, rätt granskningskö samt förhandsgranskning och sparning. Den kräver paneluppdateringen och migrationen ovan. Användaren utför den verkliga körningen; den tidigare godkända läsaren behöver inte provas om som ett nytt acceptanskrav. Generella driftkrav som privat HTTPS och provad backup/återläsning gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
+Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. Dessa prov är avslutade. Det nya lokala provet gäller automatisk import i 0.6.0/0.3.0 efter migrationen: samma lista igen utan dubbla ekonomiposter och nya poster utan radvis granskning. Utvecklingsproven har inte uppdaterat den verkliga VM:n. Generella krav på privat HTTPS och provad backup gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.

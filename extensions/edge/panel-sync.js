@@ -59,7 +59,7 @@ export function prepareUpload(observation, uploadId) {
   return body;
 }
 
-async function readReply(response) {
+async function readReply(response, expectedRows) {
   const type = response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (type !== 'application/json' || !response.body?.getReader) throw new Error('INVALID_REPLY');
   const length = response.headers.get('content-length');
@@ -85,10 +85,21 @@ async function readReply(response) {
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  if (!exactKeys(value, ['draft_id', 'status', 'replayed'])
+  const hasSummary = value !== null && typeof value === 'object' && Object.hasOwn(value, 'summary');
+  if (!exactKeys(value, ['draft_id', 'status', 'replayed', ...(hasSummary ? ['summary'] : [])])
     || typeof value.draft_id !== 'string' || !UUID.test(value.draft_id)
     || !DRAFT_STATES.has(value.status) || typeof value.replayed !== 'boolean') {
     throw new Error('INVALID_REPLY');
+  }
+  if (hasSummary) {
+    const keys = ['new', 'updated', 'unchanged', 'needs_review'];
+    if (!exactKeys(value.summary, keys)
+      || !keys.every(key => Number.isSafeInteger(value.summary[key]) && value.summary[key] >= 0 && value.summary[key] <= 200)
+      || keys.reduce((total, key) => total + value.summary[key], 0) !== expectedRows
+      || (value.status === 'needs_review' && value.summary.needs_review === 0)
+      || (value.status === 'committed' && value.summary.needs_review !== 0)) {
+      throw new Error('INVALID_REPLY');
+    }
   }
   return value;
 }
@@ -248,11 +259,13 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
         return { ok: false, error: error ?? 'SERVER_FAILED' };
       }
       let reply;
-      try { reply = await readReply(response); }
+      try { reply = await readReply(response, observation.records.length); }
       catch { return { ok: false, error: timedOut ? 'UPLOAD_TIMEOUT' : 'INVALID_REPLY' }; }
       if (version !== uploadGeneration || connectionVersion !== connectionGeneration) return { ok: false, error: 'CANCELLED' };
       return { ok: true, draftId: reply.draft_id, status: reply.status, replayed: reply.replayed,
-        reviewUrl: `${selected.origin}/#extension-draft=${reply.draft_id}` };
+        ...(reply.summary ? { summary: reply.summary } : {}),
+        reviewUrl: reply.status === 'needs_review'
+          ? `${selected.origin}/#extension-draft=${reply.draft_id}` : `${selected.origin}/` };
     } catch {
       if (version !== uploadGeneration || connectionVersion !== connectionGeneration) return { ok: false, error: 'CANCELLED' };
       return { ok: false, error: timedOut ? 'UPLOAD_TIMEOUT' : 'NETWORK_FAILED' };

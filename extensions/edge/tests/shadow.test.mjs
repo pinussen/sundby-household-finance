@@ -85,6 +85,7 @@ test("nested open roots preserve native-table headings and approved financial fi
     date_kind: "bank_payment_date",
     status_original: "Underlag mottaget",
     payment_state: "unknown",
+    reference: null,
     source_record_id: null,
   }]);
 });

@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för panelen, design v0.10, panelpaket 0.5.0 och Edge-tillägg 0.2.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Edge 0.1.2 har redan ett godkänt lokalt läsprov. Den nya transporten har ett separat kontrakt och en [kopplingsguide](EDGE_EXTENSION.md). Bankavläsning och verklig driftmiljö är separata prov.
+2026-11-21. **Acceptansspecifikation för design v0.11, panel 0.6.0 och Edge 0.3.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Automatisk import och statusläsning har nya avgränsade fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -98,21 +98,39 @@ Prova påhittat bildinnehåll med fel filtyp, flerbildsformat, för stor fil, f�
 
 Förväntat: endast faktisk PNG/JPEG inom 8 MiB, 16 miljoner pixlar och 8 192 pixlar accepteras. OCR har begränsad tid och utdata; osäker tolkning kräver manuell kontroll och manualflödet fungerar utan OCR. Bilden kodas om utan metadata. Rådata, referenser, OCR-text och ursprungsfilnamn hamnar inte i loggar. Separata bankval och syntetiska exempel bevisar inte att verkliga banklayouter fungerar.
 
-## 16. Överföring från tillägget till panelen
+## 16. Automatisk överföring och igenkänning
 
-Skapa en nyckel för en syntetisk plan och källperson. Läs en helt påhittad sida med den riktiga JS-läsaren, bygg anropet med tilläggets transportkod och lämna in till panelens HTTP-endpoint. Upprepa samma anrop, ändra sedan innehåll med samma uppladdnings-ID och prova därefter en ny avläsning.
+Skapa en nyckel för en helt syntetisk plan och källperson. Kör verklig JS-läsare på en uppdiktad sida, bygg uppladdningen med tilläggets transportkod och skicka till panelens HTTP-endpoint. Upprepa samma anrop, ändra innehållet med samma ID och läs därefter samma lista igen med ny tid och nytt ID.
 
-Förväntat: första överföringen ger ett privat granskningsutkast, ingen ekonomipost. Identiskt återförsök ger samma utkast; ändrat innehåll med samma ID ger konflikt. En ny avläsning kräver ett eget explicit ny-/befintligval. Granskning med rätt valuta, okänd status, känt eller okänt datum och exakt heltalsbelopp kan förhandsgranskas och sparas med vanlig inloggning och CSRF. Alla 200 tillåtna rader kan sparas och nås för explicit matchning vid nästa avläsning.
+Förväntat: första överföringen sparar kompletta entydiga poster utan radvis granskning. Exakt återförsök ger samma kvitto; ändrat innehåll med samma ID avvisas. Ny avläsning känner igen tidigare poster och skapar inga extra kostnader. Kvittot visar rätt antal nya, uppdaterade, redan kända och kvar till granskning. Saknad valuta använder planens SEK och markeras som antagande; uttrycklig EUR förvandlas inte till SEK. V1-klient får kompatibelt tre-fältskvitto, v2 får summering. Nycklar från föregående version fungerar efter migration.
 
-Enbart nyckeln kan inte lista planer, läsa utkast, se kandidater eller utföra import. Cookie-baserad uppladdning, dubbla autentiseringsheaders, HTTP, främmande fält, dubbla JSON-nycklar, påhittade bank-ID:n, påstådd betalningsstatus och för stora kroppar avvisas. Annan panelanvändare kan inte läsa eller spara utkastet. Ändrad granskning, borttagning och utgång hindrar gammal commit; JSON-importens vanliga commit-endpoint kan inte kringgå kontrollen. Återkallad nyckel avvisas, medan redan mottagna utkast behålls för ägarens granskning.
+Bara nyckeln kan inte läsa planer eller ekonomiposter, lista/läsa utkast, se kandidater eller manuellt granska rader. Automatisk import är begränsad till nyckelns omfattning. Cookie-baserad uppladdning, dubbla autentiseringsheaders, HTTP, främmande fält, dubbla JSON-nycklar, påhittade bank-ID:n och status utan motsvarande tillåten etikett avvisas. Återkallad nyckel stoppar fler importer.
 
-## 17. Lokal koppling och sena webbsvar
+## 17. Dubbletter, återkommande referenser och tvetydigheter
 
-Prova popupens lokala lagring, valfri behörighet till vald HTTPS-värd, fast endpoint/origin, nekad behörighet, omdirigering, timeout och manuellt återförsök. Stäng/rensa popupen eller glöm kopplingen under väntande svar. I panelen byts plan eller användaren loggas ut under pågående hämtning, nyckelskapande och preview.
+Läs samma lista i annan ordning. Behåll två identiska rader, läs därefter bara en och sedan båda. Prova två olika explicita referenser med samma övriga fält, nästa månads faktura med samma OCR och en ändrad summa eller ett närliggande datum. Prova tidigare manuellt sparade poster och en ny kopplingsnyckel för samma respektive annan källperson.
 
-Förväntat: bara origin och uppladdningsnyckel sparas lokalt, med lagring begränsad till betrodda tilläggskontexter. Ingen bankrad eller cookie sparas/skickas som autentisering. Sena svar kan inte återställa glömd koppling, dold nyckel, gamla bankrader eller gamla previews. Saknad valuta och identitet kräver uttryckligt val; belopp förlorar inga ören och fälttext kan inte injicera HTML. En länk till ett utkast väntar på vanlig inloggning och väljer utkastets plan.
+Förväntat: rätt avgränsning och verklig multiplicitet bevaras. Radordning eller nyckelbyte skapar ingen dubblett; olika källpersoner blandas inte ihop. Nästa månads faktura blir ny även när OCR återanvänds. Osäker ändring får bara den berörda raden att hamna i granskning. En sådan bekräftad match ska kunna återanvändas senare. Likadana rader med olika status tilldelas inte gamla identiteter på måfå. De kända begränsningarna utan bank-ID dokumenteras, inte döljas av ett påstående om unik identitet.
 
-Dessa syntetiska prov ersätter inte Edges riktiga behörighetsprompt, privat TLS/DNS/VPN eller en faktisk VM-uppdatering. Det nya lokala provet gäller just den nya överföringen och importen, utan att återöppna det redan godkända läsprovet 0.1.2.
+## 18. Status, ålder och kopplad betalning
+
+Läs en uttrycklig statuskolumn med osignerad, signerad och bokförd status. Läs även okänd text, rubriken Behandlad, ett passerat datum och samma lista utan en tidigare rad. Prova äldre avläsning efter nyare och en okänd status efter en explicit status. Läs en faktisk betalningsrad som har en entydig matchande faktura, samt flera tvetydiga kandidater.
+
+Förväntat: bara exakt känd statuscell normaliseras; originalet bevaras. Frånvaro, rubrik och datum bevisar ingen betalning. Fakturaetiketten visas separat från härledd status och skapar inget fiktivt uppdrag. Ett korrekt länkat avläst betalningsuppdrag kan påverka fakturans status/prognos; tvetydig länk granskas. Ingen äldre eller okänd status får skriva över nyare explicit underlag eller framstå som ett nytt betalningsbevis. Två verkliga betalningsuppdrag får inte försvinna genom dubblettmatchning.
+
+## 19. Delvis import, granskning och sena svar
+
+Skicka en blandad avläsning med automatiska och tvetydiga rader. Granska bara återstående rader med ursprungliga index, ändra efter preview, spara, kasta eller låt underlaget gå ut. Prova en annan användare och den vanliga JSON-commit-endpointen. Byt plan/logga ut medan svar väntar. Upprepa överföringen efter avslutad granskning.
+
+Förväntat: automatiskt importerade poster finns kvar när resten kastas eller går ut. Senaste preview, ägare, livslängd och revision kontrolleras atomiskt. Gamla previews och andra användare kan inte spara. Kvittoräknare är förenliga med radantalet även efter manuell hantering. Sena svar återställer inte glömd nyckel, gamla bankrader eller gammal granskning. Popupen länkar till vanliga panelen när allt är hanterat och till granskningen bara när något återstår. Ursprunglig statustext renderas säkert som text.
+
+## 20. Migration, samtidighet och databasfel
+
+Uppgradera en syntetisk databas med faktiska tidigare tabeller, användbara nycklar och sparade ekonomiposter. Kör samtidig avläsning med nya ID:n och tvinga ett fel under sparning.
+
+Förväntat: migration `0004_automatic_sync` bevarar befintliga uppgifter och nycklar. Samtidig igenkänning skapar inga extra poster. Vid fel rullas ekonomiposter, matchningsminne och kvitto tillbaka tillsammans. Inga verkliga anslutningar används. Fallen ska köras mot SQLite och isolerad PostgreSQL; ingen reservdatabas får skapas.
+
+Dessa syntetiska prov verifierar kod och kontrakt. Det nya lokala provet gäller just automatisk import i 0.6.0/0.3.0. Det avslutade läs-/HTTPS-provet i föregående version behöver inte ett nytt grundgodkännande. Nya SEB-vyer och Nordea har egna kvarvarande observationsbehov.
 
 ## Automatiserad verifiering i repot
 
@@ -125,12 +143,13 @@ Dessa syntetiska prov ersätter inte Edges riktiga behörighetsprompt, privat TL
 | Explicit bildgranskning, identitet, kopplingar och commit | `tests/test_image_review.py` mot båda motorerna |
 | Autentiserade bild-endpoints och skydd mot kringgående av granskningen | `tests/test_image_web.py` |
 | Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
-| Nycklar, gränser, exakt återförsök, ägare, gallring, samtidig import/avbrott och transaktionsrollback | `tests/test_sync_service.py` mot båda motorerna |
-| HTTP-behörighet, 200-radersgräns och verklig JS-läsare/klient genom granskad import | `tests/test_sync_web.py` mot båda motorerna; Node/jsdom krävs för JS-kedjan |
+| Nycklar, gränser, återförsök, granskning, ägare, gallring och transaktionsrollback | `tests/test_sync_service.py` mot båda motorerna |
+| Automatisk import, avgränsning, multiplicitet, återkommande OCR och status | `tests/test_sync_matching_edges.py` och `tests/test_sync_automatic.py` mot båda motorerna |
+| HTTP-behörighet, 200-radersgräns och verklig JS-läsare/klient genom automatisk import | `tests/test_sync_web.py` mot båda motorerna; Node/jsdom krävs för JS-kedjan |
 | Tilläggets läsning, nätgräns, lokal konfiguration och återförsök | `extensions/edge/tests/`, körs med `npm test` |
-| Panelens explicita granskningsval, nyckelrensning och sena svar | `tests/browser/extension-sync.test.mjs`, körs med Node efter tilläggets testberoenden installerats |
+| Panelens explicita granskningsval, nyckelrensning och sena svar | `tests/browser/*.test.mjs`, körs med Node efter tilläggets testberoenden installerats |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.5.0/0.2.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.6.0/0.3.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
 
 ## Verifieringsordning under implementation
 

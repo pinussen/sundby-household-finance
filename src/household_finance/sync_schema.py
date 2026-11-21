@@ -19,6 +19,20 @@ from .import_schema import ImportError, _check_json_strings, _unique_object, can
 MAX_SYNC_BYTES = 256 * 1024
 MAX_SYNC_ROWS = 200
 
+STATUS_LABELS = {
+    "not_scheduled": {"ej inlagd för betalning"},
+    "draft": {"ej signerad", "osignerad", "väntar på signering", "att signera"},
+    "scheduled": {"signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning"},
+    "booked": {"bokförd", "betald", "genomförd", "utförd"},
+    "failed": {"misslyckad", "avvisad", "kunde inte genomföras"},
+    "cancelled": {"avbruten", "makulerad", "annullerad"},
+}
+
+
+def status_from_label(value):
+    normal = " ".join((value or "").split()).lower()
+    return next((state for state, labels in STATUS_LABELS.items() if normal in labels), "unknown")
+
 
 class SyncError(ValueError):
     """Public errors contain a fixed code and status, never rejected values."""
@@ -73,8 +87,9 @@ class ObservationRow(_Strict):
     displayed_date: str | None
     date_kind: Literal["invoice_due_date", "bank_payment_date", "unknown"]
     status_original: OriginalStatus | None
-    payment_state: Literal["unknown"]
+    payment_state: Literal["not_scheduled", "draft", "scheduled", "booked", "failed", "cancelled", "unknown"]
     source_record_id: None
+    reference: Alias | None = None
 
     @field_validator("amount_minor")
     @classmethod
@@ -118,9 +133,9 @@ class ObservationDiagnostics(_Strict):
 
 
 class Observation(_Strict):
-    schema_version: Literal["sundby-seb-read-v1"]
+    schema_version: Literal["sundby-seb-read-v1", "sundby-seb-read-v2"]
     source: Literal["seb"]
-    parser_version: Literal["seb-dom-probe-v1"]
+    parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2"]
     observed_at: str
     view_type: Literal["unclassified"]
     coverage: ObservationCoverage
@@ -146,6 +161,15 @@ class Observation(_Strict):
             or any(row.row_index != index for index, row in enumerate(self.records, 1))
         ):
             raise ValueError("INVALID_ROW_COUNTS")
+        v2 = self.schema_version == "sundby-seb-read-v2"
+        if self.parser_version != ("seb-dom-probe-v2" if v2 else "seb-dom-probe-v1"):
+            raise ValueError("INVALID_PARSER_VERSION")
+        for row in self.records:
+            if v2:
+                if "reference" not in row.model_fields_set or row.payment_state != status_from_label(row.status_original):
+                    raise ValueError("INVALID_STATUS_EVIDENCE")
+            elif "reference" in row.model_fields_set or row.payment_state != "unknown":
+                raise ValueError("INVALID_LEGACY_ROW")
         return self
 
 

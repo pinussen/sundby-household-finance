@@ -75,7 +75,7 @@ def observation(count=1):
         "coverage": {"state": "partial", "rows_observed": count,
                      "displayed_total": None, "pagination_state": "unknown"},
         "records": [{"row_index": index, "counterparty": f"{MARKER}-{index}",
-                     "amount_minor": "123450", "currency": "SEK", "displayed_date": "2030-11-28",
+                     "amount_minor": "123450", "currency": "SEK", "displayed_date": None,
                      "date_kind": "unknown", "status_original": "Invented unverified status",
                      "payment_state": "unknown", "source_record_id": None}
                     for index in range(1, count + 1)],
@@ -343,7 +343,7 @@ def test_synthetic_dom_reader_client_and_panel_share_the_actual_wire_contract(sy
 
     # jsdom loads only this independently invented table. Its URL is a parser
     # context string, not a navigation, and external resource loading is absent.
-    payload = javascript(r"""
+    payloads = javascript(r"""
         import assert from 'node:assert/strict';
         import { readFile } from 'node:fs/promises';
         import { randomUUID } from 'node:crypto';
@@ -351,29 +351,45 @@ def test_synthetic_dom_reader_client_and_panel_share_the_actual_wire_contract(sy
         import { validateReadResult } from './capture.js';
         import { prepareUpload } from './panel-sync.js';
         const html = '<!doctype html><html><body><table><thead><tr>'
-          + '<th>Mottagare</th><th>Förfallodatum</th><th>Belopp (SEK)</th><th>Status</th></tr></thead><tbody>'
-          + '<tr><td>Påhittade Testlunden AB</td><td>2030-11-28</td><td>1 234,56</td><td>Ej verifierad</td></tr>'
-          + '<tr><td>Fiktiva Provfjärden AB</td><td>2030-11-29</td><td>10,01</td><td>Ej verifierad</td></tr>'
+          + '<th>Mottagare</th><th>Förfallodatum</th><th>Belopp</th><th>Status</th><th>OCR</th></tr></thead><tbody>'
+          + '<tr><td>Påhittade Testlunden AB</td><td>2030-11-28</td><td>1 234,56</td><td>Signerad</td><td>00005021</td></tr>'
+          + '<tr><td>Fiktiva Provfjärden AB</td><td>2030-11-29</td><td>10,01</td><td>Ej verifierad</td><td>00005022</td></tr>'
           + '</tbody></table></body></html>';
         const dom = new JSDOM(html, {
           url: 'https://apps.seb.se/cps/payments/payment-initiation/', runScripts: 'outside-only',
         });
         try {
-          const read = JSON.parse(JSON.stringify(dom.window.eval(await readFile('./reader.js', 'utf8'))));
-          assert.equal(validateReadResult(read).ok, true);
-          assert.equal(read.observation.records.length, 2);
-          assert.equal(read.observation.records[0].amount_minor, '123456');
-          assert.equal(read.observation.records[0].payment_state, 'unknown');
-          process.stdout.write(prepareUpload(read.observation, randomUUID()));
+          const reader = await readFile('./reader.js', 'utf8');
+          function capture() {
+            const read = JSON.parse(JSON.stringify(dom.window.eval(reader)));
+            assert.equal(validateReadResult(read).ok, true);
+            assert.equal(read.observation.schema_version, 'sundby-seb-read-v2');
+            assert.equal(read.observation.records.length, 2);
+            assert.equal(read.observation.records[0].amount_minor, '123456');
+            assert.equal(read.observation.records[0].currency, null);
+            assert.equal(read.observation.records[0].payment_state, 'scheduled');
+            assert.equal(read.observation.records[0].reference, '00005021');
+            assert.equal(read.observation.records[1].payment_state, 'unknown');
+            return JSON.parse(prepareUpload(read.observation, randomUUID()));
+          }
+          process.stdout.write(JSON.stringify({first: capture(), next: capture()}));
         } finally { dom.window.close(); }
     """)
     client, sender, _, database, account_id = sync_panel
     headers = login(client)
     token = issue(client, headers, account_id)["token"]
+    payload = payloads["first"]
     response = send(sender, token, payload)
     assert response.status_code == 201, response.json()
+    assert response.json()["status"] == "committed"
+    assert response.json()["summary"] == {"new": 2, "updated": 0, "unchanged": 0, "needs_review": 0}
     replay = send(sender, token, payload)
     assert replay.status_code == 200, replay.json()
+    fresh = send(sender, token, payloads["next"])
+    assert fresh.status_code == 201, fresh.json()
+    assert fresh.json()["summary"] == {"new": 0, "updated": 0, "unchanged": 2, "needs_review": 0}
+    assert fresh.json()["draft_id"] != response.json()["draft_id"]
+    assert client.get(DRAFTS).json()["drafts"] == []
 
     validated = javascript(r"""
         import assert from 'node:assert/strict';
@@ -401,36 +417,41 @@ def test_synthetic_dom_reader_client_and_panel_share_the_actual_wire_contract(sy
           assert.equal(request.redirect, 'error');
           assert.equal(request.referrerPolicy, 'no-referrer');
           assert.equal(request.headers.Authorization, 'Bearer ' + input.token);
-          assert.equal(request.body, prepareUpload(input.payload.observation, input.payload.upload_id));
+          const expected = input.payloads[count];
+          assert.equal(request.body, prepareUpload(expected.observation, expected.upload_id));
           const reply = input.replies[count++];
           return new Response(JSON.stringify(reply.body), {
             status: reply.status, headers: {'content-type': 'application/json'},
           });
         }});
         assert.equal((await client.ready).connected, true);
-        const first = await client.submit(input.payload.observation, input.payload.upload_id);
-        const replay = await client.submit(input.payload.observation, input.payload.upload_id);
+        const first = await client.submit(input.payloads[0].observation, input.payloads[0].upload_id);
+        const replay = await client.submit(input.payloads[1].observation, input.payloads[1].upload_id);
+        const fresh = await client.submit(input.payloads[2].observation, input.payloads[2].upload_id);
         assert.equal(first.ok, true);
         assert.equal(replay.ok, true);
+        assert.equal(fresh.ok, true);
         assert.equal(first.replayed, false);
         assert.equal(replay.replayed, true);
+        assert.equal(fresh.replayed, false);
         assert.equal(first.draftId, replay.draftId);
-        assert.equal(count, 2);
-        process.stdout.write(JSON.stringify({first, replay}));
-    """, {"origin": ORIGIN, "token": token, "payload": payload, "replies": [
+        assert.notEqual(first.draftId, fresh.draftId);
+        assert.deepEqual(first.summary, {new: 2, updated: 0, unchanged: 0, needs_review: 0});
+        assert.deepEqual(fresh.summary, {new: 0, updated: 0, unchanged: 2, needs_review: 0});
+        assert.equal(count, 3);
+        process.stdout.write(JSON.stringify({first, replay, fresh}));
+    """, {"origin": ORIGIN, "token": token, "payloads": [payload, payload, payloads["next"]], "replies": [
         {"status": response.status_code, "body": response.json()},
         {"status": replay.status_code, "body": replay.json()},
+        {"status": fresh.status_code, "body": fresh.json()},
     ]})
-    draft_id = response.json()["draft_id"]
-    assert validated["first"]["reviewUrl"] == f"{ORIGIN}/#extension-draft={draft_id}"
+    assert validated["first"]["reviewUrl"] == f"{ORIGIN}/"
+    assert validated["fresh"]["reviewUrl"] == f"{ORIGIN}/"
     assert token not in json.dumps(validated)
-    url = f"{DRAFTS}/{draft_id}"
-    draft = client.get(url).json()["draft"]
-    preview = client.post(url + "/preview", json=reviewed(draft), headers=headers)
-    assert preview.status_code == 200, preview.json()
-    commit = client.post(url + "/commit", json={"preview_id": preview.json()["preview_id"]}, headers=headers)
-    assert commit.status_code == 200, commit.json()
     records = load_account_data(database, account_id)["records"]
     assert len(records) == 2
     assert sorted(row["amount_minor"] for row in records) == [1001, 123456]
-    assert all(row["payment_state"] == "unknown" for row in records)
+    assert all(row["currency"] == "SEK" for row in records)
+    by_reference = {row["reference"]: row for row in records}
+    assert by_reference["00005021"]["payment_state"] == "scheduled"
+    assert by_reference["00005022"]["payment_state"] == "unknown"

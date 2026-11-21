@@ -45,10 +45,10 @@
       </div>
       <section id="extension-sync-panel" class="panel">
         <div class="section-heading"><div><span class="eyebrow">FRÅN WEBBLÄSAREN</span><h2>Avläsningar från SEB</h2></div><button id="sync-reload" type="button" class="quiet">Hämta avläsningar</button></div>
-        <p>Tillägget skickar banklistan hit. Granska mottagna rader innan de läggs in i räkningsplanen.</p>
+        <p>Tillägget importerar nya rader och känner igen sådant som redan finns. Här visas bara rader som behöver din hjälp för att kunna matchas.</p>
         <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
         <details id="sync-connection"><summary>Koppla webbläsartillägget</summary>
-          <p class="small">Skapa en nyckel för vald räkningsplan ovan. Den får lämna in avläsningar från en bestämd SEB-vy i 90 dagar. Du kan återkalla den här.</p>
+          <p class="small">Skapa en nyckel för vald räkningsplan ovan. Den får importera avläsningar från en bestämd SEB-vy i 90 dagar. Du kan återkalla den här. Om banklistan saknar valuta används räkningsplanens valuta.</p>
           <form id="sync-key-form">
             <fieldset id="sync-key-fields" class="plain-fieldset">
               <div class="image-form-grid">
@@ -69,9 +69,10 @@
         </details>
         <div id="sync-drafts" class="sync-list"></div>
         <div id="sync-review" hidden>
-          <div class="section-heading"><h3>Granska avläsningen</h3><button id="sync-close-review" type="button" class="quiet">Tillbaka till avläsningar</button></div>
+          <div class="section-heading"><h3>Granska osäkra rader</h3><button id="sync-close-review" type="button" class="quiet">Tillbaka till avläsningar</button></div>
           <p id="sync-context"></p>
-          <p class="notice">Avläsningen är ett utsnitt. Välj om varje rad är ny eller redan finns. Okänd status är fortfarande okänd, och en saknad rad betyder inte att den är betald.</p>
+          <p id="sync-import-summary" class="small" hidden></p>
+          <p class="notice">Dessa rader kunde inte matchas automatiskt. Välj om de är nya eller hör till en tidigare post. En saknad rad betyder inte att den är betald.</p>
           <form id="sync-review-form">
             <fieldset id="sync-review-fields" class="plain-fieldset">
               <p id="sync-observed" class="small"></p>

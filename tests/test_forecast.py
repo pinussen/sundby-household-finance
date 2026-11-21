@@ -81,6 +81,49 @@ def test_unapproved_invoice_is_a_real_planning_need():
     assert result["scenarios"]["registered"]["end_balance_minor"] == 1_000_000
 
 
+@pytest.mark.parametrize("state,label", [("scheduled", "Signerad"), ("booked", "Betald")])
+def test_invoice_status_label_is_visible_without_inventing_a_payment(state, label):
+    bill = invoice()
+    bill.update(payment_state=state, status_original=label)
+    result = overview([balance(), bill])
+    shown = result["invoices"][0]
+    assert shown["status_original"] == label
+    assert shown["payment_state_observed"] == state
+    assert shown["evidence_kind"] == "bank_ui"
+    assert shown["status"] == "needs_review"
+    assert shown["remaining_minor"] == 300_000
+    assert result["end_balance_minor"] == 700_000
+    assert "PAYMENT_EVIDENCE_MISSING" in shown["warnings"]
+
+
+@pytest.mark.parametrize("invoice_state", ["unknown", "handled"])
+def test_actual_signed_order_covers_invoice_even_when_invoice_label_is_unknown(invoice_state):
+    bill = invoice()
+    bill["invoice_state"] = invoice_state
+    bill.update(payment_state="unknown", needs_review=True, warnings=["UNKNOWN_STATUS"])
+    result = overview([balance(), bill, payment()])
+    shown = result["invoices"][0]
+    assert shown["status"] == "scheduled"
+    assert shown["action_required"] is False
+    assert shown["remaining_minor"] == 300_000
+    assert shown["unscheduled_minor"] == 0
+    assert result["end_balance_minor"] == 700_000
+    partial = overview([balance(), bill, payment(amount=250_000)])
+    assert partial["invoices"][0]["status"] == "needs_review"
+    assert partial["invoices"][0]["unscheduled_minor"] == 50_000
+    # Uncertainty about identity or a conflicting observation is different
+    # from the invoice simply omitting its own payment-status label.
+    disputed = deepcopy(bill)
+    disputed["warnings"].append("OBSERVATION_CONFLICT")
+    assert overview([balance(), disputed, payment()])["invoices"][0]["status"] == "needs_review"
+    for explicit_state in ("failed", "cancelled", "draft"):
+        contradicted = deepcopy(bill)
+        contradicted["payment_state"] = explicit_state
+        result = overview([balance(), contradicted, payment()])
+        assert result["invoices"][0]["status"] == "needs_review"
+        assert result["invoices"][0]["action_required"] is True
+
+
 @pytest.mark.parametrize("state,status", [("draft", "draft"), ("scheduled", "scheduled")])
 def test_invoice_and_linked_order_are_never_counted_twice(state, status):
     result = overview([balance(), invoice(), payment(payment_state=state)])

@@ -302,7 +302,7 @@ def _commit_once(database, preview_id, actor):
         return _commit_in_session(session, preview_id, actor)
 
 
-def _commit_in_session(session, preview_id, actor):
+def _commit_in_session(session, preview_id, actor, *, skip_unchanged_history=False):
     """Apply a saved preview within the caller's existing atomic transaction."""
     preview = session.get(ImportPreview, preview_id)
     if preview is None or preview.actor != actor:
@@ -355,10 +355,11 @@ def _commit_in_session(session, preview_id, actor):
             current.conflicted = False
         elif action == "conflicts":
             current.conflicted = True
-        observations.append(RecordObservation(
-            record_id=record["record_id"], receipt_id=receipt.id,
-            observed_at=observed_at, data=record,
-        ))
+        if not (skip_unchanged_history and action in {"unchanged", "older"}):
+            observations.append(RecordObservation(
+                record_id=record["record_id"], receipt_id=receipt.id,
+                observed_at=observed_at, data=record,
+            ))
     # New records must exist before their immutable observations are added.
     session.flush()
     session.add_all(observations)

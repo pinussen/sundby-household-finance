@@ -310,7 +310,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                         and preview.payload.get("parser_version") == "image-review-v1"):
                     raise ImportFailure("IMAGE_PREVIEW_REQUIRES_IMAGE_ROUTE")
                 if (preview is not None and preview.actor == user["username"]
-                        and preview.payload.get("parser_version") == sync_service.SYNC_PARSER_VERSION):
+                        and preview.payload.get("parser_version") in {sync_service.SYNC_PARSER_VERSION, sync_service.AUTO_PARSER_VERSION}):
                     raise ImportFailure("SYNC_PREVIEW_REQUIRES_SYNC_ROUTE")
             return commit_import(database, value.preview_id, user["username"])
         return _reply(await run_in_threadpool(commit_json))

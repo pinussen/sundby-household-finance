@@ -1,4 +1,4 @@
-"""Private upload capabilities and bounded, review-only extension drafts."""
+"""Private upload capabilities, matching memory and bounded extension drafts."""
 
 from datetime import datetime
 
@@ -60,3 +60,22 @@ class SyncDraft(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, index=True)
     preview_id: Mapped[str | None] = mapped_column(ForeignKey("import_previews.id", ondelete="SET NULL"), nullable=True)
     receipt_id: Mapped[str | None] = mapped_column(ForeignKey("import_receipts.id", ondelete="RESTRICT"), nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    review_reasons: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
+class SyncMatch(Base):
+    """Private heuristic identity, not a bank-issued invoice identifier.
+
+    Equal sibling rows occupy separate occurrences. Scope excludes the upload
+    key so a replacement key can recognise the same source observations.
+    """
+
+    __tablename__ = "sync_matches"
+    __table_args__ = (CheckConstraint("occurrence >= 1", name="occurrence"),)
+    scope_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    occurrence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    record_id: Mapped[str] = mapped_column(ForeignKey("current_records.record_id", ondelete="RESTRICT"), nullable=False, index=True)
+    identity: Mapped[dict] = mapped_column(JSON, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

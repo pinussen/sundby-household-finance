@@ -52,23 +52,25 @@ Backup ska omfatta den **valda databasen** och nödvändiga privata lokala filer
 
 Verkliga backupmål, nycklar och återställningsinstruktioner för den egna installationen stannar i privat driftdokumentation. Automatiserad backup är ännu inte byggd i appen.
 
-Från panel 0.5.0 innehåller databasen även privata granskningsutkast, uppladdningsnycklarnas hashvärden och återförsökshistorik. De följer med en databasbackup. Gallring i den aktiva databasen raderar inte tidigare säkerhetskopior eller VM-snapshots; deras lagringstid, åtkomst och gallring ska ingå i den privata backuprutinen. En återläsning kan återställa gamla utkast och nycklars tidigare återkallelsestatus. Kontrollera och återkalla berörda uppladdningsnycklar innan den återlästa tjänsten tar emot nya överföringar. Bildkatalogen `image-jobs/` undantas fortsatt från backup enligt [PRIVACY.md](PRIVACY.md).
+Från panel 0.5.0 innehåller databasen även privata granskningsutkast, uppladdningsnycklarnas hashvärden och återförsökshistorik. Från 0.6.0 tillkommer permanenta lokala matchningar mellan avläsningar och ekonomiposter; dessa måste följa med databasbackupen för att igenkänningen ska bevaras. De följer med en databasbackup. Gallring i den aktiva databasen raderar inte tidigare säkerhetskopior eller VM-snapshots; deras lagringstid, åtkomst och gallring ska ingå i den privata backuprutinen. En återläsning kan återställa gamla utkast och nycklars tidigare återkallelsestatus. Kontrollera och återkalla berörda uppladdningsnycklar innan den återlästa tjänsten tar emot nya överföringar. Bildkatalogen `image-jobs/` undantas fortsatt från backup enligt [PRIVACY.md](PRIVACY.md).
 
 <a id="paneloverforing-i-050"></a>
 
-## Panelöverföring i 0.5.0
+<a id="paneloverforing-i-050"></a>
 
-Panel 0.5.0 och Edge 0.2.0 kopplar den redan fungerande SEB-avläsningen till den privata granskningskön. Driftansvarig uppdaterar paketet i tjänstens befintliga Pythonmiljö, kör **`household-finance db-upgrade`** med samma privata konfiguration och vald databas, och startar därefter om tjänsten. Migration `0003_extension_sync` behövs på båda databasmotorerna. [Körguiden](RUNNING.md#panelöverföring-i-050-och-edge-020) beskriver den avgränsade uppdateringen; ingen åtgärd har utförts på den verkliga VM:n genom repoarbetet.
+## Automatisk import i 0.6.0
+
+Panel 0.6.0 och Edge 0.3.0 automatiserar import efter användarens överföring. Driftansvarig uppdaterar paketet i tjänstens befintliga Pythonmiljö, kör **`household-finance db-upgrade`** med samma privata konfiguration och vald databas och startar om tjänsten. Migration `0004_automatic_sync` behövs i båda databasmotorerna. Befintlig kopplingsnyckel och HTTPS-adress behålls. Uppdatera även tilläggets filer och välj Reload. [Körguiden](RUNNING.md#automatisk-import-i-060-och-edge-030) beskriver uppdateringen; repoarbetet har inte ändrat den verkliga VM:n.
 
 Edge-datorn behöver kunna slå upp och nå den privata HTTPS-adressen och lita på dess certifikatkedja. Tilläggets adress, panelens adress och `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` ska använda samma origin, exempelvis `https://finance.example.invalid`. Adressen avser domänens rot; installation under en undersökväg stöds inte. Exempeladressen är en platshållare för privat konfiguration.
 
 Reverse proxyn ska föra vidare `Authorization` till uppladdningsrouten och korrekt HTTPS-protokoll till appen. Tillit till proxyheaders ska vara begränsad till den lokala betrodda proxyn. Undvik omdirigering av uppladdningsadressen: tillägget avvisar omdirigeringar och skickar inga panelcookies. Logga varken autentiseringsheaders, uppladdningsinnehåll eller svar med den nyutfärdade nyckeln. Appens loopback-port förblir intern.
 
-Nyckeln skapas i den autentiserade panelen och binds till en användare, plan, bankkälla, källperson och vy. Servern sparar bara dess hash. Den gäller i 90 dagar och kan återkallas separat; panelutloggning, lösenordsbyte och tjänsteomstart återkallar inte nyckeln. Den ger ingen läs-, gransknings- eller sparningsrätt. Granskning kräver vanlig panelinloggning, origin- och CSRF-kontroll. Återkallning hindrar fler uppladdningar men lämnar ägarens befintliga utkast granskningsbara.
+Nyckeln skapas i den autentiserade panelen och binds till en användare, plan, bankkälla, källperson och vy. Servern sparar bara dess hash. Den gäller i 90 dagar och kan återkallas separat; panelutloggning, lösenordsbyte och tjänsteomstart återkallar inte nyckeln. Från 0.6.0 kan den lämna validerade observationer som importeras automatiskt inom samma plan/källomfattning. Den ger ingen läsrätt eller rätt att manuellt avgöra kvarvarande tvetydiga rader. Sådan granskning kräver vanlig panelinloggning, origin- och CSRF-kontroll. Återkallning hindrar fler uppladdningar men lämnar ägarens befintliga utkast granskningsbara.
 
-Det följande lokala driftprovet gäller **den nya transporten och granskningskedjan**: fungerande HTTPS, ett utkast i rätt plan och hos rätt användare, bekräftad import samt stoppad uppladdning efter återkallning. Användaren utför provet i sin installation. Den återrapporterat godkända SEB-avläsningen i Edge 0.1.2 ska inte begäras om som ett separat nytt prov.
+Den återrapporterat fungerande kopplingen i 0.5.0/0.2.0 är ett avslutat prov. Det nya lokala provet gäller **automatisk import och igenkänning**: läs och skicka samma lista igen utan fler ekonomiposter; nya rader ska läggas till och bara tvetydigheter hamna i granskningskön. Verkliga uppgifter stannar i installationen. Nya SEB-vyer, Nordea-DOM och bakgrundssynk ingår inte.
 
-## Närmaste driftsteg
+## För en ny installation
 
 En uppdaterad VM med administrativ åtkomst och separerade kod-/datakataloger räcker för att förbereda installationen. Nästa åtkomststeg är en privat HTTPS-adress som båda panelanvändarna kan nå. Valet av VPN eller annan privat väg görs för den egna installationen; någon särskild befintlig lösning antas inte här.
 

@@ -63,6 +63,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     receipt = null;
     ui['review-link'].hidden = true;
     ui['review-link'].removeAttribute('href');
+    ui['review-link'].textContent = 'Öppna panelen';
   }
   function clearObservation() {
     captureGeneration += 1;
@@ -88,8 +89,8 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     }
     ui['send-section'].hidden = false;
     status('send-status', current.connected
-      ? 'Skicka dessa rader till panelen för granskning. Fakturor och betalningar ändras först efter granskning där.'
-      : 'Koppla panelen nedan för att skicka dessa rader till granskning.');
+      ? 'Panelen sparar nya rader och känner igen sådant som redan finns. Bara osäkra matchningar behöver granskas.'
+      : 'Koppla panelen nedan för att importera dessa rader.');
     updateButtons();
   }
 
@@ -138,7 +139,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
       status('connection-status', result.warning
         ? 'Kopplingen är sparad. En äldre webbplatsbehörighet kunde inte tas bort; kontrollera tilläggets behörigheter i Edge.'
         : 'Kopplingen är sparad. Nyckeln kontrolleras av panelen när du skickar.');
-      if (observation) status('send-status', 'Granska raderna ovan och välj Skicka till panelen.');
+      if (observation) status('send-status', 'Välj Skicka till panelen för att importera raderna. Panelen känner igen sådant som redan finns.');
     } else {
       status('connection-status', errorMessage(result), true);
     }
@@ -166,7 +167,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
       ? (result.warning ? 'Kopplingen är glömd. Webbplatsbehörigheten kunde inte tas bort; ta bort den i tilläggets Edge-inställningar.'
         : 'Adressen och importnyckeln är borttagna här. Nyckeln kan även återkallas i panelen.')
       : errorMessage(result), !result.ok);
-    if (observation) status('send-status', 'Koppla panelen nedan för att skicka dessa rader till granskning.');
+    if (observation) status('send-status', 'Koppla panelen nedan för att importera dessa rader.');
     updateButtons();
   }
 
@@ -175,7 +176,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     const generation = captureGeneration;
     sending = true;
     updateButtons();
-    status('send-status', 'Skickar de granskade raderna till panelen…');
+    status('send-status', 'Skickar raderna till panelen…');
     let result;
     try { result = await client.submit(observation, uploadId); }
     catch { result = { ok: false, error: 'NETWORK_FAILED' }; }
@@ -190,11 +191,30 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     const messages = {
       needs_review: 'Mottaget i panelen. Logga in där och granska underlaget innan det förs in i ekonomin.',
       committed: 'Den här överföringen finns redan sparad i panelen.',
-      discarded: 'Den här överföringen har tagits bort i panelen. Gör en ny avläsning om du vill skicka ett nytt underlag.',
-      expired: 'Den här överföringen har gått ut i panelen. Gör en ny avläsning om du vill skicka ett nytt underlag.',
+      discarded: 'Återstående granskningsrader har tagits bort. Redan importerade poster finns kvar i panelen. Läs listan på nytt om du vill skicka resterande rader igen.',
+      expired: 'Granskningen av återstående rader har gått ut. Redan importerade poster finns kvar i panelen. Läs listan på nytt om du vill skicka resterande rader igen.',
     };
-    status('send-status', messages[result.status] ?? MESSAGES.INVALID_REPLY);
+    let message = messages[result.status] ?? MESSAGES.INVALID_REPLY;
+    if (result.summary && ['needs_review', 'committed'].includes(result.status)) {
+      const summary = result.summary;
+      if (!summary.new && !summary.updated && !summary.needs_review) {
+        message = `${summary.unchanged} ${summary.unchanged === 1 ? 'rad fanns' : 'rader fanns'} redan i panelen. Inga nya poster skapades.`;
+      } else {
+        const parts = [];
+        if (summary.new) parts.push(`${summary.new} ${summary.new === 1 ? 'ny post' : 'nya poster'}`);
+        if (summary.updated) parts.push(`${summary.updated} ${summary.updated === 1 ? 'uppdaterad post' : 'uppdaterade poster'}`);
+        if (summary.unchanged) parts.push(`${summary.unchanged} redan ${summary.unchanged === 1 ? 'känd' : 'kända'}`);
+        message = parts.length ? `Klart: ${parts.join(', ')}.` : '';
+        if (summary.needs_review) message += ` ${summary.needs_review} ${summary.needs_review === 1 ? 'osäker rad behöver' : 'osäkra rader behöver'} granskas i panelen.`;
+        message = message.trim();
+      }
+      if (result.replayed) message = result.status === 'committed'
+        ? 'Den här överföringen är redan färdigbehandlad i panelen. Inga nya poster skapades av återförsöket.'
+        : `Samma överföring har redan tagits emot. ${message}`;
+    }
+    status('send-status', message);
     ui['review-link'].href = result.reviewUrl;
+    ui['review-link'].textContent = result.status === 'needs_review' ? 'Granska osäkra rader' : 'Öppna panelen';
     ui['review-link'].hidden = false;
     updateButtons();
   }

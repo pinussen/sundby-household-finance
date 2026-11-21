@@ -62,7 +62,7 @@ def _payload(count=1):
                      "displayed_total": None, "pagination_state": "unknown"},
         "records": [{"row_index": number, "counterparty": MARKER,
                      "amount_minor": "300050", "currency": None,
-                     "displayed_date": "2030-11-25", "date_kind": "unknown",
+                     "displayed_date": None, "date_kind": "unknown",
                      "status_original": "Synthetic unverified label", "payment_state": "unknown",
                      "source_record_id": None} for number in range(1, count + 1)],
         "warnings": ["CURRENCY_UNKNOWN", "UNKNOWN_DATE_KIND"],
@@ -146,7 +146,7 @@ def test_upgrade_from_0002_preserves_finances_and_enables_scoped_upload(storage)
     upgrade_database(database)
     assert load_account_data(database, account_id) == before
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0003_extension_sync"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0004_automatic_sync"
         assert session.get(Account, account_id).alias == "Invented plan before extension migration"
         assert session.get(ImportRevision, 1).revision == receipt["revision"] == 1
         assert session.get(ImportReceipt, receipt["receipt_id"]).counts == receipt["counts"]

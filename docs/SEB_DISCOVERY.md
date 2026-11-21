@@ -2,7 +2,7 @@
 
 Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåståenden. Ingen inloggad bankvy har undersökts i arbetet. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
 
-**Aktuell implementation:** version 0.4.0 innehåller lokal bildimport med granskning för både SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Tolken använder generella svenska fältnamn. Verkliga banklayouter och möjligheten att ta användbara skärmbilder i respektive app är ännu inte kontrollerade. Det befintliga SEB-underlaget nedan ger inte motsvarande belägg för Nordea.
+**Aktuell implementation:** bildimport finns för SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Användaren har godkänt SEB-bildläsningen, SEB-listans Edge-läsning och kopplingen till panelen i 0.5.0/0.2.0. Panel 0.6.0 automatiserar lokal igenkänning och import. Edge 0.3.0 kan dessutom läsa uttryckliga referens-/statusceller med syntetiskt provade regler. Bekräftelserna gäller den provade SEB-listan, inte nya statusvyer eller Nordea.
 
 ## Vad som är belagt
 
@@ -10,6 +10,8 @@ Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåstå
 |---|---|---|
 | Ny e-faktura | SEB beskriver förifyllda uppgifter, avisering och PDF-sparande [S1] | Individuell PDF är en reservkälla; bulkexport är inte verifierad |
 | Signering | E-fakturor läggs i uppdragslistan och signeras därefter [S2] | Förberedd/osignerad och signerad måste vara skilda tillstånd |
+| Kommande transaktioner | SEB:s internetbanksguide skiljer sparade osignerade uppdrag från signerade betalningar i kommande transaktioner [S9, s. 8 och 22–23] | Koppla faktiskt avläst uppdrag till fakturan innan den räknas som säkert inlagd |
+| Bokförda händelser | Kontots transaktionshistorik visar händelser som har ägt rum [S9, s. 7 och 9] | En motsvarande genomförd betalning måste identifieras; framtida datum är inget betalningsbevis |
 | Behandlad faktura | Även en borttagen faktura hamnar bland behandlade [S2] | Arkivering/listplacering får inte räcka som betalningsbevis |
 | Kontoöverblick | Appen beskriver tillgängligt belopp, transaktioner och kommande händelser [S3] | Exakt saldotyp och synliga fält i vald mobil-/webbvy måste observeras |
 | Autogiro | Gemensamt disponibelt konto stöds; medgivanden och täckningskrav beskrivs [S4, S5] | Medgivande och viss dragning får egna posttyper |
@@ -29,8 +31,8 @@ Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåstå
 
 | Fråga | Varför det behövs | Minsta möjliga verifiering |
 |---|---|---|
-| Exakt mobilvy och möjlig skärmbild | Avgör bildimportens underlag | Prova på den faktiska mobilen i båda bankerna; dokumentera endast generell struktur i repot |
-| Alternativ desktopvy och webbläsare | Avgör eventuell DOM-adapter | Observera vald desktopwebbläsare om den vägen behövs |
+| Skärmbild i Nordea och nya SEB-vyer | Avgör underlag utanför godkänd SEB-lista | Observera den nya vyn lokalt; be inte om nytt grundprov för den godkända SEB-vägen |
+| Nordeas desktopvy och nya SEB-vyer | Avgör ytterligare DOM-adaptrar | Observera bara nya vyers struktur; Edge-läsningen av SEB-listan är redan godkänd |
 | Saldorubriker och reservationer | Förhindrar dubbelräkning | Läs kontoöversikt/detalj med fältnamn; skriv inte ut kontonummer |
 | Faktura-ID, referens och status | Möjliggör säker matchning | En befintlig ny faktura och dess detaljvy |
 | Signerad framtida betalning | Skiljer planerat från förberett | En redan signerad post; läs etikett och datum utan ändring |
@@ -42,9 +44,17 @@ Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåstå
 
 Varken privatkunders strukturerade fakturaexport, fullständig lista över framtida autogiron eller tillgängligt e-faktura-API är verifierade här. Tidigare diskussioners API-påståenden används därför inte som implementationens kontrakt.
 
-## Närmaste praktiska observation
+## Betalningsstatus efter den fungerande fakturaläsningen
 
-Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betalning i vardera banken**, i den mobilvy som ska användas. Prova om en skärmbild går att ta och om relevanta fält är läsbara. Notera rubriker och synliga fält, vilket konto/källperson som visas, eventuellt stabilt ID, statusetiketten och om datum uttryckligen betyder förfallodag eller betalningsdag. Detta förändrar inget i banken.
+Den redan provade listan behöver inte ett nytt grundprov. För automatisk avstämning är nästa separata underlag **Kommande transaktioner** och därefter kontots historik. SEB:s guide visar att osignerade uppdrag ligger på sidan för ny betalning, medan signerade finns bland kommande transaktioner. [S9] Dokumentationen säger vad vyn betyder; den fastställer inte dess aktuella DOM, interna sökväg eller vilka identifierare läsaren kan hämta.
+
+Tillägg 0.3.0 tillåter fortfarande bara den redan provade `payment-initiation`-sidan. Exakta etiketter i en märkt statuskolumn kan normaliseras och originaltexten visas i panelen. **Behandlad**, **Kommande**, knappar och listans frånvaro normaliseras inte till betald. Särskilt är behandlade e-fakturor otillräckligt underlag: även borttagna fakturor hamnar där. [S2]
+
+En faktiskt avläst betalningspost kan länkas till en entydigt matchad faktura med rätt referens eller full fältkombination. Fakturaetikett och bokförd kontohändelse förblir separata observationer. Appen skapar inte ett fiktivt uppdrag från texten på en faktura.
+
+## Närmaste praktiska observation för nya vyer
+
+För SEB återstår en redan signerad framtida betalning och en genomförd betalning i respektive vy. Notera generella rubriker, kolumner, eventuell referens och datumets betydelse lokalt utan att ändra något i banken. Nordea behöver egna observationer av både faktura- och betalningsvyer. Godkänd SEB-fakturaläsning ska inte återöppnas.
 
 Dokumentera fältnamn och allmän struktur med helt syntetiska exempelvärden. Verkliga skärmbilder och exporter stannar lokalt även när de maskeras; de får inte användas som fixtures eller skickas till GitHub/externa kodassistenter. Kontonummer, personnummer, verklig OCR och sessionslänkar ska inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från den allmänna strukturen enligt [PRIVACY.md](PRIVACY.md).
 
@@ -68,4 +78,5 @@ Samtliga hämtade 2026-11-21. Inga lanseringsdatum härleds från sökmotorns in
 - **S6:** [SEB – Internetfullmakt](https://seb.se/var-kundservice/49254-hur-ger-jag-fullmakt-foer-internetbanken)
 - **S7:** [SEB – Banköverföringar och bryttider](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/overforingar-och-bryttider)
 - **S8:** [SEB – När drar ni månadsbeloppet för mitt bolån?](https://seb.se/var-kundservice/996-naer-drar-ni-manadsbeloppet-foer-mitt-bolan)
+- **S9:** [SEB – Using the Internet banking for individuals](https://seb.se/pow/content/pdf/guide_internetbanken_privat_eng.pdf), s. 7–9 och 22–23; hämtad 2026-11-21. Guidens bilder och ordval är stöd för flödets betydelse, inte ett verifierat DOM-kontrakt.
 - **N1:** [Nordea – Kontoutdrag](https://www.nordea.se/privat/produkter/konton-betalningar/kontoutdrag.html)

@@ -90,13 +90,31 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.2.0');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.3.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
   await popup.read();
   assert.equal(captureCount, 1);
   assert.equal(document.getElementById('results').hidden, false);
+});
+
+test('v2 shows an explicit bank status and its interpretation without inferring from generic wording', async t => {
+  const captured = observation([
+    record({ reference: '00001881', status_original: 'Signerad', payment_state: 'scheduled' }),
+    record({ reference: null, status_original: 'Bokförd', payment_state: 'booked' }),
+    record({ reference: null, status_original: 'Behandlad', payment_state: 'unknown' }),
+  ], { schema_version: 'sundby-seb-read-v2', parser_version: 'seb-dom-probe-v2' });
+  const { document, popup } = setup(t, async () => ({ ok: true, observation: captured }));
+  await popup.read();
+  const rows = [...document.getElementById('records-body').querySelectorAll('tr')];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].cells[3].firstChild.textContent, 'Signerad');
+  assert.equal(rows[0].cells[3].querySelector('.cell-detail').textContent, 'Signerat / väntar');
+  assert.equal(rows[1].cells[3].firstChild.textContent, 'Bokförd');
+  assert.equal(rows[1].cells[3].querySelector('.cell-detail').textContent, 'Bokfört');
+  assert.equal(rows[2].cells[3].textContent, 'Behandlad');
+  assert.equal(rows[2].cells[3].querySelector('.cell-detail'), null);
 });
 
 test('captured values are literal text and original status is never inferred', async t => {

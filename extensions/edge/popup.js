@@ -82,7 +82,17 @@ function renderRecord(document, record) {
   row.append(amountCell);
 
   const status = record.status_original?.trim() || null;
-  row.append(element(document, 'td', status ? '' : 'unknown', status ?? 'Okänd'));
+  const statusCell = element(document, 'td', status ? '' : 'unknown', status ?? 'Okänd');
+  const state = {
+    not_scheduled: 'Inte upplagd för betalning',
+    draft: 'Utkast / ej signerat',
+    scheduled: 'Signerat / väntar',
+    booked: 'Bokfört',
+    failed: 'Misslyckat',
+    cancelled: 'Makulerat',
+  }[record.payment_state];
+  if (state) statusCell.append(element(document, 'span', 'cell-detail', state));
+  row.append(statusCell);
   return row;
 }
 

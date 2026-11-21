@@ -10,6 +10,20 @@ const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"])
 const LAYOUTS = new Set(["table", "roles", "action_rows", "mixed"]);
 const MAX_AMOUNT = 9223372036854775807n;
 const FAILURE_COUNT_FIELDS = ["tables", "rows", "cells", "action_controls", "open_shadow_roots", "iframes"];
+// Match only whole semantic status labels. A familiar word inside arbitrary
+// bank text must not promote an invoice to a signed or completed payment.
+const PAYMENT_STATUSES = new Map([
+  ["ej inlagd för betalning", "not_scheduled"],
+  ...["ej signerad", "osignerad", "väntar på signering", "att signera"].map(label => [label, "draft"]),
+  ...["signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning"].map(label => [label, "scheduled"]),
+  ...["bokförd", "betald", "genomförd", "utförd"].map(label => [label, "booked"]),
+  ...["misslyckad", "avvisad", "kunde inte genomföras"].map(label => [label, "failed"]),
+  ...["avbruten", "makulerad", "annullerad"].map(label => [label, "cancelled"]),
+]);
+
+function stateFromStatus(value) {
+  return PAYMENT_STATUSES.get((value || "").replace(/\s+/gu, " ").trim().toLowerCase()) || "unknown";
+}
 
 function keysAre(value, names) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -77,8 +91,9 @@ export function validateReadResult(result) {
   const value = result.observation;
   if (!keysAre(value, ["schema_version", "source", "parser_version", "observed_at",
     "view_type", "coverage", "records", "warnings", "diagnostics"])) return invalid;
-  if (value.schema_version !== "sundby-seb-read-v1" || value.source !== "seb"
-    || value.parser_version !== "seb-dom-probe-v1" || value.view_type !== "unclassified"
+  const legacy = value.schema_version === "sundby-seb-read-v1";
+  if ((!legacy && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
+    || value.parser_version !== (legacy ? "seb-dom-probe-v1" : "seb-dom-probe-v2") || value.view_type !== "unclassified"
     || typeof value.observed_at !== "string"
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.observed_at)
     || !Number.isFinite(Date.parse(value.observed_at))
@@ -93,13 +108,17 @@ export function validateReadResult(result) {
     || !value.warnings.every((warning) => typeof warning === "string"
       && /^[A-Z][A-Z0-9_]{0,79}$/u.test(warning))) return invalid;
   for (const [index, row] of value.records.entries()) {
-    if (!keysAre(row, ["row_index", "counterparty", "amount_minor", "currency", "displayed_date",
-      "date_kind", "status_original", "payment_state", "source_record_id"])
+    const fields = ["row_index", "counterparty", "amount_minor", "currency", "displayed_date",
+      "date_kind", "status_original", "payment_state", "source_record_id"];
+    if (!legacy) fields.push("reference");
+    if (!keysAre(row, fields)
       || row.row_index !== index + 1 || !textOrNull(row.counterparty, 200)
       || !validAmount(row.amount_minor) || (row.currency !== null && !CURRENCIES.has(row.currency))
       || !validDate(row.displayed_date) || !DATE_KINDS.has(row.date_kind)
       || (row.displayed_date === null && row.date_kind !== "unknown")
-      || !textOrNull(row.status_original, 300) || row.payment_state !== "unknown"
+      || !textOrNull(row.status_original, 300)
+      || row.payment_state !== (legacy ? "unknown" : stateFromStatus(row.status_original))
+      || (!legacy && !textOrNull(row.reference, 160))
       || row.source_record_id !== null) return invalid;
   }
   return result;

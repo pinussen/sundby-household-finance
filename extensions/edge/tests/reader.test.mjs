@@ -39,8 +39,8 @@ test("semantic table returns only the approved observation fields", () => {
   const result = probe(table([row()]));
   assert.equal(result.ok, true);
   const observation = result.observation;
-  assert.equal(observation.schema_version, "sundby-seb-read-v1");
-  assert.equal(observation.parser_version, "seb-dom-probe-v1");
+  assert.equal(observation.schema_version, "sundby-seb-read-v2");
+  assert.equal(observation.parser_version, "seb-dom-probe-v2");
   assert.equal(observation.view_type, "unclassified");
   assert.deepEqual(observation.coverage, { state: "partial", rows_observed: 1, displayed_total: null, pagination_state: "unknown" });
   assert.deepEqual(observation.records[0], {
@@ -52,6 +52,7 @@ test("semantic table returns only the approved observation fields", () => {
     date_kind: "invoice_due_date",
     status_original: "Avvaktar granskning",
     payment_state: "unknown",
+    reference: null,
     source_record_id: null,
   });
   assert.equal(observation.diagnostics.layout, "table");
@@ -64,6 +65,74 @@ test("semantic ARIA rows retain column labels and bank payment date meaning", ()
   assert.equal(result.observation.diagnostics.layout, "roles");
   assert.equal(result.observation.records[0].date_kind, "bank_payment_date");
   assert.equal(result.observation.records[0].currency, "EUR");
+});
+
+test("explicit row status distinguishes unsigned, scheduled, completed and failed payments", () => {
+  const examples = [
+    ["Ej inlagd för betalning", "not_scheduled"],
+    ["Ej signerad", "draft"], ["Osignerad", "draft"], ["Väntar på signering", "draft"], ["Att signera", "draft"],
+    ["Signerad", "scheduled"], ["Signerad – väntar", "scheduled"], ["Signerad - väntar", "scheduled"],
+    ["Godkänd för betalning", "scheduled"],
+    ["Bokförd", "booked"], ["Betald", "booked"], ["Genomförd", "booked"], ["Utförd", "booked"],
+    ["Misslyckad", "failed"], ["Avvisad", "failed"], ["Kunde inte genomföras", "failed"],
+    ["Avbruten", "cancelled"], ["Makulerad", "cancelled"], ["Annullerad", "cancelled"],
+  ];
+  const result = probe(table(examples.map(([label]) => row("Fiktiv Statusmottagare AB", "2034-06-12", "427,12", label))));
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.observation.records.map(item => [item.status_original, item.payment_state]), examples);
+  const spaces = probe(table([row("Fiktiv Rad AB", "2034-06-12", "427,12", "  GODKÄND\u00a0 FÖR\n BETALNING ")]));
+  assert.equal(spaces.observation.records[0].payment_state, "scheduled");
+});
+
+test("handled, unpaid, generic and negated status labels do not claim a payment outcome", () => {
+  const labels = ["Obetald", "Behandlad", "Planerad", "Registrerad", "Godkänd", "Ej betald", "Inte bokförd",
+    "Betald?", "Inte signerad ännu", "Genomförd delvis", "Signerad men stoppad", "Betald 2034-06-12"];
+  const result = probe(table(labels.map(label => row("Fiktiv Kontroll AB", "2034-06-12", "427,12", label))));
+  assert.ok(result.observation.records.every(item => item.payment_state === "unknown"));
+  assert.deepEqual(result.observation.records.map(item => item.status_original), labels);
+});
+
+test("section headings, payee text, controls and hidden text cannot supply row payment status", () => {
+  const result = probe(`<section><h2>Behandlade e-fakturor</h2><h3>Signerade betalningar</h3>${table([
+    row("Betald", "2034-06-12", "427,12", "<button>Betald</button><span hidden>Bokförd</span>"),
+    row("Signerad", "2034-06-12", "427,12", ""),
+  ])}</section>`);
+  assert.ok(result.observation.records.every(item => item.payment_state === "unknown" && item.status_original === null));
+  const duplicate = probe(table([
+    '<tr><td>Fiktiv Kontroll AB</td><td>2034-06-12</td><td>427,12</td><td>Betald</td><td>Betald</td></tr>',
+  ], ["Mottagare", "Betaldatum", "Belopp (SEK)", "Status", "Betalningsstatus"]));
+  assert.equal(duplicate.observation.records[0].payment_state, "unknown");
+  assert.equal(duplicate.observation.records[0].status_original, null);
+  assert.ok(duplicate.observation.warnings.includes("AMBIGUOUS_FIELDS"));
+});
+
+test("only explicitly labeled reference cells are captured, preserving leading zeros", () => {
+  for (const label of ["OCR", "OCR-nummer", "Referens", "Fakturanummer", "Invoice number"]) {
+    const result = probe(table([
+      '<tr data-record-id="PRIVATE_ID_SENTINEL"><td>Fiktiv Referens AB</td><td>2034-06-12</td><td>427,12</td><td>000271-008<span hidden>PRIVATE_REFERENCE_SENTINEL</span><input value="PRIVATE_FORM_SENTINEL"></td></tr>',
+    ], ["Mottagare", "Betaldatum", "Belopp (SEK)", label]));
+    assert.equal(result.observation.records[0].reference, "000271-008");
+    assert.equal(result.observation.records[0].source_record_id, null);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/u);
+  }
+  const unlabeled = probe(table([
+    '<tr><td>Fiktiv Referens AB</td><td>2034-06-12</td><td>427,12</td><td>000271</td></tr>',
+  ], ["Mottagare", "Betaldatum", "Belopp (SEK)", "Ej godkänd kolumn"]));
+  assert.equal(unlabeled.observation.records[0].reference, null);
+});
+
+test("ambiguous, hidden or overlong reference values cannot become partial identities", () => {
+  const multiple = probe(table([
+    '<tr><td>Fiktiv Referens AB</td><td>2034-06-12</td><td>427,12</td><td>000271</td><td>INV-871</td></tr>',
+  ], ["Mottagare", "Betaldatum", "Belopp (SEK)", "OCR", "Fakturanummer"]));
+  assert.equal(multiple.observation.records[0].reference, null);
+  assert.ok(multiple.observation.warnings.includes("AMBIGUOUS_FIELDS"));
+  for (const reference of ['<span hidden>PRIVATE_REFERENCE_SENTINEL</span>', "0".repeat(161)]) {
+    const result = probe(table([
+      `<tr><td>Fiktiv Referens AB</td><td>2034-06-12</td><td>427,12</td><td>${reference}</td></tr>`,
+    ], ["Mottagare", "Betaldatum", "Belopp (SEK)", "OCR"]));
+    assert.equal(result.observation.records[0].reference, null);
+  }
 });
 
 test("Betaldatum heading supplies payment date without detectable action controls", () => {

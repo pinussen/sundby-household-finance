@@ -301,3 +301,52 @@ test('a draft link waits for login and selects its own plan before showing revie
   assert.equal(h.field(0, 'identity').value, '');
   assert.equal(h.calls.some(call => call.method !== 'GET'), false);
 });
+
+test('partial auto-import reviews only unresolved rows with their original index and plan currency', async t => {
+  const h = await harness(t);
+  const selected = h.drafts[0];
+  selected.summary = { new: 3, updated: 1, unchanged: 2, needs_review: 1 };
+  selected.rows_observed = 7;
+  selected.currency = 'SEK';
+  selected.review_reasons = { '7': 'CHANGED_FIELDS' };
+  selected.observation.records = [{ ...selected.observation.records[0], row_index: 7,
+    reference: '00003107', payment_state: 'scheduled', status_original: 'Signerad' }];
+  h.$('sync-reload').click(); await settle(); await h.open();
+  assert.match(h.$('sync-drafts').textContent, /1 rad behöver granskas/);
+  assert.match(h.$('sync-import-summary').textContent, /3 nya, 1 uppdaterad och 2 redan kända/);
+  assert.equal(h.rows().length, 1);
+  assert.equal(h.rows()[0].dataset.clientId, 'dom-row-7');
+  assert.equal(h.field(0, 'currency').value, 'SEK');
+  assert.equal(h.field(0, 'payment_state').value, 'scheduled');
+  assert.equal(h.field(0, 'reference').value, '00003107');
+  assert.equal(h.field(0, 'identity').value, '');
+  assert.match(h.$('sync-records').textContent, /belopp eller datum har ändrats/);
+  assert.match(h.$('sync-records').textContent, /Räkningsplanens valuta SEK används/);
+  h.change(h.field(0, 'identity'), `existing:${CANDIDATE}`);
+  h.change('sync-review-confirmed', true); h.submit('sync-review-form'); await settle();
+  const preview = h.calls.find(call => call.url.endsWith('/preview'));
+  assert.equal(preview.body.records.length, 1);
+  assert.equal(preview.body.records[0].client_id, 'dom-row-7');
+  assert.equal(preview.body.records[0].record.currency, 'SEK');
+  assert.equal(preview.body.records[0].record.payment_state, 'scheduled');
+  assert.equal(preview.body.records[0].record.reference, '00003107');
+});
+
+test('discarding unresolved rows never says already imported records were removed', async t => {
+  const h = await harness(t);
+  h.drafts[0].summary = { new: 1, updated: 0, unchanged: 0, needs_review: 1 };
+  h.$('sync-reload').click(); await settle();
+  h.button('sync-drafts', 'Ta bort återstående rader').click(); await settle();
+  assert.ok(h.calls.some(call => call.method === 'DELETE' && call.url === path(DRAFT_A)));
+  assert.match(h.$('sync-message').textContent, /Poster som redan importerats finns kvar/);
+  assert.doesNotMatch(h.$('sync-message').textContent, /Inga rader importerades/);
+});
+
+test('empty review queue reports that automatic imports are already in the overview', async t => {
+  const h = await harness(t);
+  h.drafts[0].status = 'committed';
+  h.$('sync-reload').click(); await settle();
+  assert.match(h.$('sync-drafts').textContent, /Inga rader behöver granskas/);
+  assert.match(h.$('sync-drafts').textContent, /Automatiskt importerade poster visas i översikten/);
+  assert.equal(h.$('sync-drafts').querySelectorAll('button').length, 0);
+});

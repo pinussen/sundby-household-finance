@@ -4,6 +4,15 @@
   const currencies=[["","Välj valuta"],...["SEK","EUR","USD","GBP","NOK","DKK"].map(value=>[value,value])];
   const invoiceStates=[["unknown","Okänd"],["open","Öppen"],["handled","Hanterad"],["cancelled","Makulerad"]];
   const paymentStates=[["unknown","Okänd"],["not_scheduled","Inte upplagd"],["draft","Utkast / ej signerat"],["scheduled","Signerat / väntar"],["booked","Bokfört"],["failed","Misslyckat"],["cancelled","Makulerat"]];
+  const reviewReasons={
+    AMBIGUOUS_MATCH:"Flera tidigare poster kan stämma med den här raden.",
+    CHANGED_FIELDS:"Raden liknar en tidigare post men belopp eller datum har ändrats.",
+    MISSING_FIELDS:"Raden saknar uppgifter som behövs för automatisk import.",
+    CROSS_VIEW_AMBIGUOUS:"En tidigare faktura eller betalning kan avse samma kostnad. Kontrollera kopplingen.",
+    UNSUPPORTED_CURRENCY:"Valutan kan inte importeras till den här räkningsplanen. Kontrollera vilken plan raden hör till.",
+    AMBIGUOUS_STATUS:"Statusen skiljer sig mellan poster som annars ser likadana ut. Kontrollera vilken post som ska uppdateras.",
+    IMPORT_CONFLICT:"Tidigare uppgifter står i konflikt med den här raden. Kontrollera ändringen innan du sparar.",
+  };
   let epoch=0, reviewEpoch=0, revision=0, listEpoch=0, account="", draft=null, rows=[], candidates={}, currentPreview=null, busy=false, createdKeyId=null;
   let linkedDraft=null, openingLink=false;
   Object.assign(labels, {
@@ -37,6 +46,7 @@
     reviewEpoch+=1;draft=null;rows=[];candidates={};invalidate();setBusy(false);
     $("sync-review").hidden=true;$("sync-review-form").reset();$("sync-records").replaceChildren();
     $("sync-context").textContent="";$("sync-observed").textContent="";
+    $("sync-import-summary").textContent="";$("sync-import-summary").hidden=true;
   }
   function reset(personal=false) {
     epoch+=1;listEpoch+=1;closeReview();clearKey();$("sync-key-fields").disabled=!csrf || !account || location.protocol!=="https:";
@@ -52,6 +62,10 @@
   }
   function amountLabel(item) { return item.amount_minor===null || item.amount_minor===undefined?"Okänt belopp":`${amountInput(item.amount_minor)} ${item.currency || "(valuta saknas)"}`; }
   function candidateLabel(item) { return [item.counterparty || "Okänd mottagare",amountLabel(item),item.invoice_due_date || item.bank_payment_date || item.expected_debit_date,item.reference?`Ref ${item.reference}`:""].filter(Boolean).join(" · "); }
+  function summaryText(summary) {
+    if(!summary)return "";
+    return `${summary.new} ${summary.new===1?"ny":"nya"}, ${summary.updated} ${summary.updated===1?"uppdaterad":"uppdaterade"} och ${summary.unchanged} redan ${summary.unchanged===1?"känd post har":"kända poster har"} hanterats automatiskt. ${summary.needs_review} ${summary.needs_review===1?"rad återstår":"rader återstår"} att granska.`;
+  }
   function field(row,container,name,title,value,{choices,type="text",max,required=false}={}) {
     const label=el("label",title), input=el(choices?"select":"input");input.dataset.field=name;input.required=required;
     if(choices){for(const [id,text] of choices){const option=el("option",text);option.value=id;input.append(option);}input.value=value??"";}
@@ -78,22 +92,25 @@
     const original=[amountLabel(observed),observed.displayed_date?`${observed.displayed_date} (${dateMeaning})`:"Okänt datum",observed.status_original?`Status i banken: ${observed.status_original}`:"Ingen uttrycklig status avläst"].join(" · ");
     const remove=el("button","Hoppa över raden","quiet record-remove");remove.type="button";remove.addEventListener("click",()=>{if(busy)return;rows=rows.filter(item=>item!==row);box.remove();invalidate();$("sync-review-confirmed").checked=false;});
     top.append(el("p",original,"small"),remove);box.append(top);
+    const reason=draft.review_reasons?.[String(observed.row_index)];
+    if(reason)box.append(el("p",reviewReasons[reason] || "Den här raden behöver kontrolleras innan den kan importeras.","small notice"));
     const important=el("div",undefined,"image-field-grid");box.append(important);
     field(row,important,"amount_minor","Belopp",observed.amount_minor);
-    field(row,important,"currency","Valuta",observed.currency,{choices:currencies,required:true});
+    field(row,important,"currency","Valuta",observed.currency ?? draft.currency,{choices:currencies,required:true});
+    if(!observed.currency && draft.currency)important.append(el("p",`Banklistan saknar valuta. Räkningsplanens valuta ${draft.currency} används.`,"small muted"));
     const identityLabel=el("label","Ny eller tidigare sparad post?"), identity=el("select");identity.dataset.field="identity";identity.required=true;identityLabel.append(identity);box.append(identityLabel);row.identity=identity;
     const searchLabel=el("label","Filtrera tidigare poster"), search=el("input");search.type="search";search.autocomplete="off";search.placeholder="Mottagare eller referens";searchLabel.append(search);row.search=search;box.append(searchLabel);
     const details=el("details"), fields=el("div",undefined,"image-field-grid");details.append(el("summary","Kontrollera datum, status och övriga uppgifter"),fields);box.append(details);
     field(row,fields,"counterparty","Mottagare / avsändare",observed.counterparty,{max:200});
-    field(row,fields,"reference","OCR / referens",null,{max:160});
+    field(row,fields,"reference","OCR / referens",observed.reference ?? null,{max:160});
     field(row,fields,"invoice_due_date","Förfallodag",observed.date_kind==="invoice_due_date"?observed.displayed_date:null,{type:"date"});
     field(row,fields,"bank_payment_date","Bankens betalningsdag",observed.date_kind==="bank_payment_date"?observed.displayed_date:null,{type:"date"});
     field(row,fields,"expected_debit_date","Väntad dragningsdag",null,{type:"date"});
     if(row.type==="invoice")field(row,fields,"invoice_state","Fakturans status","unknown",{choices:invoiceStates});
     if(row.type==="payment")field(row,fields,"direction","Riktning","out",{choices:[["out","Ut från kontot"],["in","In på kontot"]]});
-    field(row,fields,"payment_state","Betalningens status","unknown",{choices:paymentStates});
+    field(row,fields,"payment_state","Betalningens status",observed.payment_state || "unknown",{choices:paymentStates});
     field(row,fields,"status_original","Status som står i banken",observed.status_original,{max:300});
-    details.append(el("p","Datum och knappar visar inte om betalningen är signerad eller bokförd. Lämna status okänd när du inte vet.","small muted"));
+    details.append(el("p","Betalningsstatus hämtas från en uttrycklig status i banken. Datum, knappar eller en saknad rad räcker inte. Lämna status okänd när banken inte visar den.","small muted"));
     const previous=el("details"), previousText=el("pre");previous.append(el("summary","Visa tidigare uppgifter"),previousText);previous.hidden=true;row.previous=previous;row.previousText=previousText;box.append(previous);
     if(row.type==="payment") {
       const label=el("label","Betalar en tidigare importerad faktura"), select=el("select"), empty=el("option","Ingen ny koppling");empty.value="";select.append(empty);select.dataset.field="linked_invoice_id";
@@ -114,13 +131,15 @@
   }
   function renderDrafts(values) {
     const list=$("sync-drafts");list.replaceChildren();
-    if(!values.length){list.append(el("p","Inga avläsningar väntar i den här räkningsplanen. Välj Skicka till panelen i tillägget när du har läst en banklista.","small muted"));return;}
+    if(!values.length){list.append(el("p","Inga rader behöver granskas i den här räkningsplanen. Automatiskt importerade poster visas i översikten.","small muted"));return;}
     for(const item of values) {
       const box=el("div",undefined,"sync-item"), description=el("div"), actions=el("div",undefined,"sync-actions");
-      description.append(el("strong",`${viewNames[item.view_type]} · ${item.source_user_alias}`),el("small",`${item.rows_observed} rader · avläst ${instant(item.captured_at)} · granska senast ${instant(item.expires_at)}`));
-      const open=el("button","Granska"), discard=el("button","Ta bort avläsningen","quiet");open.type=discard.type="button";open.disabled=discard.disabled=busy;
+      const remaining=item.summary?.needs_review ?? item.rows_observed;
+      description.append(el("strong",`${viewNames[item.view_type]} · ${item.source_user_alias}`),el("small",`${remaining} ${remaining===1?"rad behöver":"rader behöver"} granskas · avläst ${instant(item.captured_at)} · granska senast ${instant(item.expires_at)}`));
+      if(item.summary)description.append(el("small",summaryText(item.summary)));
+      const open=el("button","Granska"), discard=el("button","Ta bort återstående rader","quiet");open.type=discard.type="button";open.disabled=discard.disabled=busy;
       open.addEventListener("click",()=>void openDraft(item.id));
-      discard.addEventListener("click",()=>void guarded(async token=>{if(busy)return;discard.disabled=true;try{await api(path(item.id),{method:"DELETE",body:"{}"});if(!live(token))return;if(draft?.id===item.id)closeReview();say("Avläsningen är borttagen. Inga rader importerades från den.");await reload(token);}finally{if(live(token))discard.disabled=false;}}));
+      discard.addEventListener("click",()=>void guarded(async token=>{if(busy)return;discard.disabled=true;try{await api(path(item.id),{method:"DELETE",body:"{}"});if(!live(token))return;if(draft?.id===item.id)closeReview();say("De återstående raderna är borttagna från granskningen. Poster som redan importerats finns kvar i räkningsplanen.");await reload(token);}finally{if(live(token))discard.disabled=false;}}));
       actions.append(open,discard);box.append(description,actions);list.append(box);
     }
   }
@@ -145,6 +164,7 @@
       draft=value;candidates=Object.fromEntries(results.map(([type,data])=>[type,data.records || []]));
       $("sync-context").textContent=`SEB · ${value.source_user_alias} · ${viewNames[value.view_type]} · Plan: ${planName(value.account_id)}${value.source_account_alias?` · Källkonto: ${value.source_account_alias}`:""}`;
       $("sync-observed").textContent=`Avläst ${instant(value.captured_at)}. Granska senast ${instant(value.expires_at)}.`;
+      $("sync-import-summary").textContent=summaryText(value.summary);$("sync-import-summary").hidden=!value.summary;
       for(const observed of value.observation.records)addRecord(observed);
       $("sync-review").hidden=false;$("sync-message").hidden=true;$("sync-review").scrollIntoView?.({block:"start"});
     } catch(error) {if(live(token) && request===reviewEpoch)say(error.message,true);}

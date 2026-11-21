@@ -16,6 +16,16 @@ function sample() {
   } };
 }
 
+function sampleV2(status = null, state = "unknown") {
+  const value = sample();
+  value.observation.schema_version = "sundby-seb-read-v2";
+  value.observation.parser_version = "seb-dom-probe-v2";
+  Object.assign(value.observation.records[0], {
+    reference: "000271-008", status_original: status, payment_state: state,
+  });
+  return value;
+}
+
 function domCounts(overrides = {}) {
   return { schema_version: "sundby-dom-counts-v1", tables: 0, rows: 12, cells: 48,
     action_controls: 7, open_shadow_roots: 2, iframes: 1, scan_limited: false, ...overrides };
@@ -86,6 +96,42 @@ test("partial data preserves duplicates and exact large amounts", () => {
   value.observation.coverage.rows_observed = 2;
   value.observation.diagnostics.recognized_rows = 2;
   assert.deepEqual(validateReadResult(value), value);
+});
+
+test("v2 accepts only exact status evidence while preserving legacy reads", () => {
+  for (const [status, state] of [[null, "unknown"], ["Behandlad", "unknown"], ["Obetald", "unknown"],
+    ["Ej signerad", "draft"], ["Signerad", "scheduled"], ["Godkänd\u00a0för betalning", "scheduled"],
+    ["Betald", "booked"], ["Avvisad", "failed"], ["Makulerad", "cancelled"]]) {
+    const value = sampleV2(status, state);
+    assert.deepEqual(validateReadResult(value), value);
+  }
+  const legacy = sample();
+  legacy.observation.records[0].status_original = "Betald";
+  assert.deepEqual(validateReadResult(legacy), legacy);
+});
+
+test("v2 rejects unsupported evidence, mixed versions and expanded references", () => {
+  const changes = [
+    value => { value.observation.records[0].payment_state = "booked"; },
+    value => { value.observation.records[0].status_original = "Inte betald"; value.observation.records[0].payment_state = "booked"; },
+    value => { value.observation.records[0].status_original = "Signerad"; value.observation.records[0].payment_state = "booked"; },
+    value => { value.observation.records[0].status_original = "Betald"; },
+    value => { value.observation.records[0].reference = "x".repeat(161); },
+    value => { value.observation.records[0].reference = 271; },
+    value => { value.observation.records[0].reference = ""; },
+    value => { delete value.observation.records[0].reference; },
+    value => { value.observation.records[0].status_source = "guessed-heading"; },
+    value => { value.observation.parser_version = "seb-dom-probe-v1"; },
+    value => { value.observation.schema_version = "sundby-seb-read-v1"; },
+  ];
+  for (const change of changes) {
+    const value = sampleV2();
+    change(value);
+    assert.deepEqual(validateReadResult(value), { ok: false, error: "INVALID_RESULT" });
+  }
+  const legacy = sample();
+  legacy.observation.records[0].reference = null;
+  assert.deepEqual(validateReadResult(legacy), { ok: false, error: "INVALID_RESULT" });
 });
 
 test("empty, overclaiming or expanded captures do not reach the popup", () => {

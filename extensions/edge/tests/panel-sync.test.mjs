@@ -26,6 +26,14 @@ function observation() {
   };
 }
 
+function observationRows(count) {
+  const value = observation();
+  value.records = Array.from({ length: count }, (_, index) => ({ ...value.records[0], row_index: index + 1,
+    counterparty: `Påhittad Leverantör ${index + 1}` }));
+  value.coverage.rows_observed = value.diagnostics.recognized_rows = count;
+  return value;
+}
+
 function reply(overrides = {}, options = {}) {
   return new Response(JSON.stringify({ draft_id: DRAFT_ID, status: 'needs_review', replayed: false, ...overrides }),
     { status: 201, headers: { 'Content-Type': 'application/json' }, ...options });
@@ -216,6 +224,97 @@ test('manual retry reuses the exact upload body and no automatic retry occurs', 
   assert.equal((await client.submit(observation(), UPLOAD_ID)).replayed, true);
   assert.equal(requests.length, 2);
   assert.equal(requests[0], requests[1]);
+});
+
+test('automatic import receipts retain bounded counts and complete transfers open the panel', async () => {
+  const summary = { new: 1, updated: 1, unchanged: 1, needs_review: 0 };
+  const { client } = await pairedClient(async () => reply({ status: 'committed', summary }));
+  const result = await client.submit(observationRows(3), UPLOAD_ID);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.summary, summary);
+  assert.equal(result.reviewUrl, `${ORIGIN}/`);
+  assert.equal(result.status, 'committed');
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(TOKEN));
+});
+
+test('partial import receipts retain a locally constructed link to unresolved rows', async () => {
+  const summary = { new: 1, updated: 0, unchanged: 1, needs_review: 1 };
+  const { client } = await pairedClient(async () => reply({ summary }));
+  const result = await client.submit(observationRows(3), UPLOAD_ID);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.summary, summary);
+  assert.equal(result.reviewUrl, `${ORIGIN}/#extension-draft=${DRAFT_ID}`);
+});
+
+test('automatic summaries cannot misstate the submitted row count, status or receipt structure', async () => {
+  const good = { new: 1, updated: 0, unchanged: 0, needs_review: 0 };
+  for (const summary of [null, [], {}, { ...good, new: -1 }, { ...good, new: 1.5 },
+    { ...good, new: '1' }, { ...good, new: 2 }, { ...good, new: 201 },
+    { ...good, url: 'https://other.example.test' }, { ...good, needs_review: true }]) {
+    const { client } = await pairedClient(async () => reply({ status: 'committed', summary }));
+    assert.deepEqual(await client.submit(observation(), UPLOAD_ID), { ok: false, error: 'INVALID_REPLY' });
+  }
+  for (const [status, summary] of [['needs_review', good],
+    ['committed', { new: 0, updated: 0, unchanged: 0, needs_review: 1 }]]) {
+    const { client } = await pairedClient(async () => reply({ status, summary }));
+    assert.deepEqual(await client.submit(observation(), UPLOAD_ID), { ok: false, error: 'INVALID_REPLY' });
+  }
+});
+
+test('popup shows automatic saves and repeats without asking to review every row', async t => {
+  const summaries = [
+    { new: 1, updated: 0, unchanged: 0, needs_review: 0 },
+    { new: 0, updated: 0, unchanged: 1, needs_review: 0 },
+  ];
+  let received = 0;
+  const { client } = await pairedClient(async () => reply({ status: 'committed', summary: summaries[received++] }));
+  const { instance, document } = popup(t, client);
+  await instance.sync.ready; await instance.read(); await instance.sync.send();
+  assert.match(document.getElementById('send-status').textContent, /1 ny post/);
+  assert.doesNotMatch(document.getElementById('send-status').textContent, /granska/i);
+  assert.equal(document.getElementById('review-link').textContent, 'Öppna panelen');
+  assert.equal(document.getElementById('review-link').href, `${ORIGIN}/`);
+  await instance.read(); await instance.sync.send();
+  assert.match(document.getElementById('send-status').textContent, /1 rad fanns redan/);
+  assert.match(document.getElementById('send-status').textContent, /Inga nya poster skapades/);
+});
+
+test('popup separates automatically handled rows from remaining review and reuses transfer receipt', async t => {
+  const summary = { new: 1, updated: 1, unchanged: 1, needs_review: 1 };
+  const { client } = await pairedClient(async () => reply({ summary, replayed: true }));
+  const { instance, document } = popup(t, client, async () => ({ ok: true, observation: observationRows(4) }));
+  await instance.sync.ready; await instance.read(); await instance.sync.send();
+  const text = document.getElementById('send-status').textContent;
+  assert.match(text, /Samma överföring har redan tagits emot/);
+  assert.match(text, /1 ny post, 1 uppdaterad post, 1 redan känd/);
+  assert.match(text, /1 osäker rad behöver granskas/);
+  assert.equal(document.getElementById('review-link').textContent, 'Granska osäkra rader');
+  assert.equal(document.getElementById('review-link').href, `${ORIGIN}/#extension-draft=${DRAFT_ID}`);
+});
+
+test('completed replay does not label manually skipped rows as known matches', async t => {
+  const { client } = await pairedClient(async () => reply({ status: 'committed', replayed: true,
+    summary: { new: 0, updated: 0, unchanged: 1, needs_review: 0 } }));
+  const { instance, document } = popup(t, client);
+  await instance.sync.ready; await instance.read(); await instance.sync.send();
+  assert.match(document.getElementById('send-status').textContent, /redan färdigbehandlad/);
+  assert.match(document.getElementById('send-status').textContent, /Inga nya poster skapades av återförsöket/);
+  assert.doesNotMatch(document.getElementById('send-status').textContent, /fanns redan|redan känd/);
+  assert.equal(document.getElementById('review-link').textContent, 'Öppna panelen');
+});
+
+test('closed partial transfers keep imported records and only end the remaining review', async t => {
+  for (const status of ['discarded', 'expired']) {
+    const { client } = await pairedClient(async () => reply({ status, replayed: true,
+      summary: { new: 1, updated: 0, unchanged: 0, needs_review: 1 } }));
+    const { instance, document } = popup(t, client, async () => ({ ok: true, observation: observationRows(2) }));
+    await instance.sync.ready; await instance.read(); await instance.sync.send();
+    const text = document.getElementById('send-status').textContent;
+    assert.match(text, /återstående|Återstående/);
+    assert.match(text, /Redan importerade poster finns kvar i panelen/);
+    assert.equal(document.getElementById('review-link').textContent, 'Öppna panelen');
+    assert.equal(document.getElementById('review-link').href, `${ORIGIN}/`);
+  }
 });
 
 test('revoked host permission and malformed observations cause no fetch', async () => {

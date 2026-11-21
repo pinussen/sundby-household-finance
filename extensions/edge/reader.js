@@ -1,4 +1,4 @@
-/* Read-only, bounded first probe. No real SEB DOM has been used to build this parser. */
+/* Read-only, bounded observer. No real SEB DOM has been used to build this parser. */
 (() => {
   "use strict";
 
@@ -19,6 +19,17 @@
   const CELLS = 'th,td,[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]';
   const ACTIONS = 'button,[role="button"],a';
   const SUPPORTED_CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
+  // A status is evidence only when a semantic Status column labels that row.
+  // Keep this exact allowlist aligned with capture.js and sync_schema.py.
+  // Neither a date, an action button, nor a disappeared/handled invoice proves payment.
+  const PAYMENT_STATUSES = new Map([
+    ["ej inlagd för betalning", "not_scheduled"],
+    ...["ej signerad", "osignerad", "väntar på signering", "att signera"].map(label => [label, "draft"]),
+    ...["signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning"].map(label => [label, "scheduled"]),
+    ...["bokförd", "betald", "genomförd", "utförd"].map(label => [label, "booked"]),
+    ...["misslyckad", "avvisad", "kunde inte genomföras"].map(label => [label, "failed"]),
+    ...["avbruten", "makulerad", "annullerad"].map(label => [label, "cancelled"]),
+  ]);
   const IGNORED_TAGS = new Set([
     "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "INPUT", "TEXTAREA", "SELECT", "OPTION",
     "IFRAME", "OBJECT", "EMBED", "SVG", "CANVAS", "AUDIO", "VIDEO",
@@ -332,6 +343,8 @@
       }
       if (["datum", "date"].includes(label)) return { field: "date", kind: "unknown" };
       if (["status", "betalstatus", "betalningsstatus", "payment status"].includes(label)) return { field: "status" };
+      if (["ocr", "ocr-nummer", "ocr nummer", "referens", "referensnummer", "fakturanummer",
+        "faktura nr", "faktura-nr", "invoice number", "reference"].includes(label)) return { field: "reference" };
       if (["valuta", "currency"].includes(label)) return { field: "currency" };
       return null;
     }
@@ -372,7 +385,8 @@
         displayed_date: fields.displayed_date,
         date_kind: dateKind,
         status_original: fields.status_original || null,
-        payment_state: "unknown",
+        payment_state: PAYMENT_STATUSES.get(normalize(fields.status_original || "").toLowerCase()) || "unknown",
+        reference: fields.reference || null,
         source_record_id: null,
       };
     }
@@ -438,7 +452,8 @@
         const fields = new Map();
         mapping.forEach((descriptor, index) => {
           if (!descriptor) return;
-          const limit = descriptor.field === "counterparty" ? 200 : descriptor.field === "status" ? 300 : 100;
+          const limit = descriptor.field === "counterparty" ? 200 : descriptor.field === "status" ? 300
+            : descriptor.field === "reference" ? 160 : 100;
           const item = { ...descriptor, text: readField(cells[index], limit) };
           fields.set(descriptor.field, [...(fields.get(descriptor.field) || []), item]);
         });
@@ -451,6 +466,7 @@
         const amount = get("amount");
         const date = get("date");
         const status = get("status");
+        const reference = get("reference");
         const currency = get("currency");
         // Do not turn a footer/summary with only a name and total into a payment.
         const hasDateEvidence = (fields.get("date") || []).some((item) => item.text);
@@ -465,6 +481,7 @@
           displayed_date: date ? parseDate(date.text) : null,
           date_kind: date?.kind || "unknown",
           status_original: status?.text || null,
+          reference: reference?.text || null,
         }), layout.tagName === "TABLE" ? "table" : "roles");
       }
       if (scannedRows > MAX_SCANNED_ROWS) break;
@@ -578,9 +595,9 @@
     return {
       ok: true,
       observation: {
-        schema_version: "sundby-seb-read-v1",
+        schema_version: "sundby-seb-read-v2",
         source: "seb",
-        parser_version: "seb-dom-probe-v1",
+        parser_version: "seb-dom-probe-v2",
         observed_at: new Date().toISOString(),
         view_type: "unclassified",
         coverage: {
