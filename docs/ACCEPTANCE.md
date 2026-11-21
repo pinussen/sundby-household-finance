@@ -1,0 +1,69 @@
+# Acceptansfall för första panelen
+
+2026-11-21. **Specificerade fall, inte utförda tester.** Alla belopp och identiteter nedan är syntetiska. Fallen ska verifiera användbarhet och undvika felaktiga ekonomibesked, inte spegla varje intern kodrad.
+
+## 1. En känd faktura som inte godkänts
+
+Startsaldo 10 000 kr. En ny faktura på 3 000 kr har känt framtida täckningsdatum och saknar signerad betalning. Inga andra händelser.
+
+Förväntat: **Åtgärd krävs**, planeringssaldo 7 000 kr efter kostnaden. Vyn över endast registrerade bankuppdrag kan visa 10 000 kr men får inte vara standardprognosen eller påstå att kostnaden saknas.
+
+## 2. En faktura genom hela betalningsflödet
+
+Samma faktura läggs i uppdragslistan utan signering: status **Förberedd – ej signerad** och fortfarande åtgärd. Senare importeras en säker match till signerat uppdrag på 3 000 kr: status **Signerad – väntar**.
+
+Förväntat: planeringssaldo fortfarande 7 000 kr, aldrig 4 000 kr. När ett nytt bokfört saldo 7 000 kr och en säkert matchad bokförd transaktion importeras är framtida kvarvarande utbetalning 0 kr. Ny prognos börjar på 7 000 kr, inte 4 000 kr. Om utförandet är nyare än saldoobservationen ska behov av avstämning visas.
+
+Variant med delbetalning: ett säkert kopplat uppdrag på 2 500 kr mot fakturan på 3 000 kr lämnar 500 kr i kvarvarande behov. Totalt kassabehov är fortfarande 3 000 kr. Efter bokförd delbetalning och nytt saldo 7 500 kr är prognosen efter restbetalningen 7 000 kr. Är kopplingen osäker visas granskningsbehov, aldrig att hela fakturan är betald.
+
+## 3. Behandlad, försvunnen eller misslyckad post
+
+En faktura flyttas till behandlade eller saknas i nästa lista. Ingen matchad bokförd transaktion finns. Alternativt uppges dess planerade betalning ha avvisats.
+
+Förväntat: aldrig automatiskt **Genomförd**. Kostnaden kvarstår som behov/kontrollärende. En partiell eller misslyckad import raderar inga poster. Passerad förfallodag gör kostnaden akut, inte osynlig.
+
+## 4. Autogiromedgivande och exakt avisering
+
+Ett medgivande för Exempel El finns men inga dragningar. En manuell månadsregel uppskattar november till 800 kr. Senare kommer en exakt novemberavisering på 950 kr som säkert kopplas till samma kostnad.
+
+Förväntat: medgivandet skapar ingen egen kontoeffekt. När aviseringen kommit ersätts 800 av 950 kr för november; summan blir 950, inte 1 750. Andra månaders uppskattningar påverkas inte. Utan uppskattning eller avisering visas okänt belopp, inte 0 kr.
+
+## 5. Reservationer och saldotyp
+
+Bokfört saldo 10 000 kr, disponibelt saldo 9 000 kr, en identifierad reservation på 1 000 kr och ytterligare framtida räkning 2 000 kr. Fixture fastslår att ingen kredit eller annan skillnad finns och att reservationen avser en annan kostnad.
+
+Förväntat: framtida saldo efter reservationens genomförande och räkningen är 7 000 kr. Reservationen dras en gång. Om definitionen av saldona saknas går uppgiften till avstämning; appen får inte anta samma matematik från ett godtyckligt fält märkt saldo.
+
+## 6. Påfyllning före uttag, inte bara före dagens slut
+
+Startsaldo 8 000 kr. Buffert 2 000 kr. Utbetalning 7 000 kr behöver täckning den 24 november på kvällen. Förväntad insättning 5 000 kr kommer den 25 november.
+
+Förväntat: lägsta saldo är 1 000 kr. Föreslagen påfyllning är minst 1 000 kr framme före täckningsgränsen den 24:e. Insättningen nästa dag får inte släcka den varningen. Om in- och utbetalning i stället har samma datum men okänd ordning ska det försiktiga scenariot fortfarande kunna visa lägsta nivå 1 000 kr före insättningen.
+
+## 7. Upprepade, äldre och parallella importer
+
+Importera samma fil två gånger. Importera därefter samma batch-ID med ändrat innehåll. Importera sedan en äldre fakturastatus efter en nyare observation. Låt två användare granska olika importer mot samma databasrevision.
+
+Förväntat: samma fil ger samma kvitto utan extra poster. Ändrat innehåll med återanvänt ID avvisas. Äldre status ersätter inte nyare. Den andra parallella importen kräver ny granskning om första importen påverkat underlaget. En ny batch som ändrar en säkert identifierad faktura från 3 000 till 3 200 kr ska däremot uppdatera samma faktura med historik: från startsaldo 10 000 blir prognosen 6 800 kr, inte 3 800 kr.
+
+## 8. Tvetydig matchning och möjlig dubbelbetalning
+
+Två olika fakturor har samma mottagare, belopp och datum men saknar tillräckliga ID:n. Separat finns två olika bankuppdrag som kan avse samma faktura.
+
+Förväntat: inga automatiska sammanslagningar på enbart belopp/mottagare. Visa granskning och preliminär prognos. När två verkliga uppdrag kan dra pengar varnas för möjlig dubbelbetalning; ett av dem får inte försvinna ur underlaget bara för att fakturan är densamma. Med startsaldo 10 000 kr och två separata aktiva uppdrag om 3 000 kr ska risken för saldo 4 000 kr framgå.
+
+## 9. Ofullständigt underlag och gammal synk
+
+Saldo uppdateras idag; fakturor senast för tre dagar sedan; autogirosidan visar bara medgivanden. Inställningen för fakturaålder är 48 timmar. En stor bolånedebitering saknas tills den läggs in manuellt.
+
+Förväntat: separata observationstider, varning om gamla fakturor och saknade autogirobelopp. Ingen generell märkning att allt är uppdaterat. Bolånet kan läggas in som en märkt manuell kostnad; efter säker match till senare bankpost räknas det en gång. Saknade kostnader ger aldrig ett ovillkorligt besked att pengarna räcker.
+
+## 10. Format, integritet och delning
+
+Referens `00012345`, belopp `3 000,50` från syntetisk svensk vy, okänt datum och en avsändartext som innehåller HTML-liknande tecken importeras. Båda panelanvändarna öppnar samma hushåll; en oinloggad klient försöker läsa eller importera.
+
+Förväntat: referensen behåller nollor, giltigt belopp normaliseras till 300050 öre utan flyttalsfel, okänt datum markeras, text körs aldrig som HTML. Båda behöriga ser samma sparade data. Obehörig åtkomst nekas. Exporten innehåller inga bankcookies, tokens, BankID-uppgifter eller sessionslänkar; inga verkliga fakturor/testexporter ligger i Git.
+
+## Verifieringsordning när implementation beställs
+
+Prova först prognos- och importfallen med syntetiska fixtures. Därefter jämförs en faktisk användarinitierad avläsning visuellt med originalet utan att ändra något i banken. Ett lyckat syntetiskt test får inte räknas som verifierat SEB-stöd. Acceptansstatus och eventuella blockerare hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

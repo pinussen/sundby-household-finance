@@ -1,0 +1,66 @@
+# SEB: verifierat underlag och kvarvarande observationer
+
+Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåståenden. Ingen inloggad bankvy har undersökts i arbetet. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
+
+## Vad som är belagt
+
+| Område | Källbelägg | Konsekvens för panelen |
+|---|---|---|
+| Ny e-faktura | SEB beskriver förifyllda uppgifter, avisering och PDF-sparande [S1] | Individuell PDF är en reservkälla; bulkexport är inte verifierad |
+| Signering | E-fakturor läggs i uppdragslistan och signeras därefter [S2] | Förberedd/osignerad och signerad måste vara skilda tillstånd |
+| Behandlad faktura | Även en borttagen faktura hamnar bland behandlade [S2] | Arkivering/listplacering får inte räcka som betalningsbevis |
+| Kontoöverblick | Appen beskriver tillgängligt belopp, transaktioner och kommande händelser [S3] | Exakt saldotyp och samma fält i desktopwebben måste observeras |
+| Autogiro | Gemensamt disponibelt konto stöds; medgivanden och täckningskrav beskrivs [S4, S5] | Medgivande och viss dragning får egna posttyper |
+| Internetfullmakt | E-fakturor och mottagarregister ingår uttryckligen inte [S6] | Anta inte att en person kan synka den andres fakturor via fullmakten |
+| Girobetalning | SEB beskriver dragning före mottagardagen samt undantag för samma dag/helg [S7] | Skilj förfallo-, mottagar-, debiterings- och täckningstid |
+| Bolån | Nästa förfallodag kan läsas under Lån/Mina lån [S8] | Bolånet kan behöva en annan källa än fakturalistan |
+
+### Tidregler som påverkar prognosen
+
+- För förbokade bank-/plusgirobetalningar anger SEB normalt dragning **23.45 dagen före mottagardagen**. Samma sida beskriver särskilda helgfall och betalningar registrerade samma dag. Det här är en generell regel, inte ett observerat datum för användarens betalning. [S7]
+- För autogiro anger SEB att täckning ska finnas senast **24.00 vardagen före dragningen**. När belopp varierar aviserar betalningsmottagaren enligt sidan med faktura senast åtta dagar före förfallodagen; det bevisar inte att aviseringen finns i bankens webbvy. [S4]
+- Bolån dras normalt den 28:e om inget annat valts; banken anger täckningskontroll kvällen före förfallodagen och dragning vardagen före vid helg. Använd det faktiska lånets nästa datum när det finns. [S8]
+
+**Designslutsats:** en varning först på fakturans förfallodag kan komma för sent. Beloppet behöver vara framme före rätt täckningstid. Datumregler måste ha källa och kunna ändras; bankens observerade datum ska inte ersättas av en gissning.
+
+## Detta vet vi ännu inte
+
+| Fråga | Varför det behövs | Minsta möjliga verifiering |
+|---|---|---|
+| Exakt desktopvy och webbläsare | Avgör adapter/paketering | Observera den dator/webbläsare som används för bankärenden |
+| Saldorubriker och reservationer | Förhindrar dubbelräkning | Läs kontoöversikt/detalj med fältnamn; skriv inte ut kontonummer |
+| Faktura-ID, referens och status | Möjliggör säker matchning | En befintlig ny faktura och dess detaljvy |
+| Signerad framtida betalning | Skiljer planerat från förberett | En redan signerad post; läs etikett och datum utan ändring |
+| Autogiro med faktiskt framtida belopp | Avgör automatisk prognos eller manuell reserv | Se om sidan innehåller en specifik dragning eller bara medgivanden |
+| Bolånets kommande summa och kontodag | Större hushållskostnad får inte saknas | Läs nästa avisering/lånepost; upptäck om samma uttag redan finns i kommande händelser |
+| Gemensam synlighet | Avgör vem som kan samla vilken källa | Jämför samma befintliga post från varsin behörig inloggning när relevant |
+| Listans täckning | Förhindrar att dolda rader tappas | Observera filter, totalantal, sidindelning och laddningsstatus |
+| Tillåtna exportmetoder | Avgör om tillägget ska användas | Läs aktuella tillämpliga villkor; PDF-stöd bevisar inte automatiskt tillstånd för alla exportmetoder |
+
+Varken privatkunders strukturerade fakturaexport, fullständig lista över framtida autogiron eller tillgängligt e-faktura-API är verifierade här. Tidigare diskussioners API-påståenden används därför inte som implementationens kontrakt.
+
+## Närmaste praktiska observation
+
+Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betalning**. Notera rubriker och synliga fält, vilket konto som visas, statusetiketten och om datum uttryckligen betyder förfallodag eller betalningsdag. Detta förändrar inget i banken.
+
+Använd maskerade exempel för teknisk dokumentation. Kontonummer, personnummer, verklig OCR och sessionslänkar behöver inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från observerad struktur.
+
+Efter denna observation kan parsern avgränsas. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
+
+## Nordea senare
+
+Nordeas officiella kontoutdragssida anger export av kontoutdrag som PDF eller CSV. [N1] Det är användbart för transaktionsimport men bevisar inte åtkomst till inkomna e-fakturor eller framtida uppdrag. Ingen Nordea-adapter eller annan API-leverantör behöver väljas för första SEB-provet.
+
+## Källor
+
+Samtliga hämtade 2026-11-21. Inga lanseringsdatum härleds från sökmotorns indexdatum.
+
+- **S1:** [SEB – E-faktura](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/e-faktura)
+- **S2:** [SEB – Hur betalar eller ändrar jag mina e-fakturor?](https://seb.se/var-kundservice/60970-hur-betalar-eller-aendrar-jag-mina-e-fakturor)
+- **S3:** [SEB – Appen för din privatekonomi](https://seb.se/privat/digitala-tjanster-och-sakerhet/vara-appar/appen-for-privatpersoner)
+- **S4:** [SEB – Autogiro](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/autogiro)
+- **S5:** [SEB – Autogiromedgivanden](https://seb.se/var-kundservice/11153-hur-goer-jag-som-privatkund-foer-att-betala-via-autogiro)
+- **S6:** [SEB – Internetfullmakt](https://seb.se/var-kundservice/49254-hur-ger-jag-fullmakt-foer-internetbanken)
+- **S7:** [SEB – Banköverföringar och bryttider](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/overforingar-och-bryttider)
+- **S8:** [SEB – När drar ni månadsbeloppet för mitt bolån?](https://seb.se/var-kundservice/996-naer-drar-ni-manadsbeloppet-foer-mitt-bolan)
+- **N1:** [Nordea – Kontoutdrag](https://www.nordea.se/privat/produkter/konton-betalningar/kontoutdrag.html)

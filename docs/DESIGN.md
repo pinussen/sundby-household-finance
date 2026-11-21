@@ -1,62 +1,178 @@
 # Sundby – gemensam hushållsekonomi
-Designversion 0.1, 2026-11-21. Status: design, inte implementerat.
 
-## Syfte
-Gemensam, privat och självhostad hushållspanel för två makar. SEB är primär bank; Nordea kan få separat adapter senare. Båda loggar in med egna identiteter och ser fakturor, status, kommande betalningar, autogiron, konto-saldo och prognos per datum. Banken fortsätter utföra betalningarna och användarna godkänner e-fakturor i banken. Panelen är skrivskyddad mot banken, inte ett betalsystem.
+Designversion **0.2**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
 
-## Funktionella krav
-1. Lista inkommande e-fakturor med avsändare, belopp, förfallodatum, källa, eventuell OCR/referens, fakturastatus, betalningsstatus, senast verifierad och om åtgärd krävs.
-2. Visa vad som har godkänts/schemalagts i SEB och vad som ännu kräver godkännande. Inga påståenden om status som vi inte faktiskt kan verifiera.
-3. Visa kommande autogirodragningar när verkligt belopp och datum är kända. Om uppgifterna saknas: prognos från historik/fakturor, TYDLIGT märkt 'uppskattat'.
-4. Visa verifierat kontosaldo och dagligt prognossaldo kommande 30/60/90 dagar, samt lägsta punkt, buffertgräns och föreslaget påfyllnadsbelopp/datum.
-5. Konfigurerbara förväntade insättningar: lön, överföringar, andra återkommande händelser. De markeras prognos tills transaktionen har verifierats.
-6. Gemensamt webbgränssnitt, mobilanpassat, egen inloggning för båda, filtrering på kräver åtgärd / planerad / autogiro / alla, samt datumfilter.
-7. Notiser vid förfallande ej godkänd faktura, prognos under miniminivå, gammal synk och importerfel. Frivillig Home Assistant/Telegram-integration (notiser utan belopp/personuppgifter som standard).
-8. Tydligt om data är bankbekräftad, manuellt angiven eller modellskattad; synktid och osäkerhetsmarkering.
+## 1. Syfte och beslutad inriktning
 
-## Datakällor
-A. SEB:s inloggade webb: eventuell användarinitierad browser extension som samlar synliga fakturarader, bankens kommande betalningar, autogiro och saldo. Detta är en PLAN, inte testad möjlighet. Kontrollera SEB:s villkor och faktiska fält först. Normal BankID-inloggning utförs av användaren, inte programmet. Extension får aldrig samla BankID-uppgifter, cookies, sessionstokens, autentiseringsheaders eller lösenord, och får inte kringgå bankens säkerhet. Ingen headless oövervakad bankinloggning. Minsta möjliga host permissions och explicit exportförhandsgranskning.
-B. Manuell import av faktura-PDF/CSV eller formulär när A inte är tillåten/fungerar. Lokala fakturor behandlas som känsliga personuppgifter.
-C. För saldo och transaktioner: undersök separat licensierad Open Banking-leverantör. Ingen återanvändning av Zlantars eller annan apps refresh/access tokens. API-access till inkomna obetalda privat-e-fakturor hos SEB/Nordea är INTE verifierad och får inte antas finnas.
-D. Autogiro: prioritera bankbekräftade kommande poster; annars från avsändare; annars uppskattning utifrån återkommande mönster. Om varken belopp eller datum går att fastställa, visa okänt och varna för osäker prognos.
-E. Bankbetalningar: verifiera vad som visas för den inloggade och gemensamma kontohavaren innan integrationsdesign spikas. En e-faktura och dess schemalagda betalning räknas som EN framtida utbetalning.
+En privat, självhostad webbpanel där två hushållsmedlemmar med egna inloggningar ser samma ekonomi. SEB är första datakälla. Nordea är en senare adapter till samma datamodell. Användaren godkänner betalningar hos banken; panelen samlar överblick, åtgärdsbehov och saldoprognos.
 
-## Statusmodell
-Faktura: ny, kräver godkännande, hanterad, makulerad, okänd.
-Betalning: ej planerad, planerad bankbekräftad, genomförd bankverifierad, avvisad, okänd.
-Autogiro: bankbekräftad kommande, uppskattad kommande, utförd, okänd.
-Källsäkerhet: bankbekräftad / manuell / prognos. Manuell markering 'betald' är INTE lika med verifierad bankbetalning.
-Poster lagrar source_id, source_external_id om möjligt, observed_at, import_batch, confidence, raw_fingerprint, expected_date, actual_date och ändringshistorik. Deduplicera konservativt efter stabilt ID eller avsändare+OCR/referens+belopp+datum och flagga osäkra matchningar. Betalning utanför SEB:s ordinarie e-fakturaflöde kan lämna originalfakturan obearbetad; markera risk för dubbelbetalning.
+Vardagsfrågorna är: Vilka räkningar finns? Vilka väntar på godkännande? Vilka har signerats? Vad väntas dras automatiskt? Hur mycket finns kvar ett visst datum och när behöver kontot fyllas på?
 
-## Prognos
-Starta vid senaste bankverifierade saldo med tidstämpel. Summera för varje kalenderdag väntade in- och utbetalningar i tre vyer: bekräftade poster, förväntade med uppskattningar och försiktigt scenario. Inkomster räknas inte som säkra förrän verifierade; återkommande kostnader ges sannolika datum/beloppsintervall. Hantera osäkerhet kring helgdag/bankdag uttryckligen. Ingen dubblering av e-faktura + planerad betalning.
-Visa dagliga saldo-punkter, lägsta prognossaldo och första dagen saldo understiger konfigurerad säkerhetsbuffert, t.ex. 5 000 SEK. Föreslå 'fyll på minst X kr före Y' baserat på scenario och reserver. Märk prognosen som ungefärlig om kommande autogiro saknas. Ändrade och makulerade planerade betalningar ska uppdatera prognosen efter ny synk; gamla utdrag får inte användas som om de vore aktuella.
+Den gemensamma överblicken är skild från personlig bankbehörighet. En delad panel ger ingen åtkomst till den andres bankinloggning och kan inte fortsätta hämta personliga fakturor om ingen längre har behörig åtkomst till dem. Lösningen ersätter därför inte hushållets separata kontinuitetsplan.
 
-## UI
-Startsida: fyra nyckeltal: aktuellt verifierat saldo + synktid, lägsta 30-dagarsprognos, nästa riskdatum, antal/belopp fakturor som kräver åtgärd.
-Diagram: prognossaldo dag för dag, horisontell buffertlinje, säkra respektive uppskattade händelser. Klick på en dag ger alla händelser den dagen.
-Tabell: Avsändare, belopp, förfallodatum, status, bankens betalningsstatus, datakälla, verifieringsdatum; filter kräver åtgärd / schemalagda / autogiron / alla. Valfri visning av säker lokal fakturakopia.
-Sektion: synkstatus, otillgängliga fält, bankintegrationens status, öppna varningar och manuella korrigeringar. Alla mockupbelopp måste märkas testdata.
-Inga knappar som utger sig för att godkänna bankbetalningar; erbjud bara 'gå till banken' på säkert sätt.
+## 2. Leveranskontrakt och projektstatus
 
-## Tekniskt förslag
-Self-hosted LXC på Proxmox i lokala nätet. Python FastAPI backend, SQLite för MVP med schemamigreringar, enkel mobilvänlig frontend. HTTPS, autentisering med två hushållskonton, säker sessionshantering och åtkomst bara LAN/VPN (ingen publik exponering). API: GET /api/overview, /api/invoices, /api/events, /api/forecast?days=30; POST /api/import/preview och /api/import/commit med idempotens och validering. Begränsa CORS, CSRF-skydd där relevant, rate limit och loggredaktion.
-Tabeller: Household, User, Account, BalanceSnapshot, Invoice, Payment, DirectDebit, ForecastEvent, ImportBatch, Source, ForecastRule, AuditEvent, Notification.
-Separera bekräftade råobservationer från härledda prognoshändelser. Krypterade backuper, versionsstyrda migrationer, minimala behörigheter, inga bankuppgifter i källkod, .env eller fakturafiler i Git. Dokumentera återläsning och offline-läge.
+Den aktuella beställningen är fortsatt analys och dokumentation i det privata repot. Denna uppdatering specificerar första versionen; den startar ingen bankintegration, betalning eller driftsättning.
 
-## Leverans i etapper
-0. Undersök praktiskt på SEB:s webb vilka uppgifter som visas på e-fakturor, kommande betalningar, autogiron och saldon; dokumentera tillgängligt / oklart / saknas. Kontrollera vad bankens villkor tillåter. Ingen kod som loggar in eller automatiserar banken innan dess.
-1. Bygg lokal panel med syntetiska exempeldata + manuell import, komplett status-/prognosmotor; test för dubblering, lågt saldo, inaktuella uppgifter, osäker prognos och ändrade betalningar.
-2. Användarinitierad browser extension för SEB om tillåtet och tekniskt möjligt: exporterad data ska förhandsgranskas, godkännas och skickas till intranätet. Inga auth-hemligheter.
-3. Valfri laglig Open Banking-läsintegration för saldo/transaktioner genom auktoriserad aggregator, om tillgänglig och ekonomiskt försvarbar.
-4. Valfria Nordea-fält/adaptrar och notifieringar.
-5. Eventuell bankbetalningsintegration först om full livscykel/status av original-e-faktura stöds; annars håll betalning i banken.
+| Kriterium för denna analys | Status och belägg |
+|---|---|
+| Återanvänd v0.1:s mål och gör första versionen avgränsad | Klart: detta dokument och etapperna nedan |
+| Skilj verifierade bankfunktioner från antaganden | Klart: [källmatris och observationer](SEB_DISCOVERY.md) |
+| Beskriv säker import med fullständighet, tid och dubbletthantering | Klart: [importkontrakt](IMPORT_CONTRACT.md) |
+| Specificera status och saldoprognos utan dubbelräkning | Klart: avsnitt 4–6 och [acceptansfall](ACCEPTANCE.md) |
+| Ange när nästa praktiska prov kan anses lyckat | Klart: importkontraktets provkriterier; själva provet är inte gjort |
 
-## Risker och öppna frågor
-- SEB:s exakta framtida autogirobelopp/datum kan saknas och är inte verifierade.
-- Ej verifierat om alla kontohavare ser samma bankbekräftade kommande betalningar.
-- Ett webbläsartillägg kan vara otillåtet enligt bankvillkoren eller gå sönder vid ändring av bankens UI.
-- Open Banking ger inte verifierad åtkomst till inkomna privat-e-fakturor.
-- Efter sjukdom eller dödsfall löser panelen inte bankbehörighet, avtal eller inkomstbortfall; separat buffert/fullmakt/efterlevandeplan behövs.
-- Känslig ekonomi måste skyddas; läckage via browser logs, notifieringar och backups måste förebyggas.
-- Skrivskyddad MVP, inga automatiska banktransaktioner eller dolda inloggningar.
+För en användbar första panel krävs följande observerbara resultat:
+
+1. Båda kan logga in separat och se samma valda hushållskonto och fakturor.
+2. Manuell strukturerad import är förhandsgranskad, spårbar och säker att göra om.
+3. Nya fakturor, osignerade uppdrag, signerade betalningar och bokförda uttag visas korrekt.
+4. Daglig prognos för 30/60/90 dagar inkluderar både kända kostnader och tydligt märkta uppskattningar; varningen anger belopp och tid för påfyllning.
+5. Saknade autogirobelopp, gamla saldon och ofullständiga importer syns som brister, inte som nollkostnad eller grönt besked.
+6. [Acceptansfallen](ACCEPTANCE.md) passerar, och import/gränssnitt skickar inga betalningar till banken.
+
+Samtliga implementationskriterier är **ej testade**. Ett verifierat bankgränssnitt är en förutsättning för bankadaptern, men behöver inte blockera en prototyp med syntetiska data och manuell import.
+
+## 3. Första versionens omfattning
+
+- Ett valt räkningskonto i SEK, två användare och en gemensam mobilanpassad vy. Kontot väljs uttryckligen vid import; fakturor antas inte tillhöra räkningskontot enbart för att de syns i samma internetbank.
+- Fakturor, bankens kommande betalningar, specifika autogirodragningar och manuellt registrerade återkommande kostnader/insättningar.
+- Bolåneränta, amortering, stående överföringar och bankavgifter ska kunna representeras som kontohändelser även när de saknar e-faktura. Det är nödvändigt för kontots prognos, inte en ny separat lånemodul.
+- Manuell JSON-import/formulär först. Faktura-PDF kan vara underlag för manuell registrering; generell PDF-tolkning/OCR krävs inte för första provet.
+- Lokala varningar och indikator för senaste observation per källa. Eventuell direkt synk via tillägg följer först efter verifierad avläsning.
+
+Utanför första versionen: betalningsinitiering, automatisk bankinloggning, serverlagrad banksession, molnbaserad tolkning av bankdata, avancerad budgetanalys, automatisk växling av valuta och sammanslagning av flera kontons saldon. HA/Telegram-notiser, Nordea-adapter, PDF-arkiv och Open Banking-koppling finns kvar som senare möjligheter.
+
+## 4. Data och status
+
+### 4.1 Håll fyra saker åtskilda
+
+| Begrepp | Innebörd | Vad det inte bevisar |
+|---|---|---|
+| Faktura | Ett betalningskrav med avsändare, belopp och förfallodag | Att ett betalningsuppdrag har signerats |
+| Betalningsuppdrag | Bankens registrerade uppdrag och dess status | Att pengar redan har dragits |
+| Bokförd transaktion | Ett faktiskt bokfört kontouttag/en insättning | Att fakturan har avförts ur e-fakturainkorgen |
+| Autogiromedgivande | Tillstånd till återkommande dragningar | Nästa belopp eller nästa dragning |
+
+SEB beskriver att en e-faktura läggs i uppdragslistan och därefter signeras. Banken anger också att borttagna fakturor hamnar bland behandlade. Därför får varken listplacering eller ett osignerat uppdrag tolkas som genomförd betalning. Se [källa S2](SEB_DISCOVERY.md).
+
+### 4.2 Statusfält
+
+- `invoice_state`: `open`, `handled`, `cancelled`, `unknown`. `handled` betyder endast observerad hantering/arkivering. `cancelled` kräver uttryckligt stöd eller en märkt manuell uppgift.
+- `payment_state`: `not_scheduled`, `draft`, `scheduled`, `booked`, `failed`, `cancelled`, `unknown`. `scheduled` kräver en uttrycklig bankuppgift att uppdraget är signerat/auktoriserat för utförande; enbart registrering som utkast räcker inte. `booked` kräver ett utförandebelägg.
+- `evidence_kind`: `bank_ui`, `statement_import`, `issuer_document`, `manual`, `estimate`. Detta beskriver uppgiftens ursprung, inte en garanti att den fortfarande är aktuell.
+- `match_state`: `linked`, `unmatched`, `needs_review`. Koppling mellan faktura, uppdrag och transaktion är ett separat beslut.
+- Originalets statusetikett och observationsdatum sparas. Manuella anteckningar skriver inte över bankobservationen.
+
+Vyn härleder statusen **Åtgärd krävs**, **Förberedd – ej signerad**, **Signerad – väntar**, **Genomförd**, **Misslyckad** eller **Behöver kontrolleras** ur dessa fält. En faktura som behöver godkännas är fortfarande en känd kostnad i planeringsprognosen.
+
+Om en bokförd betalning har matchats men fakturan fortfarande ligger aktiv, visas ett kontrollärende om originalfakturan. Utbetalningen räknas inte igen. En borttagen betalningsplan befriar inte automatiskt hushållet från fakturakostnaden.
+
+Ett betalningsbelopp måste även täcka rätt fakturabelopp i rätt valuta innan hela fakturan visas som reglerad. Delbetalning eller ändrat uppdragsbelopp ger ett restbelopp när kopplingen är säker, annars **Behöver kontrolleras**. En matchad betalning på 2 500 kr får inte avsluta ett krav på 3 000 kr.
+
+### 4.3 Minsta datamodell
+
+| Objekt | Centrala uppgifter |
+|---|---|
+| `Account` | Lokalt alias, bank, valuta, hushållstillhörighet |
+| `BalanceSnapshot` | Saldotyp, belopp, eventuell tillgänglig summa/reservation, observationstid och effektiv tid om känd |
+| `Invoice` | Källidentitet, avsändare, belopp, referens, förfallodag, fakturastatus |
+| `Payment` / `BookedTransaction` | Konto, belopp, referens, betalningsstatus, relevanta datum, kopplingar |
+| `DirectDebitMandate` | Avtal/mottagare/konto/status; ingen automatisk framtida summa |
+| `DirectDebitOccurrence` | En viss dragning eller uppskattning med belopp/datum och källa |
+| `RecurringRule` | Förväntad kostnad/insättning, intervall, beloppsintervall och antaganden |
+| `ForecastEvent` | Härledd kontoeffekt som länkar till ett verkligt betalningsbehov; kan räknas om |
+| `ImportBatch` / `Observation` | Källa, person-/kontoavgränsning, tid, fullständighet och parserversion |
+| `Household` / `User` / `AuditEvent` | Behörighet, importör, ändrings- och granskningshistorik |
+
+Pengar lagras som heltal i ören; saldon får vara negativa. Kontohändelser har icke-negativ beloppsstorlek och separat riktning in/ut. Referenser lagras som strängar så att inledande nollor bevaras. Okänt belopp är `null`, aldrig 0. Tid lagras med tidszon, bankdatum tolkas i `Europe/Stockholm`.
+
+## 5. Saldoprognosen
+
+### 5.1 Utgångspunkt och avstämning
+
+Huvudprognosen utgår från ett **bokfört saldo med känd observationstid** och kontoeffekter som inte redan ingår där. Disponibelt belopp visas separat. Har källan bara disponibelt saldo eller en ospecificerad saldorubrik visas en preliminär beräkning med tydlig begränsning; den får inte presenteras som fullständigt avstämd.
+
+En ny saldoobservation ersätter startpunkten. Bokförda poster som redan ingår i den startpunkten räknas inte en gång till. Om en betalning uppges vara genomförd men saldot är äldre och tidsordningen inte kan avgöras, krävs ny saldoobservation eller markerad manuell avstämning. Importtid är inte samma sak som transaktionstid.
+
+Reservationer kan redan påverka disponibelt saldo. Första versionen gör ingen automatisk gissning om att skillnaden mellan två saldon är exakt summan av reservationer; kredit och andra avvikelser måste också kunna finnas. Identifierade reservationer länkas till samma ekonomiska händelse och hanteras en gång. Saknas underlag visas osäkerheten och ett försiktigt alternativ, inte ett säkert påfyllnadsbelopp.
+
+### 5.2 Tre tydligt namngivna vyer
+
+1. **Bankens registrerade uppdrag:** endast observerade framtida uppdrag som återstår efter startpunkten. Detta är en jämförelsevy och kan sakna fakturor som ännu inte godkänts.
+2. **Planerade hushållsutgifter:** registrerade uppdrag plus kända obetalda fakturor, bolån, kommande aviserade autogiron, återkommande uppskattningar och förväntade insättningar. Detta är standardvyn.
+3. **Försiktigt scenario:** uppskattade utgifter räknas med vald högre nivå/tidigare tid, medan osäkra insättningar utesluts eller senareläggs. Antagandena visas.
+
+En uppskattad månadsdragning ersätts av den exakta aviseringen för samma period när en säker koppling finns. En planerad betalning ersätter den del av fakturans prognoshändelse som den faktiskt täcker. En bokförd transaktion avslutar motsvarande framtida händelse när saldoavstämningen medger det. Fakturan och det uppdrag som fullgör den ger en gemensam kontoeffekt i varje scenario; ett säkert kvarvarande restbelopp räknas separat. Två olika aktiva bankuppdrag kan däremot båda dra pengar och ska behandlas som två möjliga uttag med dubbelbetalningsvarning tills saken är utredd.
+
+Förfallna, ej avstämda kostnader får inte falla ur prognosen bara för att datumet passerat. De visas som omedelbart behov/kontrollärende. Kostnader med okänt belopp eller okänt datum visas i en separat lista; eventuella manuella reserver är uttryckliga antaganden, inte tyst nollvärde.
+
+### 5.3 Datum och varningstid
+
+Spara separat: `invoice_due_date`, `bank_payment_date`, `expected_debit_date`, `bank_debit_at` när den exakta tidpunkten faktiskt är känd samt `funds_required_by`. Behåll alltid källans ursprungliga datum och ange vilken regel som ligger bakom en härledning.
+
+SEB:s publicerade regler visar att täckning kan behövas före mottagardagen, och att autogiro och bolån har egna regler. Reglerna dokumenteras i [SEB-underlaget](SEB_DISCOVERY.md); bankens observerade datum väger tyngre än en uppskattning. En enskild webbsida räcker inte för att anta alla helgdagsfall eller exakt genomförandetid.
+
+Daglig slutsumma är inte tillräcklig när en utbetalning och en insättning hamnar samma dag. Vid okänd ordningsföljd räknar det försiktiga scenariot utbetalningen först. Både lägsta uppskattade nivå under dagen och saldo vid dagens slut kan då visas. En överföring från annan bank räknas som tillgänglig först vid förväntad ankomst, inte vid avsändning.
+
+Beräkning per scenario och kontotidpunkt:
+
+`saldo(t) = startsaldo + ännu ej inkluderade inbetalningar till t − ännu ej inkluderade utbetalningar till t`
+
+`påfyllnad = max(0, vald buffert − lägsta saldo under vald horisont)`
+
+Förslaget betyder: detta belopp behöver vara framme **före den första relevanta täckningsgränsen**, för att bibehålla bufferten givet scenariot. Det är inte ett automatiskt överföringsuppdrag. Saknas tillräckliga data ska beräkningen markeras som ett minimum/estimat eller lämnas utan exakt beloppslöfte.
+
+## 6. Import, aktualitet och dubbletter
+
+Fullständighet bedöms per konto, person, vy, filter och datumintervall. En lyckad saldoimport betyder inte att fakturorna också är uppdaterade. Visa observationstid för varje del och varna vid konfigurerad ålder; ett föreslaget startvärde är 48 timmar, inte ett banklöfte om aktualitet.
+
+En tom lista, missad sida, timeout eller bortfallen post bevisar aldrig betalning eller makulering. En partiell import får lägga till observationer men inte radera tidigare kostnader. Även en komplett listas frånvaro ger endast status att posten inte återfanns, tills annan evidens finns.
+
+Samma importfil får inte skapa en andra kostnad. Olika importer matchas med stabila käll-ID:n när de finns. Matchning på mottagare, referens, belopp och datum är annars ett förslag; tvetydighet går till granskning. Personliga fakturainkorgar hålls separata som källa, medan samma kontotransaktion från två personers observationer ska kunna matchas.
+
+Två betalningar som liknar samma faktura måste visas som en konflikt och möjlig dubbelbetalning. De får inte tyst slås samman. Otydliga matchningar gör prognosen preliminär tills användaren har valt korrekt koppling.
+
+Detaljer och exempel finns i [IMPORT_CONTRACT.md](IMPORT_CONTRACT.md).
+
+## 7. Användargränssnitt
+
+Överst: observerat saldo med exakt saldorubrik/tid, lägsta planeringssaldo för vald period, första riskdatum och antal/belopp fakturor som behöver åtgärd. Sidan visar alltid om underlaget är ofullständigt.
+
+En saldokurva visar buffert och skillnad mellan registrerade, förväntade och försiktiga scenarier. Ett datum visar sina in-/utbetalningar och antaganden. Beloppet som behöver fyllas på länkar till beräkningen.
+
+Fakturatabellen visar avsändare, belopp, förfallodag, förväntad kontodag, faktura-/betalningsstatus, källa och observationstid. Filter: Åtgärd krävs, Planerade, Autogiron, Behöver kontrolleras och Alla. Datumfilter finns. Länk till bankens vanliga startsida får erbjudas; sessionbundna fakturalänkar återanvänds inte.
+
+Inställningar omfattar valt konto, buffert, återkommande poster och högsta accepterad dataålder. Lokala varningar för förfallna fakturor, för lite pengar, importerfel och inaktuella uppgifter ingår. Framtida externa notiser är valfria och innehåller endast neutral information som standard.
+
+## 8. Teknisk grund
+
+- Liten självhostad tjänst i LXC/VM på Proxmox. FastAPI, SQLite med migrationer och en enkel mobilanpassad frontend är arbetsförslaget; inga versioner eller hårdvarubehov är låsta utan prov.
+- Två personliga panelkonton. Befintlig lokal SSO används om den finns och passar; annars lokal autentisering. TLS och LAN/VPN-åtkomst. Rättigheter kontrolleras på servern, inte från importens påstådda hushålls-ID.
+- Läs-API: `/api/overview`, `/api/invoices`, `/api/events`, `/api/forecast?days=30`. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken.
+- Browserdelen läser bara tillåtna synliga fält efter användarens egen inloggning. Första transporten är en granskad JSON-fil; direkt lokal synk följer efter ett lyckat prov. Se [importarkitekturen](IMPORT_CONTRACT.md).
+- Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Importfiler kan innehålla ekonomiska personuppgifter och hanteras därför lokalt, utanför Git och vanliga debugloggar.
+- Krypterad backup, dokumenterad återläsning och minimala filrättigheter före användning med verkliga data. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
+
+## 9. Etapper och nästa beslut
+
+| Etapp | Leverans | Faktisk status |
+|---|---|---|
+| 0: observation | Fältlista från SEB, saldotolkning, statusar och listtäckning; relevanta villkor kontrollerade | Officiella källor granskade; användarens vy och villkor för tillägg ej verifierade |
+| 1: panel | Syntetiska data/manuell import, statusmodell, 30/60/90-dagarsprognos och lokala varningar | Specificerad; ej byggd |
+| 2: SEB-avläsning | Användarinitierad export av verifierade vyer, följt av valfri direkt synk | Ej provad |
+| 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
+| 4: utvidgning | Nordea-adapter, HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
+
+Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
+
+Närmaste praktiska steg: observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Samla bara fältnamn, status och maskerade exempel. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## 10. Ändrat sedan v0.1
+
+- Skiljer osignerad uppdragslista, signerad betalning, arkiverad faktura och bokfört uttag.
+- Tar med kända ej godkända fakturor och övriga hushållsdebiteringar i standardprognosen.
+- Specificerar saldotyp, avstämning, separata datum och täckningsgräns.
+- Skiljer autogiromedgivande från en viss dragning.
+- Lägger till fullständighet per vy, konservativ matchning och verifierbara acceptansfall.
+- Gör första avläsningsprovet till förhandsgranskad filexport. Direkt synk finns kvar efter att datakällan har verifierats.
