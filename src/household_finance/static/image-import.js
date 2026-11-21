@@ -48,6 +48,9 @@
     OCR_AMBIGUOUS_DATE:"Datumet är oklart. Ange rätt datum från bilden eller lämna det okänt.",
     OCR_AMBIGUOUS_FIELDS:"Några uppgifter är tvetydiga. Kontrollera varje fält och fyll i det du kan läsa från bilden.",
     OCR_REVIEW_REQUIRED:"Textläsningen ger förslag. Kontrollera belopp, datum, referenser och status mot bilden.",
+    OCR_DATE_MEANING_UNCONFIRMED:"Listans datum saknar en säker betydelse. Kontrollera rubriken i banken och välj rätt datumfält för varje rad, eller lämna betydelsen okänd.",
+    OCR_TABLE_REVIEW_REQUIRED:"Kontrollera antalet rader, mottagarnamn, belopp och status mot bilden. Avklippta eller olästa rader kan behöva läggas till manuellt. Radens knappar bekräftar ingen betalningsstatus.",
+    OCR_TABLE_LIMIT:"Högst 50 rader föreslås från en bild. Kontrollera vilka rader som kom med och använd en separat bild för återstående rader.",
     OCR_CURRENCY_UNCONFIRMED:"Valutan kunde inte fastställas säkert. Kontrollera valutafältet.",
     OCR_LOW_CONFIDENCE:"Delar av texten var svåra att läsa. Kontrollera tecken och siffror extra noga.",
     OCR_NO_TEXT:"Ingen text kunde läsas automatiskt. Du kan fylla i uppgifterna från bilden själv.",
@@ -180,6 +183,45 @@
     row.previous.hidden=!previous;
     row.previousText.textContent=previous?JSON.stringify(previous,null,2):"";
   }
+  function addDateHelper(row, container, value) {
+    if(typeof value!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))return;
+    const choices=[["invoice_due_date","Förfallodag"],["bank_payment_date","Bankens betalningsdag"],["expected_debit_date","Väntad dragningsdag"]].filter(([name])=>row.fields[name]);
+    if(!choices.length)return;
+    // OCR metadata stays outside row.fields and never enters the review payload.
+    const help=element("div",undefined,"image-match"), controls=element("div",undefined,"inline-form");
+    help.append(element("p",`Läst listdatum: ${value}. Kontrollera vad datumet betyder i banken.`,"small"));
+    const label=element("label","Använd datumet som"), select=element("select"), apply=element("button","Lämna datumet okänt","quiet");
+    for(const [name,title] of [["","Lämna betydelsen okänd"],...choices]){const option=element("option",title);option.value=name;select.append(option);}
+    label.append(select);apply.type="button";controls.append(label,apply);help.append(controls);
+    const feedback=element("p","","small muted");feedback.setAttribute("role","status");feedback.setAttribute("aria-live","polite");help.append(feedback);container.append(help);
+    let placement=null;
+    for(const [name] of choices) {
+      const edited=()=>{if(placement?.name===name)placement.edited=true;};
+      row.fields[name].input.addEventListener("input",edited);
+      row.fields[name].input.addEventListener("change",edited);
+    }
+    select.addEventListener("change",()=>{apply.textContent=select.value?"Använd datumet":"Lämna datumet okänt";});
+    apply.addEventListener("click",()=>{
+      const name=select.value, previous=placement?row.fields[placement.name].input:null, target=name?row.fields[name].input:null;
+      if(previous?.value && (placement.edited || previous.value!==value)) {
+        feedback.textContent="Du har ändrat det tidigare datumfältet. Rätta datumets placering direkt i fälten, eller töm det fältet innan du använder hjälpen igen.";
+        return;
+      }
+      if(target?.value && target!==previous) {
+        feedback.textContent="Det valda datumfältet innehåller redan ett datum. Kontrollera eller töm det fältet innan du använder hjälpen.";
+        return;
+      }
+      if(previous)previous.value="";
+      placement=null;
+      if(target) {
+        target.value=value;placement={name,edited:false};
+        const details=target.closest("details");if(details)details.open=true;
+        feedback.textContent=`Datumet är placerat som ${choices.find(([field])=>field===name)[1].toLocaleLowerCase("sv-SE")}. Du kan rätta det i datumfältet.`;
+        target.focus();
+      } else feedback.textContent="Listdatumets betydelse lämnas okänd.";
+      invalidate();$("image-review-confirmed").checked=false;
+    });
+  }
   function addRecord(suggestion={}) {
     if(!job)return;
     if(rows.length>=50)throw new Error("Högst 50 poster kan granskas från en bild.");
@@ -221,6 +263,7 @@
     }
     if(type==="balance" || type==="booked_transaction")addField(row,extraFields,"effective_at","Gäller från exakt tid, om känd",suggestion.effective_at,{type:"datetime-local",kind:"instant"});
     if(type==="direct_debit")addField(row,extraFields,"period","Avser månad, om känd",suggestion.period,{type:"month"});
+    addDateHelper(row,box,suggestion.unclassified_date);
     const match=element("div",undefined,"image-match");
     const searchLabel=element("label","Filtrera tidigare poster"), search=element("input");search.type="search";search.autocomplete="off";search.placeholder="Mottagare eller referens";searchLabel.append(search);row.search=search;
     const identityLabel=element("label","Är detta en ny eller en tidigare sparad post?"), identity=element("select");identity.required=true;identity.dataset.field="identity";identityLabel.append(identity);row.identity=identity;

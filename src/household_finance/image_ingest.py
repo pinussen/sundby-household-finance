@@ -280,10 +280,93 @@ def _bank_date(value):
     return None
 
 
+# This recognizer is deliberately limited to the observed SEB list structure.
+# A date column without its heading is evidence of a date, not of its meaning.
+_TABLE_ACTIONS = re.compile(
+    r"(?:^|\s)Visa(?:\s+(?:Ändra|Andra))?(?:\s+Ta\s+bort)?\s*$", re.IGNORECASE,
+)
+_TABLE_DATE = re.compile(r"(?<!\S)[0-9]{4}-[0-9]{2}-[0-9]{2}(?!\S)")
+_TABLE_CHECKBOX = re.compile(r"^(?:(?:CO|C0|O|0|[□▢☐☑☒✓✔○◯])\s+)+")
+_TABLE_NON_ROW = re.compile(
+    r"^(?:Summa|Totalt|Total|Saldo|OCR(?:-nummer)?|Referens(?:nummer)?|"
+    r"Mottagare|Betalningsmottagare|Belopp|Status|Meny|Hem|Nästa\s+sida)"
+    r"(?:\s|:|$)", re.IGNORECASE,
+)
+
+
+def _table_money(value):
+    # OCR may turn a grouping space into a dot. Only accept complete groups
+    # followed by an explicit decimal comma; never repair a damaged digit.
+    grouped = re.fullmatch(
+        r"([0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{2})(\s*(?:SEK|EUR|USD|NOK|DKK|kr))?",
+        value, re.IGNORECASE,
+    )
+    if grouped:
+        value = grouped[1].replace(".", " ") + (grouped[2] or "")
+    return _money(value)
+
+
+def _seb_payment_rows(text, view_type):
+    if view_type not in {"invoices", "payments"}:
+        return None
+    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    # Controls identify the list; navigation and a detail's standalone buttons
+    # cannot establish a row. A clipped last row may have lost its buttons.
+    candidates = []
+    for line in lines:
+        actions = _TABLE_ACTIONS.search(line)
+        body = line[:actions.start()].strip() if actions else line
+        body = _TABLE_CHECKBOX.sub("", body)
+        if body and not _TABLE_NON_ROW.match(body):
+            candidates.append((body, actions is not None))
+    if not any(has_actions for _, has_actions in candidates):
+        return None
+    records, codes = [], ["OCR_REVIEW_REQUIRED", "OCR_TABLE_REVIEW_REQUIRED",
+                          "OCR_DATE_MEANING_UNCONFIRMED"]
+    currencies = set(re.findall(r"\b(?:SEK|EUR|USD|NOK|DKK)\b", text.upper()))
+    if re.search(r"\bkr\b", text, re.IGNORECASE):
+        currencies.add("SEK")
+    currency = next(iter(currencies)) if len(currencies) == 1 else "SEK"
+    for body, has_actions in candidates:
+        dates = list(_TABLE_DATE.finditer(body))
+        name = raw_amount = None
+        observed_date = amount = None
+        if len(dates) == 1:
+            match = dates[0]
+            name, raw_amount = body[:match.start()].strip(), body[match.end():].strip()
+            observed_date, amount = _bank_date(match[0]), _table_money(raw_amount)
+            if not name or len(name) > 200 or not any(char.isalpha() for char in name):
+                name = None
+            if amount is not None and amount < 0:
+                amount = None
+        if not has_actions and not (name and observed_date and amount is not None):
+            continue
+        record = _empty_record(view_type)
+        row_currency = re.search(r"\s*(SEK|EUR|USD|NOK|DKK|kr)$", raw_amount or "", re.IGNORECASE)
+        chosen_currency = currency
+        if row_currency:
+            chosen_currency = "SEK" if row_currency[1].lower() == "kr" else row_currency[1].upper()
+        elif len(currencies) != 1:
+            codes.append("OCR_CURRENCY_UNCONFIRMED")
+        record.update(counterparty=name, amount_minor=amount, currency=chosen_currency,
+                      unclassified_date=observed_date)
+        if name is None or amount is None or observed_date is None:
+            codes.append("OCR_AMBIGUOUS_FIELDS")
+        records.append(record)
+    if not records:
+        return None
+    if len(records) > 50:
+        codes.append("OCR_TABLE_LIMIT")
+    # Do not deduplicate: even visually identical rows may be separate payments.
+    return records[:50], list(dict.fromkeys(codes))
+
+
 def suggest_fields(text, bank, view_type):
-    """Offer a conservative single-detail draft; every field needs review."""
+    """Offer conservative detail/list drafts; every field needs human review."""
     if bank not in _BANK_LABELS or view_type not in _VIEWS:
         raise ImageError("IMAGE_CONTEXT_INVALID")
+    if bank == "seb" and (table := _seb_payment_rows(text, view_type)) is not None:
+        return table
     record, codes = _empty_record(view_type), ["OCR_REVIEW_REQUIRED"]
     labels = _BANK_LABELS[bank]
     for field in ("counterparty", "reference", "status_original", "amount_minor",
