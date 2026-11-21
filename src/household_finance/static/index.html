@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/app.js" defer></script>
   <script src="/assets/image-import.js" defer></script>
+  <script src="/assets/extension-sync.js" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span> Ekonomikontroll</a><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></header>
@@ -42,6 +43,51 @@
         <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
         <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
       </div>
+      <section id="extension-sync-panel" class="panel">
+        <div class="section-heading"><div><span class="eyebrow">FRÅN WEBBLÄSAREN</span><h2>Avläsningar från SEB</h2></div><button id="sync-reload" type="button" class="quiet">Hämta avläsningar</button></div>
+        <p>Tillägget skickar banklistan hit. Granska mottagna rader innan de läggs in i räkningsplanen.</p>
+        <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
+        <details id="sync-connection"><summary>Koppla webbläsartillägget</summary>
+          <p class="small">Skapa en nyckel för vald räkningsplan ovan. Den får lämna in avläsningar från en bestämd SEB-vy i 90 dagar. Du kan återkalla den här.</p>
+          <form id="sync-key-form">
+            <fieldset id="sync-key-fields" class="plain-fieldset">
+              <div class="image-form-grid">
+                <label>Vems bankvy ska läsas?<input id="sync-owner" required maxlength="160" autocomplete="off" placeholder="Ett eget namn för personen"></label>
+                <label>Vilken lista ska läsas?<select id="sync-view" required><option value="">Välj bankvy</option><option value="invoices">E-fakturor</option><option value="payments">Betalningsuppdrag</option></select></label>
+                <label>Bankkontots lokala namn<input id="sync-source-account" maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small>Kan lämnas tomt för en personlig fakturainkorg.</small></label>
+              </div>
+              <button id="sync-create-key" type="submit">Skapa kopplingsnyckel</button>
+            </fieldset>
+          </form>
+          <div id="sync-new-key" class="notice" hidden>
+            <p>Ange adressen och nyckeln i tilläggets anslutningsinställningar. Nyckeln visas bara nu.</p>
+            <label>Panelens adress<input id="sync-panel-address" readonly autocomplete="off"></label>
+            <label>Kopplingsnyckel<input id="sync-key-value" readonly autocomplete="off" spellcheck="false"></label>
+            <div class="inline-form"><button id="sync-copy-key" type="button" class="quiet">Kopiera nyckeln</button><button id="sync-hide-key" type="button" class="quiet">Dölj nyckeln</button></div>
+          </div>
+          <ul id="sync-capabilities" class="sync-list"></ul>
+        </details>
+        <div id="sync-drafts" class="sync-list"></div>
+        <div id="sync-review" hidden>
+          <div class="section-heading"><h3>Granska avläsningen</h3><button id="sync-close-review" type="button" class="quiet">Tillbaka till avläsningar</button></div>
+          <p id="sync-context"></p>
+          <p class="notice">Avläsningen är ett utsnitt. Välj om varje rad är ny eller redan finns. Okänd status är fortfarande okänd, och en saknad rad betyder inte att den är betald.</p>
+          <form id="sync-review-form">
+            <fieldset id="sync-review-fields" class="plain-fieldset">
+              <p id="sync-observed" class="small"></p>
+              <div class="inline-form sync-currency-tools"><label>Valuta för rader som saknar valuta<select id="sync-bulk-currency"><option value="">Välj valuta</option><option value="SEK">SEK</option><option value="EUR">EUR</option><option value="USD">USD</option><option value="GBP">GBP</option><option value="NOK">NOK</option><option value="DKK">DKK</option></select></label><button id="sync-apply-currency" type="button" class="quiet">Fyll i saknad valuta</button></div>
+              <div id="sync-records"></div>
+              <label class="checkbox"><input id="sync-review-confirmed" type="checkbox" required> Jag har kontrollerat tidpunkt, belopp, datum, status och val av ny eller befintlig post. Uppgifterna hör till räkningsplanen som visas ovan.</label>
+              <button id="sync-preview-button" type="submit">Förhandsgranska importen</button>
+            </fieldset>
+          </form>
+          <div id="sync-preview" class="image-preview" hidden>
+            <h3>Det här kommer att sparas</h3><p id="sync-preview-summary"></p><ul id="sync-preview-warnings"></ul>
+            <div class="table-scroll"><table><thead><tr><th>Post</th><th>Belopp</th><th>Åtgärd</th></tr></thead><tbody id="sync-preview-rows"></tbody></table></div>
+            <button id="sync-commit" type="button">Spara i räkningsplanen</button>
+          </div>
+        </div>
+      </section>
       <section id="image-import-panel" class="panel image-import-panel">
         <span class="eyebrow">FRÅN MOBILEN</span><h2>Importera en skärmbild</h2>
         <p>Välj en bild från banken. Texten läses lokalt och blir förslag som du granskar före import.</p>

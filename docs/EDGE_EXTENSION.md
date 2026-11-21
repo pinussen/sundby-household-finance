@@ -1,53 +1,75 @@
-# Edge-tillägg: första SEB-läsprovet
+# Koppla Edge-tillägget till panelen
 
-Tillägg **0.1.2**, 2026-11-21. Koden finns i [`extensions/edge/`](../extensions/edge/). Det här steget läser en redan öppen SEB-lista direkt från webbsidan och visar rader och datumvisa summor i tillägget. Ingen skärmbild eller OCR behövs. **Panelen uppdateras inte av detta första läsprov.** Panelpaketet är fortsatt 0.4.1.
+Tillägg **0.2.0** och panel **0.5.0**, 2026-11-21. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → granska och spara**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
 
-**Lokalt prov:** användaren har återrapporterat att 0.1.2 lyckas läsa den provade SEB-sidan efter stödet för öppna skugg-DOM-komponenter. Det avgränsade läsprovet är avslutat. Bekräftelsen omfattar inte en fullständig granskning av fälttolkning, listtäckning, andra bankvyer eller panelsynk. Testresultat och återrapporterad status finns i [designen](DESIGN.md#rättning-012-för-öppna-komponenter).
+Användaren har redan bekräftat att läsaren 0.1.2 fungerar på den provade SEB-sidan. `reader.js` är oförändrad i 0.2.0; det godkända läsprovet ska inte begäras om igen. Nytt är kopplingen till panelens privata HTTPS-adress, uppladdningsnyckeln och mottagning/granskning. Den verkliga VM:n är inte uppdaterad eller kontaktad av utvecklingsproven. Kodens och bankprovets verifieringsgränser finns i [designen](DESIGN.md#koppling-till-panelen-paket-050-och-tillägg-020).
 
-## Prova på datorn med Edge
+## Förbered panelen
 
-Hämta den aktuella repokopian till **datorn där Edge körs**. På `edge://extensions` slår du på **Utvecklarläge**, väljer **Läs in okomprimerat / Load unpacked** och pekar ut katalogen `extensions/edge` som innehåller `manifest.json`. Inget Node- eller Pythonpaket behöver installeras för att använda tillägget. Detta följer [Microsofts instruktion för lokala tillägg](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading).
+Driftansvarig uppdaterar panelen till 0.5.0, kör **`household-finance db-upgrade` med installationens befintliga privata konfiguration** och startar om tjänsten. Migration `0003_extension_sync` behövs i både SQLite och PostgreSQL. Se [körguiden](RUNNING.md) för uppdateringen.
 
-Öppna sedan betalningslistan i SEB efter vanlig bankinloggning. Öppna **Ekonomikontroll – SEB-läsprov** bland tilläggen och välj **Läs SEB-listan**. Jämför antalet rader, belopp och datum med den öppna listan. Stäng popupen eller välj **Rensa** när provet är klart.
+Edge-datorn ska kunna öppna panelens privata HTTPS-adress med ett certifikat som webbläsaren litar på. `https://panel.example.test` är bara en dokumentationsplatshållare. Ange installationens faktiska adress lokalt. Adressen ska vara en origin, eventuellt med port, utan undersökväg, frågeparametrar eller fragment. Privat DNS, VPN, reverse proxy och eventuell nätverksbehörighet i Edge hör till installationen.
 
-Vid uppdatering: ersätt filerna i den **befintliga tilläggskatalogen**, välj tilläggets **Uppdatera / Reload** på `edge://extensions` och öppna popupen på nytt. Versionsetiketten ska visa **Läsprov 0.1.2**. Någon ny VM-installation behövs inte.
+## Koppla en gång
 
-Nordea, andra SEB-vyer och installation på mobil ingår inte i detta första tillägg. Bankvalet Nordea finns kvar i panelens bildimport. Stöd i en webbläsares API är inte ett verifierat installations- eller bankprov på telefonen.
+I panelen väljer du räkningsplan och öppnar **Avläsningar från SEB → Koppla webbläsartillägget**. Ange samma lokala namn för källpersonen som vid tidigare import, välj **E-fakturor** eller **Betalningsuppdrag**, och ange bankkontots lokala namn om vyn visar betalningar. Fakturainkorgen kan sakna källkontoalias. Välj **Skapa kopplingsnyckel**. Panelens adress och nyckeln visas för kopiering; rånyckeln kan inte hämtas igen efteråt.
 
-## Vad läsprovet visar
+I tilläggets **Koppla panelen** anger du adressen och nyckeln och väljer **Spara koppling**. Godkänn Edges tillåtelse till just panelens webbplats. Att spara kopplingen skickar inga bankrader och provar inte nyckeln mot servern; den kontrolleras när du skickar en avläsning. Adress och nyckel ligger därefter lokalt i den aktuella webbläsarprofilen.
 
-Tillåten vy är exakt HTTPS-värden `apps.seb.se` och sökvägen `/cps/payments/payment-initiation/`, även utan avslutande snedstreck. Den kontrollen görs både före injektion och inne i målsidan. URL, fragment och frågeparametrar förs aldrig vidare till resultatet.
+En nyckel gäller i 90 dagar och får bara lämna in underlag för den plan, källperson och vy som valdes. Skapa en ny nyckel för ändrad avgränsning. Tillägget har en aktiv koppling i taget. **Återkalla** i panelen stoppar den gamla nyckeln. **Glöm koppling** i tillägget tar bort den lokala kopplingen och försöker ta bort webbplatsbehörigheten. Om Edge inte tar bort behörigheten visas en varning och den kan tas bort i Edges tilläggsinställningar. Detta ersätter inte serverns återkallelse.
 
-Läsaren söker i huvudramen och dess öppna skugg-DOM-rötter. Den följer tilldelat slot-innehåll i komponenternas ordning och hoppar över ersatt reservinnehåll och ljus-DOM som inte visas av komponenten. Där söker den synliga tabell-/ARIA-rader med märkta kolumner, eller avgränsade rader med knapparna Visa, Ändra och Ta bort. Dessa är generella strukturregler för ett första prov, **inte selektorer som verifierats mot bankens verkliga DOM**. Rader med likadana värden behålls var för sig. Okända eller ogiltiga värden blir okända; oigenkännlig struktur ger ett fel, aldrig ett lyckat besked om noll räkningar.
+## Använd kopplingen
 
-| Uppgift | Regel i 0.1.2 |
+Logga in i banken som vanligt och öppna den SEB-lista som nyckeln avser. Öppna tillägget och välj **Läs SEB-listan**. Kontrollera raderna och välj **Skicka till panelen**.
+
+Efter mottagningskvittot kan du öppna panelens granskning via länken i tillägget. Panelens vanliga personliga inloggning gäller. Under **Avläsningar från SEB** finns också **Hämta avläsningar**. Utkastet är synligt för den användare som skapade nyckeln; efter import visas uppgifterna i hushållets vanliga gemensamma plan.
+
+Välj för varje rad om den är ny eller samma post som redan finns. Valuta måste anges när den inte stod i listan; **Fyll i saknad valuta** fyller bara tomma valutafält. Kontrollera datum och status och förhandsgranska innan du sparar. Detta val krävs eftersom läsaren inte har ett bankutfärdat stabilt faktura-ID. Ett nytt läsklick kan skapa ett nytt utkast; tidigare sparade poster måste då väljas uttryckligen för att undvika dubbelregistrering.
+
+Vid nätverksfel kan underlaget ha kommit fram utan att kvittot kom tillbaka. Försök då igen med **samma avläsning i samma öppna popup**; samma uppladdnings-ID återanvänds och ger samma utkast. Ingen automatisk omsändning sker. Ny läsning, Rensa eller stängd popup glömmer den aktuella avläsningen. Ett mottaget utkast ligger kvar i panelen i högst sju dagar och kan tas bort där.
+
+## Installera eller uppdatera tillägget
+
+Lägg de uppackade filerna på datorn där Edge körs. På `edge://extensions` slår du på **Utvecklarläge**, väljer **Läs in okomprimerat / Load unpacked** och pekar ut katalogen med `manifest.json`, enligt [Microsofts anvisning](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading). Node och Python behövs inte för tillägget.
+
+Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.2.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
+
+Till skillnad från 0.1.2 kräver överföringen också panel 0.5.0 och den nya migrationen. Enbart byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n.
+
+## Vad läsaren faktiskt vet
+
+Tillåten bankvy är exakt HTTPS-värden `apps.seb.se` och sökvägen `/cps/payments/payment-initiation/`, med eller utan avslutande snedstreck. Kontroll sker före injektion och inne i målsidan. URL, fragment och frågeparametrar förs aldrig vidare till observationen.
+
+Läsaren söker i huvudramens vanliga DOM och öppna skugg-DOM-rötter, med tilldelat slot-innehåll i komponentordning. Den känner igen synliga tabell-/ARIA-rader med märkta kolumner eller avgränsade rader med Visa, Ändra och Ta bort. Det är generella strukturregler; användarens bekräftelse gäller den provade SEB-sidan.
+
+| Uppgift | Läsarens regel |
 |---|---|
-| Mottagare och belopp | Endast text från identifierad rad. Belopp räknas exakt i hundradelar med heltalssträng och `BigInt`, inte flyttal. |
-| Datum | Ett giltigt synligt ISO-datum. Betydelsen sätts endast från en igenkänd uttrycklig kolumnrubrik; **Betaldatum** betyder bankens betalningsdatum. Det säger inget om uppdraget är signerat eller bokfört. Annars visas datum med okänd betydelse. |
-| Valuta | Endast uttryckligt angiven SEK, EUR, USD, GBP, NOK eller DKK. Saknad valuta är obekräftad och blandas inte med en bekräftad valuta. |
-| Status | En uttrycklig statusetikett kan visas som text. Normaliserad betalningsstatus är alltid okänd i läsprovet. Knappar och kryssrutor ger ingen status. |
-| Identitet | Inget bank-ID konstrueras från mottagare, belopp eller datum. Radnumret är endast positionen i denna avläsning. |
-| Summor | Avlästa belopp grupperas per visat datum och valuta. De är en kontrollsumma för utsnittet, inte panelens betalningsprognos. |
-| Täckning | Alltid partiell. Högst 200 rader; gräns, ignorerade iframes och avvisade rader ger varning. Ingen automatisk bläddring, scrollning eller utökning av listan. |
+| Belopp | Exakta hundradelar som heltalssträng och `BigInt`; okänt belopp förblir okänt. |
+| Datum | Giltigt ISO-datum. Betydelsen sätts bara från känd kolumnrubrik. **Betaldatum** betyder bankens betalningsdatum, utan slutsats om signering eller bokföring. |
+| Valuta | Endast uttrycklig SEK, EUR, USD, GBP, NOK eller DKK. Saknad valuta är obekräftad. |
+| Status | Uttrycklig statustext kan visas. Normaliserad betalningsstatus är alltid okänd före granskning. Knappar och kryssrutor bevisar ingen status. |
+| Identitet | Ingen bankidentitet konstrueras. Radnumret gäller bara denna avläsning. Separata rader med samma värden behålls. |
+| Summor | Kontrollsummor per visat datum och valuta. Prognosen beräknas senare av panelen. |
+| Täckning | Alltid partiell. Högst 200 rader; gränser, avvisade rader och ignorerade ramar ger varningar. Ingen automatisk paginering eller scrollning. |
 
-Avläst material kan omfatta inlästa rader nedanför skärmkanten, men inte dolda element, stängda detaljer eller ännu inte inlästa sidor. Dolda komponentvärdar och slotar döljer även sina underliggande fält. Inbäddade ramars dokument och stängda skugg-DOM-rötter läses inte. Att en rad saknas bevisar inte att den är betald. Summeringen behöver jämföras med bankens avgränsning och filter.
+Inlästa rader nedanför skärmkanten kan ingå. Dolda element, stängda detaljer, ännu inte inlästa sidor, iframedokument och stängda skugg-DOM-rötter läses inte. Okänd struktur ger fel, aldrig ett lyckat besked om noll räkningar. En saknad rad betyder inte att den är betald.
 
-## Behörighet och dataplacering
+## Behörigheter och dataplacering
 
-Manifest V3 använder endast `activeTab` och `scripting`. Ingen permanent värdbehörighet, bakgrundsprocess, automatisk innehållsinjektion, cookies-/lagringsbehörighet eller nätverksavlyssning finns. [Chromiums dokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) beskriver den tillfälliga åtkomsten efter att användaren öppnar tillägget. [Scripting-API:t](https://developer.chrome.com/docs/extensions/reference/api/scripting) används i `ISOLATED` och endast huvudramen.
+Manifest V3 använder `activeTab`, `scripting` och `storage`. `activeTab` ger tillfällig bankåtkomst efter användarhandling. Manifestet tillåter begäran om valfri HTTPS-värd, men **Spara koppling** begär bara vald panelvärd. Faktiska anrop binds även till vald port och fast uppladdningsendpoint. Ingen permanent bankbehörighet, automatisk innehållsinjektion, bakgrundsprocess, cookiebehörighet eller nätverksavlyssning används.
 
-DOM-behörigheten är tekniskt inte en separat läsbehörighet: skrivskyddet mot banken följer av koden och dess prov. Läsaren klickar inte, ändrar inga formulär, läser inga inloggningsfält och skickar inga bankanrop. Popupens CSP har `connect-src 'none'`. Inga bankrader skrivs till logg, webbläsarlagring, filer, urklipp eller server. Popupen använder `textContent` för banktext och håller resultatet i minnet tills det rensas eller popupen stängs; det är ingen garanti om fysisk radering ur datorns minne.
+Läsaren kör i `ISOLATED` och huvudramen. DOM-behörigheten är tekniskt inte en särskild läsbehörighet; skrivskyddet följer av kod och prov. Läsaren klickar inte, ändrar inga formulär, läser inga inloggningsfält och gör inga bankanrop. Öppna komponenter läses via [`Element.shadowRoot`](https://developer.mozilla.org/en-US/docs/Web/API/Element/shadowRoot) och [`HTMLSlotElement.assignedNodes()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLSlotElement/assignedNodes).
 
-Öppna komponenter nås genom den vanliga skrivskyddade egenskapen [`Element.shadowRoot`](https://developer.mozilla.org/en-US/docs/Web/API/Element/shadowRoot). [`HTMLSlotElement.assignedNodes()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLSlotElement/assignedNodes) anger vilket innehåll som hör till en slot. Läsaren öppnar inga stängda rötter och byter inte till sidans `MAIN`-kontext.
+Bankrader ligger i popupens minne före överföring. Serverns utkast lagras privat i vald SQLite eller PostgreSQL. Tilläggets beständiga lagring innehåller bara panelens origin och separat nyckel, avgränsat med `TRUSTED_CONTEXTS`. Det är inte kryptering mot datorns användare eller administratörer. Nyckeln ger ingen bankåtkomst; servern behåller endast dess hash. Rensning av popupens referenser är ingen garanti om fysisk radering ur datorns minne.
 
-Det interna resultatet heter `sundby-seb-read-v1`. Det är ett avgränsat läsprovsformat, **inte en fil för panelens JSON-import**. Resultatet innehåller varken kontomappning eller stabil identitet, och ska därför inte skickas till panelens befintliga commit-endpoint.
+Popupen skickar utan cookies eller referrer, vägrar omdirigeringar och har tids-/storleksgränser. Banktext renderas med `textContent`. Rå HTML, banksessioner, bank-URL:er och bankens autentiseringsuppgifter skickas aldrig. Bankrader skrivs inte till logg, fil, urklipp eller beständig tilläggslagring av denna kod. Panelens **Kopiera nyckeln** kopierar bara den visade uppladdningsnyckeln efter användarklick.
 
-## Verifiering och nästa steg
+Plattformsstödet beskrivs i [Chromiums nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests), [valfria behörigheter](https://developer.chrome.com/docs/extensions/reference/api/permissions) och [lagring](https://developer.chrome.com/docs/extensions/reference/api/storage). Det ersätter inte installationens verkliga HTTPS-/Edge-prov. [Importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen) beskriver API och gallring.
 
-Leveranskontrakt och faktisk provstatus samlas i [DESIGN.md](DESIGN.md#edge-läsprov-i-tillägg-010). Automatiska tester använder enbart oberoende påhittade sidor och värden. De testar tolkning, gränser, behörighetskontroller, säker textrendering och att bankens DOM förblir oförändrad. Användaren har återrapporterat ett lyckat lokalt läsprov med 0.1.2. Detta är separat från de automatiska testerna och verifierar inte generellt bankens alla vyer eller fält.
+## Utvecklingsprov och kvarvarande arbete
 
-Utvecklartester körs från `extensions/edge` med Node 24 och `npm ci`, följt av `npm test`. `jsdom` är endast testberoende; tillägget laddar enbart sina egna statiska filer. Kontrollerna för bankinloggning och realdata ska aldrig automatiseras i CI.
+Kör `npm ci` och `npm test` i `extensions/edge` med Node 24. `jsdom` är bara testberoende. Panelens formulärprov körs från reporoten med `node --test tests/browser/extension-sync.test.mjs` efter samma beroendeinstallation. Serversviten körs enligt körguiden. Det sammanhängande kontraktsprovet använder verklig JS-läsare och transportkod mot ett syntetiskt HTTP-test, SQLite och isolerad PostgreSQL. Faktiska resultat redovisas i [designen](DESIGN.md).
 
-Det återrapporterade lyckade 0.1.2-provet ska inte begäras om igen utan ett nytt konkret fel. Vid ett framtida fel där listan inte känns igen kan **Teknisk lässtatus** under felmeddelandet användas. Där visas enbart sex strukturantal och om räknegränsen nåtts. Räknarna gäller den genomgångna strukturen i huvuddokumentet inklusive öppna skugg-DOM-komponenter och tilldelade slotar. De kan även räkna dolda element och allmänna knappar/länkar; de är inte antal identifierade fakturor. Inbäddade ramar räknas men deras dokument läses inte. Högst 10 000 element räknas, med ytterligare gränser för noder och djup. En ofullständigt genomgången rad används inte som om alla dess fält hade lästs. Det hjälper att skilja en rubrikfråga från en annan sidstruktur utan att lämna ut bankens HTML, sessionsadresser eller ekonomiska uppgifter. Diagnostiken ligger endast i popupens minne och rensas med läsresultatet.
+Vid ett nytt avläsningsfel kan **Teknisk lässtatus** visa sex begränsade strukturantal och en gränsflagga utan banktext eller HTML. Räknarna omfattar huvuddokumentet och öppna komponenter, inte iframedokument. De är strukturantal, inte antal fakturor. Diagnostiken rensas med läsresultatet.
 
-Nästa utvecklingssteg efter det avgränsade läsprovet är direkt överföring till panelens granskade import, med stabil identitet eller explicit matchning samt kontomappning. Motsvarande Nordea-läsare återstår också. Synken ska återanvända appens validerade import och separata återkalleliga panelbehörighet enligt [IMPORT_CONTRACT.md](IMPORT_CONTRACT.md#6-direkt-synk-senare). Målet är ett användarstartat synkflöde efter vanlig bankinloggning. Dessa delar är inte utförda av 0.1.2.
+Nästa lokala kontroll gäller den nya transporten: rätt mottagen plan, identiskt återförsök, granskad import och återkallning. Den redan fungerande läsaren behöver inte ett nytt separat godkännande. Nordea-DOM-läsare, autogiro-/saldoläsare och installation på mobil ingår inte i 0.2.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.

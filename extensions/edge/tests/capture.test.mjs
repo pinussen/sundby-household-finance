@@ -159,12 +159,14 @@ test("malformed or expanded failure diagnostics are discarded in full", () => {
   }
 });
 
-test("manifest keeps transient action permissions and disables popup network", async () => {
+test("manifest keeps bank access transient and makes panel host access optional", async () => {
   const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
-  for (const field of ["host_permissions", "optional_host_permissions", "content_scripts", "background", "externally_connectable", "web_accessible_resources"]) {
+  assert.deepEqual(manifest.permissions, ["activeTab", "scripting", "storage"]);
+  assert.deepEqual(manifest.optional_host_permissions, ["https://*/*"]);
+  for (const field of ["host_permissions", "content_scripts", "background", "externally_connectable", "web_accessible_resources"]) {
     assert.ok(!Object.hasOwn(manifest, field), field);
   }
-  assert.match(manifest.content_security_policy.extension_pages, /connect-src 'none'/);
+  assert.match(manifest.content_security_policy.extension_pages, /connect-src https:/);
+  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-inline|unsafe-eval|http:/);
 });

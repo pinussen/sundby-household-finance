@@ -16,12 +16,14 @@ Följande är generiska sökvägar och dataplaceringar, inte uppgifter om en bef
 | Kontonummer, kontomappning, användare, fakturauppgifter, saldon och transaktioner | SQLite under `/var/lib/household-finance/`, eller vald privat PostgreSQL-databas | Nej |
 | Privata importer/exporter och eventuella dokument | Undermappar `imports/`, `exports/`, `attachments/` i datakatalogen | Nej |
 | Tillfälliga bankbilder och OCR-arbetsfiler i bildimporten | Separat privat underkatalog för bildjobb, utanför checkout och ordinarie backup | Nej |
+| Tilläggets granskningsutkast, nyckelhashar, omfattning och återförsökshistorik | Samma valda privata SQLite- eller PostgreSQL-databas | Nej |
+| Paneladress och tilläggets råa uppladdningsnyckel | Edge-profilens lokala tilläggslagring, begränsad till betrodda tilläggskontexter | Nej |
 | Lokala driftloggar | `/var/log/household-finance/` eller systemjournal med begränsad åtkomst | Nej |
 | Krypterade säkerhetskopior | Separat privat backupmål utanför repot; ingen offentlig moln-/CI-artifakt | Nej |
 
 Med SQLite lagras ekonomidata på appens lokala disk. Med separat PostgreSQL lagras databasraderna på den valda databasservern; anslutningshemligheter och lokala importfiler finns fortfarande i appens privata installation utanför kodträdet. Databasadministratörer och administratörer för respektive värdmiljö ingår därmed i installationens förtroendegräns. Repoåtkomst ska inte ge åtkomst till någon av dessa driftmiljöer.
 
-När första filbaserade browserprovet tillfälligt skapar en export på användarens dator sparas den utanför Git-checkouts och molnsynkade mappar. Efter verifierad import till panelens valda databas tas den tillfälliga kopian bort enligt den valda lokala rutinen. Senare direkt synk kan undvika detta filsteg. Radering av en fil beskrivs inte som garanterad fysisk radering av lagringsmediet.
+Om en manuell filimport används sparas filen utanför Git-checkouts och molnsynkade mappar. Efter verifierad import till panelens valda databas tas den tillfälliga kopian bort enligt den valda lokala rutinen. Överföringen från Edge 0.2.0 behöver inget exportfilsteg. Radering av en fil beskrivs inte som garanterad fysisk radering av lagringsmediet.
 
 [Bildimporten från SEB och Nordea](MOBILE_IMPORT.md) i paket 0.4.0 tolkar bilder lokalt. Jobben ligger under `image-jobs/` i den privata datakatalogen, med katalogrättighet 0700 och filrättighet 0600. Bilden kodas om till PNG utan ursprunglig metadata och filnamn; endast jobbets inloggade ägare får läsa bild, OCR-underlag och granskning. Innehållet skickas inte till externa OCR-tjänster eller loggar.
 
@@ -32,6 +34,22 @@ Bildoriginal på mobilen och eventuell synk av bildbiblioteket behöver en separ
 Driftdata ska vara tillgängliga endast för tjänsten och behörig administratör. Grundläget är privata datakataloger med rättighet 0700 och känsliga filer 0600. PostgreSQL får en separat databas och begränsad applikationsroll; appen ska inte använda serverns administratörskonto. Serveranslutningen begränsas till privat nät och verifierad TLS. Verkliga adresser, rollnamn, certifikat och lösenord dokumenteras endast privat.
 
 Krypterad backup ska kunna återläsas utan att nyckeln ligger tillsammans med den i Git. En separat PostgreSQL-server kräver en uttrycklig databasbackup; en säkerhetskopia av app-VM:en omfattar inte automatiskt den servern. Både vald databas och privata lokala filer ska omfattas av en provad återställningsrutin. Se [driftplanen](DEPLOYMENT.md).
+
+<a id="tillaggsnycklar-och-utkast-i-050"></a>
+
+### Tilläggsnycklar och utkast i 0.5.0
+
+Panelen utfärdar en separat slumpmässig uppladdningsnyckel med 256 bitars entropi och 90 dagars giltighet. Den råa nyckeln visas en gång; databasen sparar dess SHA-256-hash, giltighet, återkallelsestatus och låsta användar-/källomfattning. Nyckeln tillåter endast uppladdning till en viss plan och vald SEB-vy. Den ger ingen tillgång till bankinloggningen och kan inte läsa paneldata eller bekräfta import.
+
+Edge 0.2.0 sparar endast vald panelorigin och rå uppladdningsnyckel i `chrome.storage.local` med åtkomstnivån `TRUSTED_CONTEXTS`. Den injicerade sidläsaren får inte läsa lagringen. Webbläsarprofilen och dess administratörer eller säkerhetskopior ingår ändå i förtroendegränsen; lagringen ska inte beskrivas som ett krypterat nyckelvalv. Nyckeln hör inte hemma i Git, synkade anteckningar, felrapporter eller chatt. Borttagning av anslutningen i tillägget rensar dess lokala nyckel men ersätter inte återkallning i panelen.
+
+Avlästa bankrader hålls i popupens minne under dess livslängd och överförs först efter ett uttryckligt val. Tillägget lagrar inga bankrader beständigt och skickar varken bankcookies, BankID-data, bank-URL:er eller rå sid-HTML. HTTPS-anropet innehåller endast den tillåtna observationen och panelens separata bearer-nyckel; panelcookies utelämnas. Servern tar emot ett utkast, aldrig en automatiskt färdig faktura eller betalning.
+
+Utkasten ligger i den valda privata databasen och är läsbara endast genom ägarens autentiserade granskningsflöde. Högst 20 väntar per användare, varje observation är högst 256 KiB och 200 rader, och innehållet förfaller efter sju dagar. Råobservationen rensas ur utkastet vid sparning, avbrott eller utgång. Ej sparade förhandsgranskningar tas bort vid avbrott och utgång; bekräftade finansiella poster och kvitton har fortsatt vanlig privat databaslagring.
+
+För säkra återförsök behålls en begränsad post med identifierare, innehållshash, tids-/radmetadata och resultatstatus. Historiken gallras när nyckeln varit utgången i ytterligare sju dagar. Kapaciteten är begränsad till fem aktiva nycklar, 25 behållna nyckelposter och 1 000 utkast-/återförsöksposter per användare. Högst 30 autentiserade uppladdningsförsök per minut och nyckel tillåts. Gallring sker vid start, regelbundet medan tjänsten körs och vid relevanta skrivoperationer; den lovar ingen fysisk radering från lagringsmediet.
+
+Återkallning stoppar nya uppladdningar men raderar inte redan mottagna utkast. Panelutloggning, lösenordsbyte och omstart återkallar inte den separata nyckeln. Databasbackup innehåller också utkast, nyckelhashar och återförsökshistorik; rensning i den aktiva databasen raderar inte äldre backups eller snapshots. Bestäm deras lagringstid och gallring separat. Efter återläsning behöver tidigare återkallelser kontrolleras innan överföringen öppnas igen. Se [driftplanens backupavsnitt](DEPLOYMENT.md#backup-och-återläsning).
 
 ## 2. Kontoidentifiering och konfiguration
 
@@ -48,11 +66,13 @@ En maskerad bankbild eller export kan fortfarande avslöja verkliga belopp, datu
 
 Samma gräns gäller kodassistenter, felrapporter, PR-kommentarer, issues, CI-loggar, skärmbilder, releases och test-artifakter. CI får bara syntetiska fixtures och behöver ingen bank- eller driftåtkomst. Ett privat repo är inte ett godkänt förvar för verklig hushållsdata.
 
-Bankcookies, BankID-data, autentiseringsheaders och banksessioner ska inte samlas in alls. Panelens egna lösenordshashar och sessionsuppgifter är separata från bankens autentisering. Hasharna ligger i en privat användarfil; inloggade sessioner finns i tjänstens minne och avslutas vid omstart. Inga förvalda lösenord eller användarfiler läggs i Git. En eventuell framtida lokal importnyckel är också en separat panelhemlighet och stannar i den privata installationen.
+Bankcookies, BankID-data, bankens autentiseringsheaders och banksessioner ska inte samlas in alls. Panelens egna lösenordshashar, sessionsuppgifter och uppladdningsnycklar är separata från bankens autentisering. Lösenordshasharna ligger i en privat användarfil; inloggade sessioner finns i tjänstens minne och avslutas vid omstart. Uppladdningsnycklar hanteras enligt avsnittet ovan. Inga förvalda lösenord, nycklar eller användarfiler läggs i Git.
 
 ## 4. Loggar och fel
 
 Normala loggar får innehålla operation, resultat, antal poster, tidsåtgång och ett internt import-ID. De ska inte innehålla rå payload, kontonummer, OCR, fakturainnehåll, verkliga belopp, autentiseringsuppgifter eller sessionslänkar. Felmeddelanden får inte råka återge hela felande posten.
+
+Samma regel gäller reverse proxy, nätverksdiagnostik och webbläsarens felrapporter för synken. Logga inte `Authorization`, råa uppladdningsrader eller utfärdandesvar som innehåller den nyckel som visas en gång. Appens loggskydd ersätter inte installationens loggkonfiguration.
 
 Paket 0.2.1 blockerar appens råa SQLAlchemy engine-/pooldiagnostik även när loggnivån sätts till DEBUG. Skyddet omfattar både resultat-rader och poolens undantagstexter; enbart dolda SQL-parametrar räcker inte. Neutrala felkoder och annan apploggning finns kvar. Se [databasloggning](DATABASE.md#databasloggning) för gränsen mot installationens och databasserverns loggkonfiguration.
 

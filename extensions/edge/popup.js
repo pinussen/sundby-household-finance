@@ -1,4 +1,5 @@
 import { captureActiveSebTab, validateReadResult } from './capture.js';
+import { createSyncUi } from './sync-ui.js';
 
 const MINOR_AMOUNT = /^-?\d+$/;
 
@@ -119,13 +120,15 @@ function coverageNotes(observation) {
   return notes;
 }
 
-export function createPopup({ document, capture = captureActiveSebTab }) {
+export function createPopup({ document, capture = captureActiveSebTab, syncClient, randomUUID }) {
   const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
     'failure-diagnostics', 'failure-diagnostics-counts'];
   const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (Object.values(ui).some(node => !node)) throw new Error('POPUP_MARKUP_MISSING');
+  const sync = createSyncUi({ document, ...(syncClient ? { client: syncClient } : {}),
+    ...(randomUUID ? { randomUUID } : {}) });
 
   let reading = false;
   let generation = 0;
@@ -148,6 +151,7 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
   }
 
   function emptyResults() {
+    sync.clearObservation();
     hasFailure = false;
     ui['failure-diagnostics'].hidden = true;
     ui['failure-diagnostics'].open = false;
@@ -221,6 +225,7 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
     ui['totals-note'].hidden = totalNotes.length === 0;
     ui.results.hidden = false;
     ui['clear-button'].disabled = false;
+    sync.setObservation(observation);
     setStatus(`${records.length} ${records.length === 1 ? 'rad lästes' : 'rader lästes'} från den inlästa delen av listan.`);
   }
 
@@ -263,10 +268,12 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
   return {
     read,
     clear,
+    sync,
     destroy() {
       generation += 1;
       emptyResults();
       setBusy(false);
+      sync.destroy();
       ui['read-button'].removeEventListener('click', read);
       ui['clear-button'].removeEventListener('click', clear);
     },

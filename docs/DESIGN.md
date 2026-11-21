@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.9**, panelpaket **0.4.1**, Edge-läsprov **0.1.2**, 2026-11-21. Användaren har bekräftat att SEB-bildavläsningen fungerar efter rättningen. Den avläsningen och det tidigare godkända VM-provet av 0.3.0 ska inte begäras om igen. Användaren har nu även återrapporterat att Edge-läsprov 0.1.2 lyckas på den provade SEB-sidan efter rättningen för öppna komponenter. Det avgränsade läsprovet är avslutat och ska inte begäras om igen. Rättningens omfattning och verifieringsgränser redovisas nedan. Direkt panelsynk och Nordea-läsare är kvarvarande arbete. Det historiska Pythonprovet gav **346 passerade tester utan överhoppade fall** för 0.4.1, med datumhjälpens DOM-prov och separat installerat paket. Datumsemantik, status och bankidentiteter är inte generellt verifierade av användarens bekräftelse.
+Designversion **0.10**, panelpaket **0.5.0**, Edge-tillägg **0.2.0**, 2026-11-21. Aktuell etapp kopplar den fungerande SEB-läsaren till panelens granskade import. Användaren har redan godkänt VM-provet av 0.3.0, SEB-bildavläsningen och det avgränsade Edge-läsprovet 0.1.2; dessa prov är avslutade. Läsaren från 0.1.2 är oförändrad. Ny transport, parning och granskning verifieras separat nedan. Faktisk uppdatering och HTTPS-anslutning i användarens VM är driftansvarigs nästa steg. Nordea-läsare är en senare etapp. Datumsemantik, status och bankidentiteter är inte generellt verifierade av tidigare användarbekräftelser.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -58,7 +58,7 @@ Wheel-paketet 0.3.0 installerades separat från källträdet; dess 20 paketfiler
 
 Den ursprungliga repoetappen omfattade en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartilläggets nya läsprov har ett eget avgränsat kontrakt nedan. Betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i utvecklingsproven. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
 
-Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov, bekräftade SEB-bildavläsning och återrapporterade lyckade Edge-läsprov 0.1.2 är genomförda. Nästa utvecklingssteg är direkt panelsynk; den är ännu inte implementerad.
+Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov, bekräftade SEB-bildavläsning och återrapporterade lyckade Edge-läsprov 0.1.2 är genomförda. Den nya kopplingen till panelen har ett eget leveranskontrakt nedan och kräver uppdaterad panel, migration och HTTPS-prov i den lokala installationen.
 
 ### Grundleverans: lokal bildimport i paket 0.4.0
 
@@ -124,9 +124,29 @@ Strukturindexet läser ingen fälttext och har gränser för element, noder och 
 
 **Återrapporterat lokalt prov 2026-11-21:** användaren meddelar att läsningen nu lyckas med 0.1.2 på den provade SEB-sidan. Det avgränsade läsprovet är därmed avslutat och ska inte begäras om igen utan ett nytt konkret fel. Detta är användarrapporterad funktion, inte en oberoende fält-för-fält-granskning eller bekräftelse av fullständig listtäckning, betalningsstatus, bank-ID:n, andra SEB-vyer eller Nordea. Inga verkliga bankrader, bilder eller sessionsuppgifter har lagts i repot.
 
-**Nästa utvecklingssteg:** koppla den fungerande insamlingen till panelens granskade import med uttryckligt vald plan, bevarade identitets-/återimportregler och separat återkallelig panelbehörighet. Den kopplingen har inte byggts eller driftsatts genom läsprovet.
+Panelöverföring, kontomappning och explicit matchning hör till etappen nedan. Nordea-adapter, automatisk inloggning, banksessioner på servern, automatisk paginering och betalningar ingår inte i den etappen.
 
-Panelöverföring, stabil bankidentitet eller explicit matchning, kontomappning och Nordea-adapter återstår efter detta läsprov. Automatisk inloggning, banksessioner på servern, automatisk paginering och betalningar ingår inte. [Importkontraktet](IMPORT_CONTRACT.md#6-direkt-synk-senare) bevarar kraven för kommande synk; ingen databasändring krävs för att prova tillägget.
+### Koppling till panelen: paket 0.5.0 och tillägg 0.2.0
+
+Användaren har begärt koppling från den fungerande läsaren till VM:n. Leveransen är kod, tester, paketerat tillägg och generiskt driftunderlag i repot; användaren sköter den verkliga körningen. Följande avgränsade kriterier gäller:
+
+1. Den redan provade SEB-läsaren behålls. I tillägget sparar användaren en vald HTTPS-origin och en separat uppladdningsnyckel lokalt. Endast den valda HTTPS-värden begärs som valfri värdbehörighet, och faktiska anrop binds även till vald port. Banken lämnar aldrig ut en destinationsadress eller autentiseringsuppgift till detta flöde.
+2. Inloggad panelanvändare utfärdar och återkallar en 90-dagars nyckel för vald räkningsplan, SEB, källperson, källkontoalias vid betalningar och uttrycklig vy. Servern behåller bara nyckelhash. Nyckeln får lämna in högst 200 avlästa rader/256 KiB som ett privat granskningsutkast, aldrig läsa paneldata eller spara ekonomiposter.
+3. Användaren startar varje överföring. Samma uppladdnings-ID och innehåll ger samma kvitto; ändrat innehåll med samma ID avvisas. Popupen följer inga omdirigeringar, skickar inga cookies och försöker inte automatiskt igen. Bara adress och nyckel får sparas i tilläggets beständiga lokala lagring.
+4. Mottagna avläsningar granskas med panelens vanliga inloggning och CSRF-skydd. Varje rad kräver uttryckligt val av ny eller befintlig identitet. Okänd valuta måste väljas, okänd status förblir okänd och täckningen är partiell. Förhandsgranskning och sparning återanvänder befintlig import; ägare, senaste granskning, utgångstid och databasrevision kontrolleras atomiskt i SQLite och PostgreSQL.
+5. Oberoende syntetiska prov täcker hela kedjan från verklig läsarkod till uppladdning, granskning och import, båda databasmotorerna, klientens behörighet/återförsök, panelens formulär och rensning vid användar-/planbyte. Versionsmärkt ZIP och körguide innehåller inga verkliga inställningar, bankrader eller nycklar.
+
+Utkast är privata databasrader, med högst 20 väntande per användare och sju dagars granskningsfrist. Observationen rensas efter sparning, borttagning eller utgång; begränsad återförsöksmetadata behålls till nyckelns utgång plus sju dagar. Återkallad nyckel kan inte lämna in mer, men ägarens redan mottagna underlag kan granskas. [Importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen) preciserar API, gränser och skillnaden mellan ett återförsök och en ny avläsning.
+
+**Verifierat kodprov för 0.5.0/0.2.0:** hela serversviten gav **420 passerade tester, inga överhoppade fall**, med `python -m pytest --require-postgres -q --tb=short` på 30,22 sekunder. Därefter lades ett separat test för uppgradering från faktisk `0002` till `0003` till: **två passerade fall**, ett per databas, som bevarade plan, importerad ekonomipost, kvitto och revision och därefter kunde ta emot nytt tilläggsutkast. Totalt är 422 serverfall verifierade i dessa två körningar; hela sviten kördes inte om efter testtillägget. En befintlig Starlette-varning om testklientens httpx-övergång kvarstår.
+
+Tilläggets `npm test` gav **108 passerade tester**, och panelens `node --test tests/browser/extension-sync.test.mjs` gav **9 passerade tester**, utan överhoppade fall. Serversviten inkluderar verklig JS-läsare på en oberoende påhittad DOM, verklig klientserialisering/kvittovalidering och granskad HTTP-import mot båda motorerna. Separata fall täcker 200 rader, samtidiga återförsök/sparning/avbrott, tvingad transaktionsrollback, avgränsade nycklar, loggskydd samt sena svar efter utloggning eller planbyte. Läsarfilen är byte-identisk med den godkända 0.1.2-versionen.
+
+Wheel **0.5.0** byggdes offline och installerades i en separat Pythonmiljö. Alla **30 paketfiler** matchade källan byte för byte i både wheel och installation. Ett prov med det installerade paketet verifierade migration i en ny syntetisk SQLite-databas, appstart, leverans av den nya JavaScript-filen, personlig inloggning, nyckelutfärdande och tom granskningskö. Ingen verklig bank, VM, TLS-konfiguration eller befintlig databas ingick. Faktisk Edge-rendering/behörighetsprompt och VM-anslutning är inte verifierade av JSDOM-/HTTP-proven.
+
+Kodetappens leveranskriterier är uppfyllda. Kvar till installationen är paneluppdatering, `db-upgrade`, omstart och prov av den nya överföringen enligt [körguiden](RUNNING.md). Det lokala SEB-läsprovet 0.1.2 är redan godkänt och återöppnas inte.
+
+Följande är senare arbete och blockerar inte denna etapp: Nordea-DOM-läsare, ytterligare bankvyer, saldo/autogiro i tillägget, automatiserad matchningsassistans, nya bank-ID-belägg och bakgrundssynk. Ingen bankbetalning eller automatisk bankinloggning ingår.
 
 ## 3. Första versionens omfattning
 
@@ -134,7 +154,7 @@ Panelöverföring, stabil bankidentitet eller explicit matchning, kontomappning 
 - Fakturor, bankens kommande betalningar, specifika autogirodragningar och manuellt registrerade återkommande kostnader/insättningar.
 - Bolåneränta, amortering, stående överföringar och bankavgifter ska kunna representeras som kontohändelser även när de saknar e-faktura. Det är nödvändigt för kontots prognos, inte en ny separat lånemodul.
 - Manuell JSON-import och bildimport med lokal OCR och redigerbar granskning är implementerade. Bildflödet har bankval för SEB och Nordea, generella etikettregler, SEB-tabellförslag för fakturor/betalningar och explicit lokal identitetsmatchning enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Det avgränsade SEB-provet ersätter inte kontroll av datum, status eller andra bankvyer. Faktura-PDF kan vara underlag för manuell registrering; generell PDF-tolkning ingår inte i denna leverans.
-- Lokala varningar och indikator för senaste observation per källa. Eventuell direkt synk via tillägg följer först efter verifierad avläsning.
+- Lokala varningar och indikator för senaste observation per källa. Direkt överföring från den provade SEB-läsaren går till granskning före import; bankens konto eller betalningar ändras inte av panelen.
 
 Utanför första versionen: betalningsinitiering, automatisk bankinloggning, serverlagrad banksession, molnbaserad tolkning av bankdata, avancerad budgetanalys, automatisk växling av valuta och sammanslagning av flera kontons saldon. HA/Telegram-notiser, PDF-arkiv och Open Banking-koppling finns kvar som senare möjligheter.
 
@@ -254,7 +274,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 - Installatören väljer lokal SQLite eller separat PostgreSQL genom privat konfiguration. Samma datamodell, migrationskedja och affärslogik ska fungera med båda. Pengar lagras som heltal i ören; tidsstämplar normaliseras till UTC och återges med tidszon. Ingen automatisk reservdatabas skapas vid anslutningsfel. Se [databasbeslutet](DATABASE.md).
 - Personliga panelkonton i en privat lokal användarfil med scrypt-hashade lösenord. Servern kontrollerar session och behörighet; importens källalias ger ingen behörighet. Sessionerna ligger i minne och denna version körs med en worker. TLS och privat LAN/VPN-åtkomst ordnas i driften. SSO är en senare möjlighet.
 - Läs-API: `/api/accounts` och `/api/overview` med vald plan, visningsdatum och prognoslängd. En lokal plan skapas med alias via autentiserad `POST /api/accounts`. Översikten innehåller fakturor, händelser och antingen `payment_schedule` i `payments_only`-läge eller saldoprognos. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken. Webbsvar skickar öresfält med namn som slutar på `_minor` som heltalssträngar för att bevara precision i JavaScript; importfilens öresfält är JSON-heltal och okända belopp är `null`.
-- Implementerade transporter är en granskad JSON-fil och bildväljare med lokal Tesseract/Pillow och redigerbar granskning före samma validering/preview/commit. Bildjobben ligger privat under datakatalogens `image-jobs/`; beständiga poster och kvitton använder befintligt schema i SQLite eller PostgreSQL. Bankvalen är SEB och Nordea. SEB:s tabellförslag kompletterar de generella etikettreglerna; syntetiska prov och en avgränsad lokal avläsning ersätter inte övriga verkliga bankprov. Ett användarinitierat Edge-tillägg har nu ett återrapporterat lyckat avgränsat SEB-läsprov; panelöverföring återstår. Se [importarkitekturen](IMPORT_CONTRACT.md) och [bildflödet](MOBILE_IMPORT.md).
+- Implementerade transporter är en granskad JSON-fil och bildväljare med lokal Tesseract/Pillow och redigerbar granskning före samma validering/preview/commit. Bildjobben ligger privat under datakatalogens `image-jobs/`; beständiga poster och kvitton använder befintligt schema i SQLite eller PostgreSQL. Bankvalen är SEB och Nordea. SEB:s tabellförslag kompletterar de generella etikettreglerna; syntetiska prov och en avgränsad lokal avläsning ersätter inte övriga verkliga bankprov. Edge 0.2.0 använder den redan provade läsaren och kan lämna avläsningar till panel 0.5.0 för explicit granskning. Separata nycklar och utkast lagras med migration 0003; själva importen återanvänder samma transaktioner och prognosunderlag. Se [importarkitekturen](IMPORT_CONTRACT.md) och [bildflödet](MOBILE_IMPORT.md).
 - Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Kontomappning och ekonomidata ligger i den valda privata databasen. Konfiguration, importer och loggar placeras i privata absoluta sökvägar utanför kodträdet, enligt [PRIVACY.md](PRIVACY.md). Maskering gör inte verkliga underlag lämpliga för Git.
 - Krypterad backup, dokumenterad återläsning och minimala rättigheter före användning med verkliga data. Separat PostgreSQL får egen begränsad applikationsroll och privat anslutning med verifierad TLS; databasens backup omfattas inte automatiskt av app-VM:ens backup. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
 
@@ -266,15 +286,24 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
 | 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
 | 2: bankimport | SEB och Nordea: bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt flöde verifierat i 0.4.0; SEB-tabellrader och datumhjälp verifierade i 0.4.1. Användaren har bekräftat att SEB-avläsningen nu fungerar |
-| 2b: tillägg | Första lokala SEB-läsprov i Edge inför direkt panelsynk | Avgränsat lokalt SEB-läsprov med 0.1.2 återrapporterat som lyckat; 84 syntetiska tester. Direkt panelsynk och Nordea-läsare återstår |
+| 2b: tillägg | Första lokala SEB-läsprov i Edge | Godkänt av användaren med 0.1.2; läsaren behålls oförändrad |
+| 2c: panelkoppling | Lokal HTTPS-parning, avgränsad nyckel, beständiga utkast och explicit granskad import | Kod och syntetisk verifiering klara i panel 0.5.0/Edge 0.2.0. Uppdatering och transportprov i verklig VM återstår till användaren |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Panelen i 0.3.0, SEB-bildavläsningen efter rättningen och det avgränsade **Edge-läsprovet 0.1.2** är återrapporterade som lyckade av användaren. De godkända proven behöver inte göras om. Nästa utvecklingssteg är kopplingen till panelen enligt [importkontraktet](IMPORT_CONTRACT.md#6-direkt-synk-senare).
+Panelen i 0.3.0, SEB-bildavläsningen efter rättningen och det avgränsade **Edge-läsprovet 0.1.2** är återrapporterade som lyckade av användaren. De godkända proven behöver inte göras om. Kopplingen till panelen är nu implementerad enligt [importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen). Nästa praktiska steg är uppdatering och prov av överföringen i den egna installationen; Nordea-DOM-läsaren är senare arbete.
 
 De bredare bankproven kvarstår: en ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea, med status, datum, identiteter och listtäckning enligt [insamling och prov](MOBILE_IMPORT.md). De utvidgar inte den avgränsade rättningen i 0.4.1. Dokumentera bara fältnamn, allmän struktur och generell provstatus; incheckade exempel ska vara helt oberoende syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.10
+
+- Kopplat Edge-tillägget till panelens privata HTTPS-adress med lokal inställning och separat återkallelig uppladdningsnyckel.
+- Lagt till beständiga granskningsutkast i både SQLite och PostgreSQL med exakt återförsök, begränsningar och gallring.
+- Återanvänt explicit identitetsval, preview och atomisk import; behållit okända uppgifter och partiell täckning.
+- Verifierat 420 serverfall plus två uppgraderingsfall, 108 tilläggsfall, nio panelformulärfall och separat installerat paket.
+- Levererat migrations-/kopplingsguide; faktisk VM-uppdatering och HTTPS-prov sköts av användaren.
 
 ## Ändrat i v0.9
 

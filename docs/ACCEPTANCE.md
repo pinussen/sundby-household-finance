@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för panelen, design v0.9 och panelpaket 0.4.1.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Edge-läsprov 0.1.2 har ett eget kontrakt där och en [lokal provguide](EDGE_EXTENSION.md). Bankavläsning och den verkliga driftmiljön är separata prov.
+2026-11-21. **Acceptansspecifikation för panelen, design v0.10, panelpaket 0.5.0 och Edge-tillägg 0.2.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Edge 0.1.2 har redan ett godkänt lokalt läsprov. Den nya transporten har ett separat kontrakt och en [kopplingsguide](EDGE_EXTENSION.md). Bankavläsning och verklig driftmiljö är separata prov.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -98,6 +98,22 @@ Prova påhittat bildinnehåll med fel filtyp, flerbildsformat, för stor fil, f�
 
 Förväntat: endast faktisk PNG/JPEG inom 8 MiB, 16 miljoner pixlar och 8 192 pixlar accepteras. OCR har begränsad tid och utdata; osäker tolkning kräver manuell kontroll och manualflödet fungerar utan OCR. Bilden kodas om utan metadata. Rådata, referenser, OCR-text och ursprungsfilnamn hamnar inte i loggar. Separata bankval och syntetiska exempel bevisar inte att verkliga banklayouter fungerar.
 
+## 16. Överföring från tillägget till panelen
+
+Skapa en nyckel för en syntetisk plan och källperson. Läs en helt påhittad sida med den riktiga JS-läsaren, bygg anropet med tilläggets transportkod och lämna in till panelens HTTP-endpoint. Upprepa samma anrop, ändra sedan innehåll med samma uppladdnings-ID och prova därefter en ny avläsning.
+
+Förväntat: första överföringen ger ett privat granskningsutkast, ingen ekonomipost. Identiskt återförsök ger samma utkast; ändrat innehåll med samma ID ger konflikt. En ny avläsning kräver ett eget explicit ny-/befintligval. Granskning med rätt valuta, okänd status, känt eller okänt datum och exakt heltalsbelopp kan förhandsgranskas och sparas med vanlig inloggning och CSRF. Alla 200 tillåtna rader kan sparas och nås för explicit matchning vid nästa avläsning.
+
+Enbart nyckeln kan inte lista planer, läsa utkast, se kandidater eller utföra import. Cookie-baserad uppladdning, dubbla autentiseringsheaders, HTTP, främmande fält, dubbla JSON-nycklar, påhittade bank-ID:n, påstådd betalningsstatus och för stora kroppar avvisas. Annan panelanvändare kan inte läsa eller spara utkastet. Ändrad granskning, borttagning och utgång hindrar gammal commit; JSON-importens vanliga commit-endpoint kan inte kringgå kontrollen. Återkallad nyckel avvisas, medan redan mottagna utkast behålls för ägarens granskning.
+
+## 17. Lokal koppling och sena webbsvar
+
+Prova popupens lokala lagring, valfri behörighet till vald HTTPS-värd, fast endpoint/origin, nekad behörighet, omdirigering, timeout och manuellt återförsök. Stäng/rensa popupen eller glöm kopplingen under väntande svar. I panelen byts plan eller användaren loggas ut under pågående hämtning, nyckelskapande och preview.
+
+Förväntat: bara origin och uppladdningsnyckel sparas lokalt, med lagring begränsad till betrodda tilläggskontexter. Ingen bankrad eller cookie sparas/skickas som autentisering. Sena svar kan inte återställa glömd koppling, dold nyckel, gamla bankrader eller gamla previews. Saknad valuta och identitet kräver uttryckligt val; belopp förlorar inga ören och fälttext kan inte injicera HTML. En länk till ett utkast väntar på vanlig inloggning och väljer utkastets plan.
+
+Dessa syntetiska prov ersätter inte Edges riktiga behörighetsprompt, privat TLS/DNS/VPN eller en faktisk VM-uppdatering. Det nya lokala provet gäller just den nya överföringen och importen, utan att återöppna det redan godkända läsprovet 0.1.2.
+
 ## Automatiserad verifiering i repot
 
 | Område | Testunderlag |
@@ -109,8 +125,12 @@ Förväntat: endast faktisk PNG/JPEG inom 8 MiB, 16 miljoner pixlar och 8 192 pi
 | Explicit bildgranskning, identitet, kopplingar och commit | `tests/test_image_review.py` mot båda motorerna |
 | Autentiserade bild-endpoints och skydd mot kringgående av granskningen | `tests/test_image_web.py` |
 | Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
+| Nycklar, gränser, exakt återförsök, ägare, gallring, samtidig import/avbrott och transaktionsrollback | `tests/test_sync_service.py` mot båda motorerna |
+| HTTP-behörighet, 200-radersgräns och verklig JS-läsare/klient genom granskad import | `tests/test_sync_web.py` mot båda motorerna; Node/jsdom krävs för JS-kedjan |
+| Tilläggets läsning, nätgräns, lokal konfiguration och återförsök | `extensions/edge/tests/`, körs med `npm test` |
+| Panelens explicita granskningsval, nyckelrensning och sena svar | `tests/browser/extension-sync.test.mjs`, körs med Node efter tilläggets testberoenden installerats |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.4.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.5.0/0.2.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
 
 ## Verifieringsordning under implementation
 
@@ -124,4 +144,4 @@ Använd helt syntetiska uppgifter för att prova en installation med privat data
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 
-Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: användbara skärmbilder och korrekt avläsning av en befintlig ny e-faktura och en redan signerad framtida betalning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett lyckat syntetiskt test får inte räknas som verifierat bankstöd eller ett visuellt mobilprov. Det nya lokala funktionsprovet gäller **0.4.0**; användarens godkända **0.3.0-prov återöppnas inte**. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: korrekt belopp, datum, identitet, status och listtäckning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett syntetiskt test räknas inte som verifierat bankstöd eller visuellt mobilprov. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov återöppnas inte. Den nya 0.5.0/0.2.0-etappen gäller kopplingen till panelen. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

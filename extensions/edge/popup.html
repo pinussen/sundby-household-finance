@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Ekonomikontroll · SEB-läsprov</title>
+    <title>Ekonomikontroll · SEB till panelen</title>
     <link rel="stylesheet" href="popup.css">
     <script type="module" src="popup.js"></script>
   </head>
@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Läsprov 0.1.2</span>
+        <span class="probe-label">Panelsynk 0.2.0</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
@@ -68,11 +68,37 @@
           <ul id="totals-list" class="totals-list"></ul>
         </section>
         <p id="totals-note" class="table-note" hidden></p>
+
+        <section id="send-section" class="send-section" aria-labelledby="send-title" hidden>
+          <h2 id="send-title">Fortsätt i panelen</h2>
+          <p id="connection-destination" class="section-note">Ingen panel är kopplad ännu.</p>
+          <div class="actions">
+            <button id="send-button" class="button button-primary" type="button" disabled>Skicka till panelen</button>
+            <a id="review-link" class="button button-secondary review-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Öppna granskningen</a>
+          </div>
+          <p id="send-status" class="read-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        </section>
       </section>
 
+      <details id="connection-details" class="connection-details">
+        <summary>Koppla panelen</summary>
+        <p>Skapa en importnyckel i din panel och ange panelens adress här.</p>
+        <label for="panel-origin">Panelens HTTPS-adress</label>
+        <input id="panel-origin" type="url" inputmode="url" maxlength="2048" placeholder="https://panel.example.test" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+        <label for="import-token">Importnyckel från panelen</label>
+        <input id="import-token" type="password" maxlength="51" placeholder="hf_sync_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="token-hint" disabled>
+        <p id="token-hint" class="section-note">Skapa en separat importnyckel i panelen. Klistra aldrig in en banknyckel eller bankkod här.</p>
+        <div class="actions">
+          <button id="save-connection" class="button button-primary" type="button" disabled>Spara koppling</button>
+          <button id="forget-connection" class="button button-secondary" type="button" disabled>Glöm koppling</button>
+        </div>
+        <p class="section-note connection-privacy">Adressen och importnyckeln sparas i den här webbläsarprofilen. Glöm koppling tar bort dem här; återkalla nyckeln i panelen för att spärra den.</p>
+      </details>
+      <p id="connection-status" class="read-status" role="status" aria-live="polite" aria-atomic="true"></p>
+
       <footer class="privacy-note">
-        <p>Panelen uppdateras inte i detta första läsprov.</p>
-        <p>Läsresultatet finns bara i popupen och försvinner när du stänger den eller väljer Rensa.</p>
+        <p>Överföring sker först när du väljer Skicka till panelen.</p>
+        <p>Läsresultatet i popupen försvinner när du stänger den eller väljer Rensa. Redan skickade underlag hanteras i panelen.</p>
       </footer>
     </main>
   </body>

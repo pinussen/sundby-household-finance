@@ -90,9 +90,9 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Läsprov 0.1.2');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.2.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
-  assert.match(document.querySelector('.privacy-note').textContent, /Panelen uppdateras inte/);
+  assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
   await popup.read();
   assert.equal(captureCount, 1);

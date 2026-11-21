@@ -7,6 +7,7 @@ digest identifies exact retries; a person chooses every new or existing record.
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
@@ -27,6 +28,25 @@ from .models import Account
 
 PARSER_VERSION = "image-review-v1"
 LOCAL_ID_PREFIX = "local-image-v1:"
+
+
+@dataclass(frozen=True)
+class ReviewProfile:
+    """Evidence labels vary; identity, matching and import rules stay shared."""
+
+    parser_version: str
+    local_id_prefix: str
+    assumption: str
+    coverage_reason: str
+    warning: str
+    max_records: int = 50
+
+
+IMAGE_PROFILE = ReviewProfile(
+    PARSER_VERSION, LOCAL_ID_PREFIX,
+    "User-reviewed screenshot; this local ID is not a bank-issued identifier.",
+    "User-reviewed screenshot; other rows may be missing.", "PARTIAL_SCREENSHOT",
+)
 VIEW_TYPES = {
     "invoices": "invoice", "payments": "payment", "direct_debits": "direct_debit",
     "booked_transactions": "booked_transaction", "balances": "balance",
@@ -70,7 +90,7 @@ class _Review(_StrictModel):
     observation_confirmed: StrictBool
     review_confirmed: StrictBool
     confirm_account_mapping: StrictBool
-    records: list[_Line] = Field(min_length=1, max_length=50)
+    records: list[_Line] = Field(min_length=1, max_length=200)
 
 
 def _identifier(value, *, maximum=160):
@@ -157,25 +177,30 @@ def _belongs(row, job, record_type, *, invoice_owner=True):
 def candidates(database, job, record_type):
     """Return possible matches for a person's explicit choice, never auto-merge."""
     _context(job)
+    with database.session() as session:
+        return _candidates_in_session(session, job, record_type)
+
+
+def _candidates_in_session(session, job, record_type, *, maximum=100):
+    """Select the same scoped candidates for screenshot and extension reviews."""
     if record_type not in _TYPE_FIELDS:
         raise ImportError("IMAGE_VIEW_UNSUPPORTED")
     result = []
-    with database.session() as session:
-        if session.get(Account, job["account_id"]) is None:
-            raise ImportError("ACCOUNT_NOT_FOUND")
-        rows = session.scalars(select(CurrentRecord).where(
-            CurrentRecord.account_id == job["account_id"],
-            CurrentRecord.record_type == record_type,
-        ).order_by(CurrentRecord.observed_at.desc(), CurrentRecord.record_id))
-        for row in rows:
-            if not _belongs(row, job, record_type):
-                continue
-            item = {key: deepcopy(value) for key, value in row.data.items() if key in _CANDIDATE_FIELDS}
-            item["id"] = row.record_id
-            item["needs_review"] = row.conflicted or row.data.get("needs_review", False)
-            result.append(item)
-            if len(result) == 100:
-                break
+    if session.get(Account, job["account_id"]) is None:
+        raise ImportError("ACCOUNT_NOT_FOUND")
+    rows = session.scalars(select(CurrentRecord).where(
+        CurrentRecord.account_id == job["account_id"],
+        CurrentRecord.record_type == record_type,
+    ).order_by(CurrentRecord.observed_at.desc(), CurrentRecord.record_id))
+    for row in rows:
+        if not _belongs(row, job, record_type):
+            continue
+        item = {key: deepcopy(value) for key, value in row.data.items() if key in _CANDIDATE_FIELDS}
+        item["id"] = row.record_id
+        item["needs_review"] = row.conflicted or row.data.get("needs_review", False)
+        result.append(item)
+        if len(result) == maximum:
+            break
     return result
 
 
@@ -187,7 +212,7 @@ def _amount(value):
     return int(value)
 
 
-def _review(payload):
+def _review(payload, *, max_records=50):
     try:
         if isinstance(payload, bytes):
             if len(payload) > MAX_IMPORT_BYTES:
@@ -206,6 +231,8 @@ def _review(payload):
         if len(canonical_json(payload).encode("utf-8")) > MAX_IMPORT_BYTES:
             raise ImportError("IMPORT_TOO_LARGE")
         reviewed = _Review.model_validate(payload)
+        if len(reviewed.records) > max_records:
+            raise ImportError("IMAGE_REVIEW_INVALID")
     except ImportError:
         raise
     except ValidationError:
@@ -221,7 +248,17 @@ def _review(payload):
 def preview_image_review(database, job, payload, actor):
     """Turn corrected fields and explicit identities into a normal saved preview."""
     batch_id, captured_at = _context(job, actor)
-    reviewed = _review(payload)
+    with database.session() as session:
+        batch = _build_reviewed_batch(
+            session, job, payload, batch_id=batch_id, captured_at=captured_at,
+            profile=IMAGE_PROFILE,
+        )
+    return preview_import(database, batch, job["account_id"], actor, confirm_account_mapping=True)
+
+
+def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profile):
+    """Shared explicit identities, links and corrected fields for bank-UI evidence."""
+    reviewed = _review(payload, max_records=profile.max_records)
     if reviewed.observed_at > captured_at:
         raise ImportError("IMAGE_OBSERVATION_AFTER_CAPTURE")
     kind = VIEW_TYPES[job["view_type"]]
@@ -230,72 +267,71 @@ def preview_image_review(database, job, payload, actor):
     if len({line.client_id for line in reviewed.records}) != len(reviewed.records):
         raise ImportError("IMAGE_DUPLICATE_RECORD")
     records, used_ids = [], set()
-    with database.session() as session:
-        if session.get(Account, job["account_id"]) is None:
-            raise ImportError("ACCOUNT_NOT_FOUND")
-        for line in reviewed.records:
-            value = deepcopy(line.record)
-            if value.get("record_type") != kind:
-                raise ImportError("IMAGE_RECORD_TYPE_MISMATCH")
-            if value.keys() - (_COMMON_FIELDS | _TYPE_FIELDS[kind]):
-                raise ImportError("IMAGE_REVIEW_FIELD_FORBIDDEN")
-            if "currency" not in value:
-                raise ImportError("IMAGE_REVIEW_INVALID")
-            value["amount_minor"] = _amount(value.get("amount_minor"))
-            if line.decision == "existing":
-                previous = session.get(CurrentRecord, line.existing_record_id) if line.existing_record_id else None
-                if not _belongs(previous, job, kind):
-                    raise ImportError("IMAGE_MATCH_INVALID")
-                source_id = previous.data["source_record_id"]
-            else:
-                if line.existing_record_id is not None:
-                    raise ImportError("IMAGE_MATCH_INVALID")
-                source_id = LOCAL_ID_PREFIX + sha256(canonical_json([batch_id, line.client_id]).encode()).hexdigest()
-            if source_id in used_ids:
-                raise ImportError("IMAGE_DUPLICATE_RECORD")
-            used_ids.add(source_id)
-            value.update(source_record_id=source_id, observed_at=reviewed.observed_at.isoformat(),
-                         evidence_kind="bank_ui")
-            if source_id.startswith(LOCAL_ID_PREFIX):
-                value["assumptions"] = ["User-reviewed screenshot; this local ID is not a bank-issued identifier."]
-            if kind == "invoice":
-                value.setdefault("invoice_state", "unknown")
-                value.setdefault("payment_state", "unknown")
-            elif kind in {"payment", "direct_debit"}:
-                value.setdefault("payment_state", "unknown")
-            elif kind == "balance":
-                value.setdefault("balance_type", "unknown")
-            for target_kind, target_id, allowed in (
-                ("invoice", line.linked_invoice_id, kind in {"payment", "booked_transaction"}),
-                ("payment", line.linked_payment_id, kind in {"booked_transaction", "direct_debit"}),
-            ):
-                if target_id is None:
-                    continue
-                if not allowed:
-                    raise ImportError("IMAGE_LINK_INVALID")
-                target = session.get(CurrentRecord, target_id)
-                if not _belongs(target, job, target_kind, invoice_owner=False):
-                    raise ImportError("IMAGE_LINK_INVALID")
-                value["linked_" + target_kind] = {
-                    "source_record_id": target.data["source_record_id"],
-                    "source": target.data["source"],
-                    "source_user_alias": target.data["source_user_alias"],
-                }
-                value["match_state"] = "linked"
-            records.append(value)
+    if session.get(Account, job["account_id"]) is None:
+        raise ImportError("ACCOUNT_NOT_FOUND")
+    for line in reviewed.records:
+        value = deepcopy(line.record)
+        if value.get("record_type") != kind:
+            raise ImportError("IMAGE_RECORD_TYPE_MISMATCH")
+        if value.keys() - (_COMMON_FIELDS | _TYPE_FIELDS[kind]):
+            raise ImportError("IMAGE_REVIEW_FIELD_FORBIDDEN")
+        if "currency" not in value:
+            raise ImportError("IMAGE_REVIEW_INVALID")
+        value["amount_minor"] = _amount(value.get("amount_minor"))
+        if line.decision == "existing":
+            previous = session.get(CurrentRecord, line.existing_record_id) if line.existing_record_id else None
+            if not _belongs(previous, job, kind):
+                raise ImportError("IMAGE_MATCH_INVALID")
+            source_id = previous.data["source_record_id"]
+        else:
+            if line.existing_record_id is not None:
+                raise ImportError("IMAGE_MATCH_INVALID")
+            source_id = profile.local_id_prefix + sha256(canonical_json([batch_id, line.client_id]).encode()).hexdigest()
+        if source_id in used_ids:
+            raise ImportError("IMAGE_DUPLICATE_RECORD")
+        used_ids.add(source_id)
+        value.update(source_record_id=source_id, observed_at=reviewed.observed_at.isoformat(),
+                     evidence_kind="bank_ui")
+        if source_id.startswith(profile.local_id_prefix):
+            value["assumptions"] = [profile.assumption]
+        if kind == "invoice":
+            value.setdefault("invoice_state", "unknown")
+            value.setdefault("payment_state", "unknown")
+        elif kind in {"payment", "direct_debit"}:
+            value.setdefault("payment_state", "unknown")
+        elif kind == "balance":
+            value.setdefault("balance_type", "unknown")
+        for target_kind, target_id, allowed in (
+            ("invoice", line.linked_invoice_id, kind in {"payment", "booked_transaction"}),
+            ("payment", line.linked_payment_id, kind in {"booked_transaction", "direct_debit"}),
+        ):
+            if target_id is None:
+                continue
+            if not allowed:
+                raise ImportError("IMAGE_LINK_INVALID")
+            target = session.get(CurrentRecord, target_id)
+            if not _belongs(target, job, target_kind, invoice_owner=False):
+                raise ImportError("IMAGE_LINK_INVALID")
+            value["linked_" + target_kind] = {
+                "source_record_id": target.data["source_record_id"],
+                "source": target.data["source"],
+                "source_user_alias": target.data["source_user_alias"],
+            }
+            value["match_state"] = "linked"
+        records.append(value)
     batch = {
         "schema_version": "1", "batch_id": batch_id, "source": job["bank"],
         "source_user_alias": job["source_user_alias"], "captured_at": captured_at.isoformat(),
-        "parser_version": PARSER_VERSION, "data_classification": "private",
+        "parser_version": profile.parser_version, "data_classification": "private",
         "collections": [{
             "view_type": job["view_type"], "observed_at": reviewed.observed_at.isoformat(),
             "scope": {"source_account_alias": job.get("source_account_alias")},
             "coverage": {"state": "partial", "rows_observed": len(records), "displayed_total": None,
-                         "pagination_state": "unknown", "reason": "User-reviewed screenshot; other rows may be missing."},
-            "records": records, "warnings": ["PARTIAL_SCREENSHOT"],
+                         "pagination_state": "unknown", "reason": profile.coverage_reason},
+            "records": records, "warnings": [profile.warning],
         }],
     }
-    return preview_import(database, batch, job["account_id"], actor, confirm_account_mapping=True)
+    return batch
 
 
 def _image_preview(preview, actor):

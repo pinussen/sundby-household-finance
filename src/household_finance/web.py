@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime
@@ -32,6 +33,7 @@ from .import_schema import ImportError as ImportFailure
 from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
+from . import sync_service
 
 
 COOKIE = "household_session"
@@ -66,6 +68,15 @@ class ImageUploadInput(BaseModel):
     source_user_alias: Identifier
     source_account_alias: Identifier | None = None
     view_type: Literal["invoices", "payments", "direct_debits", "booked_transactions", "balances"]
+
+
+class SyncCapabilityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    account_id: str = Field(min_length=1, max_length=36)
+    source: Literal["seb"]
+    source_user_alias: Identifier
+    source_account_alias: Identifier | None = None
+    view_type: Literal["invoices", "payments"]
 
 
 def _public_image_job(job):
@@ -129,12 +140,14 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             await asyncio.sleep(60)
             try:
                 await run_in_threadpool(images.purge_expired)
+                await run_in_threadpool(sync_service.purge_expired, database)
             except Exception:
-                logging.getLogger("household_finance").warning("IMAGE_CLEANUP_FAILED")
+                logging.getLogger("household_finance").warning("PRIVATE_DRAFT_CLEANUP_FAILED")
 
     @asynccontextmanager
     async def lifespan(_app):
         await run_in_threadpool(images.purge_expired)
+        await run_in_threadpool(sync_service.purge_expired, database)
         cleanup = asyncio.create_task(clean_images())
         try:
             yield
@@ -197,6 +210,10 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             status = 413
         return _reply({"error": code}, status)
 
+    @app.exception_handler(sync_service.SyncError)
+    async def sync_error(_request, error):
+        return _reply({"error": error.code}, error.status)
+
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
     async def invalid_input(_request, _error):
@@ -223,7 +240,8 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        types = {"app.js": "application/javascript", "image-import.js": "application/javascript", "app.css": "text/css"}
+        types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
+                 "extension-sync.js": "application/javascript", "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
         return Response(files("household_finance").joinpath("static", name).read_bytes(), media_type=types[name])
@@ -291,6 +309,9 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                 if (preview is not None and preview.actor == user["username"]
                         and preview.payload.get("parser_version") == "image-review-v1"):
                     raise ImportFailure("IMAGE_PREVIEW_REQUIRES_IMAGE_ROUTE")
+                if (preview is not None and preview.actor == user["username"]
+                        and preview.payload.get("parser_version") == sync_service.SYNC_PARSER_VERSION):
+                    raise ImportFailure("SYNC_PREVIEW_REQUIRES_SYNC_ROUTE")
             return commit_import(database, value.preview_id, user["username"])
         return _reply(await run_in_threadpool(commit_json))
 
@@ -367,6 +388,69 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     def image_cancel(job_id: str, user=Depends(current_user)):
         images.delete(job_id, user["username"])
         return _reply({"ok": True})
+
+    @app.get("/api/extension-sync/capabilities")
+    def sync_capabilities(user=Depends(current_user)):
+        return _reply({"capabilities": sync_service.list_capabilities(database, user["username"])})
+
+    @app.post("/api/extension-sync/capabilities")
+    async def sync_issue(request: Request, user=Depends(current_user)):
+        if not config.secure_cookie:
+            raise WebError("SYNC_HTTPS_REQUIRED", 403)
+        value = SyncCapabilityInput.model_validate_json(await _body(request, 8192))
+        return _reply(await run_in_threadpool(
+            sync_service.issue_capability, database, value.model_dump(), user["username"],
+        ), 201)
+
+    @app.delete("/api/extension-sync/capabilities/{capability_id}")
+    def sync_revoke(capability_id: str, user=Depends(current_user)):
+        return _reply(sync_service.revoke_capability(database, capability_id, user["username"]))
+
+    @app.post("/api/extension-sync/observations")
+    async def sync_receive(request: Request):
+        # This upload-only boundary never borrows a household browser session.
+        # Reading/reviewing/committing requires the separate cookie+CSRF routes.
+        if request.url.scheme != "https":
+            raise WebError("SYNC_HTTPS_REQUIRED", 403)
+        authorizations = request.headers.getlist("authorization")
+        if request.headers.get("cookie") or len(authorizations) != 1:
+            raise WebError("SYNC_AUTH_REQUIRED", 401)
+        match = re.fullmatch(r"Bearer (hf_sync_[A-Za-z0-9_-]{43})", authorizations[0])
+        if match is None:
+            raise WebError("SYNC_AUTH_REQUIRED", 401)
+        raw = await _body(request, sync_service.MAX_SYNC_BYTES)
+        result = await run_in_threadpool(sync_service.receive_observation, database, match[1], raw)
+        return _reply(result, 200 if result["replayed"] else 201)
+
+    @app.get("/api/extension-sync/drafts")
+    def sync_drafts(account_id: str | None = None, user=Depends(current_user)):
+        return _reply({"drafts": sync_service.list_drafts(database, user["username"], account_id)})
+
+    @app.get("/api/extension-sync/drafts/{draft_id}")
+    def sync_draft(draft_id: str, user=Depends(current_user)):
+        return _reply({"draft": sync_service.get_draft(database, draft_id, user["username"])})
+
+    @app.get("/api/extension-sync/drafts/{draft_id}/candidates")
+    def sync_candidates(draft_id: str, record_type: str, user=Depends(current_user)):
+        return _reply({"records": sync_service.draft_candidates(database, draft_id, user["username"], record_type)})
+
+    @app.post("/api/extension-sync/drafts/{draft_id}/preview")
+    async def sync_preview(draft_id: str, request: Request, user=Depends(current_user)):
+        payload = await _body(request)
+        return _reply(await run_in_threadpool(
+            sync_service.preview_draft, database, draft_id, payload, user["username"],
+        ))
+
+    @app.post("/api/extension-sync/drafts/{draft_id}/commit")
+    async def sync_commit(draft_id: str, request: Request, user=Depends(current_user)):
+        value = CommitInput.model_validate_json(await _body(request, 8192))
+        return _reply(await run_in_threadpool(
+            sync_service.commit_draft, database, draft_id, value.preview_id, user["username"],
+        ))
+
+    @app.delete("/api/extension-sync/drafts/{draft_id}")
+    def sync_discard(draft_id: str, user=Depends(current_user)):
+        return _reply(sync_service.discard_draft(database, draft_id, user["username"]))
 
     @app.get("/api/overview")
     def overview(account_id: str, as_of: date | None = None, days: int = 30,

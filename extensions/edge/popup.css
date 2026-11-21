@@ -23,7 +23,8 @@ body {
   margin: 0;
 }
 
-button {
+button,
+input {
   font: inherit;
 }
 
@@ -112,6 +113,7 @@ h1 {
 
 .actions {
   gap: 9px;
+  flex-wrap: wrap;
 }
 
 .button {
@@ -411,6 +413,72 @@ tbody tr + tr td {
 }
 
 .privacy-note p:last-child {
+  margin-bottom: 0;
+}
+
+.send-section {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid #c9dbd0;
+  border-radius: 10px;
+  background: #edf4ef;
+}
+
+.send-section .section-note {
+  overflow-wrap: anywhere;
+}
+
+.review-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.connection-details {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid #d3ded6;
+  border-radius: 9px;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.connection-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.connection-details[open] summary {
+  margin-bottom: 12px;
+}
+
+.connection-details label {
+  display: block;
+  margin-top: 12px;
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.connection-details input {
+  width: 100%;
+  min-height: 39px;
+  padding: 9px 10px;
+  border: 1px solid #bdcfc3;
+  border-radius: 6px;
+  color: #1f3433;
+  background: #fff;
+  font-size: 13px;
+}
+
+.connection-details input:disabled {
+  background: #f2f5f3;
+}
+
+.connection-privacy {
+  margin-top: 12px;
   margin-bottom: 0;
 }
 

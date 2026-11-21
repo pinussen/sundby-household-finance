@@ -1,6 +1,6 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.8, 2026-11-21, för panelpaket 0.4.1 och Edge-läsprov 0.1.2. **Strukturerad JSON-import och lokal bildimport är implementerade. Användaren har bekräftat SEB-bildavläsningen efter rättningen. Edge-tillägget är ett separat första DOM-läsprov utan panelöverföring.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.9, 2026-11-21, för panelpaket 0.5.0 och Edge-tillägg 0.2.0. **Strukturerad JSON-import, lokal bildimport och överföring av SEB-avläsningar till panelens granskning är implementerade.** Användarens tidigare SEB-bild- och DOM-läsprov är godkända; överföringen till den verkliga VM:n provas separat efter uppdatering. JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
@@ -30,19 +30,19 @@ Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldr
 
 ### Alternativ avläsning i desktopwebben
 
-Det första användarstartade [Edge-tillägget 0.1.2](EDGE_EXTENSION.md) läser en bestämd öppen SEB-vy efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor i popupen. Det exporterar inga filer och uppdaterar inte panelen. Det interna läsprovsformatet `sundby-seb-read-v1` är skilt från importformatet nedan, eftersom identitet, kontomappning och flera fälts betydelse ännu inte är verifierade.
+[Edge-tillägget 0.2.0](EDGE_EXTENSION.md) använder den oförändrade läsaren från det godkända 0.1.2-provet. Det läser en bestämd öppen SEB-vy efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor i popupen. Användaren kan sedan välja **Skicka till panelen**. Det interna formatet `sundby-seb-read-v1` går till ett separat granskningsutkast enligt avsnitt 6; det är inte en giltig fil för vanlig JSON-import. Plan och källkontext binds till uppladdningsnyckeln, och postidentitet väljs vid granskning.
 
 Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM, inklusive öppna skugg-DOM-rötter och deras tilldelade slot-innehåll. Inbäddade ramars dokument och stängda skugg-DOM-rötter läses inte. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Användaren har återrapporterat att det avgränsade lokala SEB-läsprovet med 0.1.2 lyckas. Detta avslutar det provet, men fastställer inte fullständig listtäckning, alla fälts betydelse, betalningsstatus eller bankidentitet.
 
 Det finns ingen garanti om enbart läsning i dessa behörigheter: kod med åtkomst till DOM kan även ändra den. Kravet på skrivskydd mot banken måste uppfyllas av granskad kod och prov: inga klick, formulärändringar eller bankanrop.
 
-Tillägget och en senare synk ska följa dessa gränser:
+Tillägget och överföringen följer dessa gränser:
 
 - Kräva användarinitiering och exakt kontroll av observerad bankdomän/vy. Ingen bred `<all_urls>`-behörighet.
-- Läsa en bestämd tillåten fältlista från synlig DOM. Ingen hel HTML-export, `MAIN`-world-injektion, nätverksavlyssning, cookies, lagrings-/tokenavläsning eller sessionsbundna URL:er.
-- Visa faktiskt avläst radantal. I läsprov 0.1.2 är bankens totalantal/filter inte tolkade och täckningen alltid partiell. Inför direkt synk ska bankens radantal, filter, paginering, iframes och eventuella virtualiserade listor fastställas lokalt och redovisas i importens täckning.
+- Läsa en bestämd tillåten fältlista från synlig DOM. Ingen hel HTML-export, `MAIN`-world-injektion, nätverksavlyssning, bankcookies, avläsning av bankens lagring/tokens eller sessionsbundna URL:er.
+- Visa faktiskt avläst radantal. Bankens totalantal/filter är inte tolkade och täckningen förblir partiell även efter överföring och granskning. Varken nyckelparning eller import bevisar att samtliga räkningar har lästs. Utökad täckning kräver nya lokala belägg för filter, paginering, iframes och eventuella virtualiserade listor.
 - Sluta med begripligt fel om kända fält saknas. Ett parserfel får inte bli en giltig tom lista.
-- I första läsprovet bara visa resultatet lokalt. En senare överföring kräver fastställd identitet/kontomappning och granskning; servern validerar samma innehåll igen. Verkliga överförda uppgifter är privat ekonomidata.
+- Överföra endast efter användarklick, med förvald lokal plan-/källmappning och separat uppladdningsnyckel. Servern validerar fältlistan igen. Explicit identitetsval, granskning och sparning sker sedan i den inloggade panelen. Verkliga överförda uppgifter är privat ekonomidata.
 
 Serverbaserad Playwright används inte för bankinloggning i första versionen. Sparad autentiseringsstatus kan innehålla känsliga cookies och headers, vilket [Playwrights dokumentation](https://playwright.dev/docs/auth) uttryckligen tar upp. Playwright kan senare användas för tester mot helt syntetiska sidor.
 
@@ -193,17 +193,51 @@ Faktiska källkonton och personliga inkorgar behåller sina avgränsningar. Sakn
 
 Granskningen lagras privat i databasen och binds till importören. Den gäller i 30 minuter. Bekräftelse tar bara ett gransknings-ID; klienten får inte skicka ett ersättningsinnehåll i detta steg. En atomisk revisionskontroll skyddar mot ändringar sedan granskningen. Äldre observationer behålls i historiken utan att skriva över nya; motstridiga uppgifter vid samma observationstid markeras för granskning.
 
-Webben visar granskningen före knappen för sparning. CLI skriver en privat granskningsfil utanför checkouten och anger dess lokala sökväg. Den filen räknas som privat ekonomidata och behöver lokal rensning när den inte längre behövs. Samma krav gäller lagrade förhandsgranskningar i databasen; automatisk gallring av dessa databasrader är ännu inte implementerad. Det är skilt från bildjobbens filer, som redan gallras efter commit/avbryt och 30 minuters livslängd enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#privat-lagring-och-gallring).
+Webben visar granskningen före knappen för sparning. CLI skriver en privat granskningsfil utanför checkouten och anger dess lokala sökväg. Den filen räknas som privat ekonomidata och behöver lokal rensning när den inte längre behövs. Vanliga JSON-förhandsgranskningar i databasen behöver fortsatt lokal gallringspolicy. Tilläggsutkastens observationer och ersatta/avbrutna/utgångna förhandsgranskningar har egen gallring enligt avsnitt 6. Bildjobbens filer gallras efter commit/avbryt och 30 minuters livslängd enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#privat-lagring-och-gallring).
 
 Samma regler ska gälla i SQLite och PostgreSQL. Bekräftelsens revisionskontroll och ändringar måste ingå i samma transaktion; en låsningsmetod som bara fungerar i en motor räcker inte. Import mot en otillgänglig vald databas ska misslyckas tydligt och får inte hamna i en automatiskt skapad reservdatabas.
 
 Första implementationen stoppar filen vid struktur-/schemafel i stället för att tyst importera en del. Korrekt formaterade poster med okänd information får däremot finnas med, med varning. Importerad text renderas som text, aldrig HTML. Förslag på formatfel: `UNSUPPORTED_SCHEMA`, `INVALID_AMOUNT`, `AMBIGUOUS_DATE`, `ACCOUNT_NOT_MAPPED`, `UNKNOWN_STATUS` och `BATCH_CONFLICT`.
 
-## 6. Direkt synk senare
+## 6. Direktöverföring från Edge till panelen
 
-Det avgränsade SEB-läsprovet med Edge 0.1.2 har återrapporterats som lyckat. Nästa synkdel ska paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning. Varken parning, importbehörighet eller överföring ingår i läsprov 0.1.2.
+Implementerat i panel 0.5.0 och tillägg 0.2.0. Flödet är **avläsning → användarstartad överföring → inloggad granskning → atomisk import**. Uppladdningsnyckeln kan inte läsa planer, utkast, kandidater eller ekonomiposter och kan inte utföra import. Banken nås bara av den befintliga DOM-läsaren efter vanlig bankinloggning. Den faktiska VM-anslutningen, privata DNS-/VPN-vägen och webbläsarens TLS-förtroende provas av driftansvarig.
 
-Anrop från tilläggets egen kontext med specifika host permissions är skilt från content-script-anrop; se [Chromes nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Lokal TLS, faktisk webbläsare, VPN och eventuella nätverksrestriktioner måste provas. Serverkvitto och samma batch-ID krävs för säkra återförsök. Detta är ännu inte implementerat eller utlovat för någon viss mobilwebbläsare.
+### Parning och behörighet
+
+Panelens inloggade användare skapar en nyckel med exakt `account_id`, `source="seb"`, `source_user_alias`, `source_account_alias` och `view_type="invoices"|"payments"`. Källkontoalias får vara null för en personlig fakturainkorg och krävs för betalningar. Servern binder identiteten till panelens användare, aldrig till ett användarnamn i uppladdningsbody. Samma lokala alias ska återanvändas för samma källperson/konto.
+
+Nyckeln är `hf_sync_` följt av 43 slumpmässiga base64url-tecken (256 bitars slump). Rånyckeln visas en gång och lagras inte på servern; där sparas SHA-256-hash, scope, utgångstid och återkallelse. Den gäller i 90 dagar. Högst fem aktiva nycklar och 25 behållna nyckelposter tillåts per användare. Återkallning stoppar nya överföringar och återförsök; ägarens redan mottagna utkast går fortfarande att granska.
+
+Tillägget sparar endast panelens HTTPS-origin och nyckeln i `chrome.storage.local`, med `TRUSTED_CONTEXTS`; bankrader ligger endast i popupens minne före överföring. **Spara koppling** begär användarens valfria behörighet till vald HTTPS-värd. Behörighetsmönstret kan täcka fler portar på den värden, men fetch binds till den exakta lokalt valda origin inklusive port. Undersökvägar, inbäddade lösenord, query/fragment och icke-HTTPS-adresser avvisas. **Glöm koppling** tar bort lokala inställningar och försöker ta bort värdbehörigheten. Misslyckad behörighetsrensning ger en varning om att kontrollera tilläggets behörigheter i Edge. Återkallning på servern är en separat knapp i panelen.
+
+Anropet går från popupens egen kontext, aldrig från bankens content script. Detta motsvarar [Chromiums modell för cross-origin-anrop i tillägg](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests), [valfria behörigheter](https://developer.chrome.com/docs/extensions/reference/api/permissions) och [lagringens åtkomstnivå](https://developer.chrome.com/docs/extensions/reference/api/storage). Ingen bankcookie, banksession eller BankID-uppgift följer med. Inget permissivt CORS-stöd införs i panelen.
+
+### HTTP-kontrakt
+
+| Operation | Endpoint och krav |
+|---|---|
+| Lista/skapa nycklar | `GET/POST /api/extension-sync/capabilities`; personlig panelinloggning, POST kräver HTTPS och vanlig origin/CSRF. Rånyckeln returneras bara vid skapande. |
+| Återkalla nyckel | `DELETE /api/extension-sync/capabilities/{id}`; ägarens panelinloggning och CSRF. |
+| Lämna in avläsning | `POST /api/extension-sync/observations`; HTTPS, exakt en `Authorization: Bearer ...`, ingen Cookie-header, JSON-body med exakt `{upload_id, observation}`. Ingen cookieautentisering eller sparrättighet. |
+| Lista/läs utkast | `GET /api/extension-sync/drafts?account_id=...` respektive `GET /api/extension-sync/drafts/{id}`; endast ägarens panelinloggning. Listan innehåller bara väntande, giltiga utkast. |
+| Kandidater | `GET /api/extension-sync/drafts/{id}/candidates?record_type=...`; högst 200 tidigare poster i rätt bank, plan och typ, med källpersonavgränsning för fakturor. Ingen automatisk matchning. |
+| Granska/spara | `POST /api/extension-sync/drafts/{id}/preview` respektive `/commit`; ägarens panelinloggning och vanlig origin/CSRF. Commit får bara `preview_id`. |
+| Ta bort utkast | `DELETE /api/extension-sync/drafts/{id}`; ägarens panelinloggning och CSRF. Observationen rensas. |
+
+Observationen valideras mot exakt `sundby-seb-read-v1`, `source="seb"`, `parser_version="seb-dom-probe-v1"`, `view_type="unclassified"`, en UTC-tidpunkt och 1–200 rader. Raderna innehåller bara radposition, mottagare, heltalssträng för belopp/null, uttrycklig valuta/null, visat ISO-datum/null, dess kända eller okända betydelse, uttrycklig statustext/null, `payment_state="unknown"` och `source_record_id=null`. Täckningen måste vara partiell. Extra fält för rå HTML, URL:er, kontonummer eller bankidentifierare, andra nycklar, dubbla JSON-nycklar och felaktiga datatyper avvisas. Godkända textfält kan innehålla HTML-liknande tecken och renderas alltid som text. Gränsen är 256 KiB för hela uppladdningen. Framtida avläsningstid utöver fem minuters klockmarginal avvisas.
+
+Servern returnerar enbart `{draft_id, status, replayed}`. Ny överföring ger HTTP 201, identiskt återförsök 200. `draft_id` är UUID; `status` är `needs_review`, `committed`, `discarded` eller `expired`. Samma nyckel och `upload_id` med annat innehåll ger konflikt. Det lokalt skapade uppladdnings-ID:t lever med den aktuella avläsningen i popupen; nytt läsklick ger nytt ID. En ny läsning eller återöppnad popup kan alltså ge ett nytt utkast, vilket inte ska beskrivas som automatiskt dubblettskydd för alla bankposter.
+
+Popupen använder `credentials="omit"`, `redirect="error"`, `referrerPolicy="no-referrer"`, storleksgräns och tidsgräns. Den gör inga automatiska återförsök. Efter ett osäkert nätverksfel kan användaren försöka igen med samma ID så länge samma avläsning finns kvar i popupen. Panel-länken byggs lokalt av den konfigurerade origin och `/#extension-draft={UUID}`; ingen nyckel sätts i en URL och ingen serverangiven destinationslänk följs.
+
+### Granskning, identitet och gallring
+
+Granskningen återanvänder bildflödets redigerbara fält och uttryckliga ny-/befintligval, men tillåter 1–200 rader. Servern sätter `parser_version="extension-review-v1"`, `evidence_kind="bank_ui"`, `data_classification="private"` och partiell samlingstäckning. Nya poster får lokala identiteter med deklarerad lokal källa; inga bank-ID:n härleds från namn, belopp eller datum. Befintliga poster och betalning–fakturalänkar väljs uttryckligen. Likadana separata rader slås inte ihop.
+
+En saknad valuta är tom och måste väljas före preview; ett uttryckligt bulkval kan fylla saknad valuta utan att ändra redan avlästa valutor. Endast ett avläst datum med känd betydelse placeras automatiskt i motsvarande fält. Okänd betalningsstatus förblir okänd och en saknad rad bevisar ingen betalning. Preview bygger på den senaste sparade databasrevisionen. Ändrad granskning ersätter tidigare preview. Utkast, ägare, utgång, aktuell preview och importrevision kontrolleras i samma transaktion som sparningen. Den vanliga `/api/import/commit` avvisar dessa previews med `SYNC_PREVIEW_REQUIRES_SYNC_ROUTE`.
+
+Högst 20 väntande utkast, 1 000 behållna utkast/återförsöksposter och 30 autentiserade uppladdningsförsök per minut och nyckel tillåts. Felaktigt innehåll med giltig nyckel räknas mot minutgränsen. Observationen kan granskas i sju dagar och rensas vid commit, borttagning eller utgång. Återförsöksmetadata, inklusive ID, innehållshash, scope och eventuellt kvitto, behålls till nyckelns utgång plus sju dagar. Automatisk gallring körs vid start, periodiskt medan appen kör och i skrivoperationerna. Importerade ekonomiposter och importerade revisionsuppgifter har fortsatt databasens ordinarie bevarande; detta är inte en sju-dagars radering av den sparade ekonomin. Backupkopior omfattas av installationens egen kryptering och gallring.
 
 ## 7. När de verkliga bankproven är klara
 

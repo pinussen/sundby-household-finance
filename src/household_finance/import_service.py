@@ -257,106 +257,121 @@ def preview_import(
     *, confirm_account_mapping: bool = False,
 ) -> dict:
     """Save a private preview, not financial records; the selected account is explicit."""
+    with database.session() as session:
+        return _preview_in_session(
+            session, payload, account_id, actor,
+            confirm_account_mapping=confirm_account_mapping,
+        )
+
+
+def _preview_in_session(
+    session, payload, account_id, actor, *, confirm_account_mapping=False,
+):
+    """Reuse import planning inside a caller's atomic review transaction."""
     _actor(actor)
     batch = parse_import(payload).model_dump(mode="json")
     digest = _hash(batch)
     now = datetime.now(UTC)
-    with database.session() as session:
-        account = session.get(Account, account_id)
-        if account is None:
-            raise ImportError("ACCOUNT_NOT_FOUND")
-        existing_receipt = session.scalar(_receipt_query(batch))
-        _matching_receipt(existing_receipt, digest, account_id)
-        revision = session.get(ImportRevision, 1)
-        if revision is None:
-            raise ImportError("IMPORT_SCHEMA_NOT_READY")
-        plan = _plan(session, batch, account, confirm_account_mapping)
-        preview = ImportPreview(
-            id=str(uuid4()), account_id=account_id, actor=actor, payload_hash=digest,
-            revision=revision.revision, payload=batch, plan=plan, created_at=now,
-            expires_at=now + PREVIEW_LIFETIME,
-        )
-        session.add(preview)
-        return {
-            "preview_id": preview.id, "payload_hash": digest,
-            "account_id": account_id, "account_alias": account.alias,
-            "revision": preview.revision, "expires_at": preview.expires_at.isoformat(),
-            "already_imported": existing_receipt is not None,
-            "receipt": _receipt_result(existing_receipt, replayed=True) if existing_receipt else None,
-            **deepcopy(plan),
-        }
+    account = session.get(Account, account_id)
+    if account is None:
+        raise ImportError("ACCOUNT_NOT_FOUND")
+    existing_receipt = session.scalar(_receipt_query(batch))
+    _matching_receipt(existing_receipt, digest, account_id)
+    revision = session.get(ImportRevision, 1)
+    if revision is None:
+        raise ImportError("IMPORT_SCHEMA_NOT_READY")
+    plan = _plan(session, batch, account, confirm_account_mapping)
+    preview = ImportPreview(
+        id=str(uuid4()), account_id=account_id, actor=actor, payload_hash=digest,
+        revision=revision.revision, payload=batch, plan=plan, created_at=now,
+        expires_at=now + PREVIEW_LIFETIME,
+    )
+    session.add(preview)
+    return {
+        "preview_id": preview.id, "payload_hash": digest,
+        "account_id": account_id, "account_alias": account.alias,
+        "revision": preview.revision, "expires_at": preview.expires_at.isoformat(),
+        "already_imported": existing_receipt is not None,
+        "receipt": _receipt_result(existing_receipt, replayed=True) if existing_receipt else None,
+        **deepcopy(plan),
+    }
 
 
 def _commit_once(database, preview_id, actor):
     with database.session() as session:
-        preview = session.get(ImportPreview, preview_id)
-        if preview is None or preview.actor != actor:
-            raise ImportError("PREVIEW_NOT_FOUND")
-        batch = preview.payload
-        if _hash(batch) != preview.payload_hash:
-            raise ImportError("PREVIEW_CONTENT_CHANGED")
+        return _commit_in_session(session, preview_id, actor)
+
+
+def _commit_in_session(session, preview_id, actor):
+    """Apply a saved preview within the caller's existing atomic transaction."""
+    preview = session.get(ImportPreview, preview_id)
+    if preview is None or preview.actor != actor:
+        raise ImportError("PREVIEW_NOT_FOUND")
+    batch = preview.payload
+    if _hash(batch) != preview.payload_hash:
+        raise ImportError("PREVIEW_CONTENT_CHANGED")
+    existing_receipt = session.scalar(_receipt_query(batch))
+    _matching_receipt(existing_receipt, preview.payload_hash, preview.account_id)
+    if existing_receipt is not None:
+        return _receipt_result(existing_receipt, replayed=True)
+    if preview.expires_at < datetime.now(UTC):
+        raise ImportError("PREVIEW_EXPIRED")
+    changed = session.execute(
+        update(ImportRevision).where(
+            ImportRevision.id == 1, ImportRevision.revision == preview.revision
+        ).values(revision=ImportRevision.revision + 1)
+    )
+    if changed.rowcount != 1:
+        # Another same-batch commit may have completed while CAS waited.
         existing_receipt = session.scalar(_receipt_query(batch))
         _matching_receipt(existing_receipt, preview.payload_hash, preview.account_id)
         if existing_receipt is not None:
             return _receipt_result(existing_receipt, replayed=True)
-        if preview.expires_at < datetime.now(UTC):
-            raise ImportError("PREVIEW_EXPIRED")
-        changed = session.execute(
-            update(ImportRevision).where(
-                ImportRevision.id == 1, ImportRevision.revision == preview.revision
-            ).values(revision=ImportRevision.revision + 1)
-        )
-        if changed.rowcount != 1:
-            # Another same-batch commit may have completed while CAS waited.
-            existing_receipt = session.scalar(_receipt_query(batch))
-            _matching_receipt(existing_receipt, preview.payload_hash, preview.account_id)
-            if existing_receipt is not None:
-                return _receipt_result(existing_receipt, replayed=True)
-            raise ImportError("PREVIEW_STALE")
-        receipt = ImportReceipt(
-            id=str(uuid4()), source=batch["source"], batch_id=batch["batch_id"],
-            payload_hash=preview.payload_hash, account_id=preview.account_id,
-            actor=actor, revision=preview.revision + 1,
-            counts=deepcopy(preview.plan["counts"]),
-        )
-        session.add(receipt)
-        session.flush()
-        observations = []
-        for planned in preview.plan["records"]:
-            record = deepcopy(planned)
-            action = record.pop("import_action")
-            observed_at = _instant(record["observed_at"])
-            current = session.get(CurrentRecord, record["record_id"])
-            if action == "new":
-                current = CurrentRecord(
-                    record_id=record["record_id"], account_id=preview.account_id,
-                    record_type=record["record_type"], observed_at=observed_at,
-                    data=record, conflicted=False,
-                )
-                session.add(current)
-            elif action == "updated":
-                current.observed_at = observed_at
-                current.data = record
-                current.conflicted = False
-            elif action == "conflicts":
-                current.conflicted = True
-            observations.append(RecordObservation(
-                record_id=record["record_id"], receipt_id=receipt.id,
-                observed_at=observed_at, data=record,
-            ))
-        # New records must exist before their immutable observations are added.
-        session.flush()
-        session.add_all(observations)
-        for collection in preview.plan["collections"]:
-            scope_key = _hash([
-                collection["source"], collection["source_user_alias"], preview.account_id,
-                collection["view_type"], collection["scope"],
-            ])
-            session.add(CollectionObservation(
-                receipt_id=receipt.id, account_id=preview.account_id, scope_key=scope_key,
-                observed_at=_instant(collection["observed_at"]), data=deepcopy(collection),
-            ))
-        return _receipt_result(receipt, replayed=False)
+        raise ImportError("PREVIEW_STALE")
+    receipt = ImportReceipt(
+        id=str(uuid4()), source=batch["source"], batch_id=batch["batch_id"],
+        payload_hash=preview.payload_hash, account_id=preview.account_id,
+        actor=actor, revision=preview.revision + 1,
+        counts=deepcopy(preview.plan["counts"]),
+    )
+    session.add(receipt)
+    session.flush()
+    observations = []
+    for planned in preview.plan["records"]:
+        record = deepcopy(planned)
+        action = record.pop("import_action")
+        observed_at = _instant(record["observed_at"])
+        current = session.get(CurrentRecord, record["record_id"])
+        if action == "new":
+            current = CurrentRecord(
+                record_id=record["record_id"], account_id=preview.account_id,
+                record_type=record["record_type"], observed_at=observed_at,
+                data=record, conflicted=False,
+            )
+            session.add(current)
+        elif action == "updated":
+            current.observed_at = observed_at
+            current.data = record
+            current.conflicted = False
+        elif action == "conflicts":
+            current.conflicted = True
+        observations.append(RecordObservation(
+            record_id=record["record_id"], receipt_id=receipt.id,
+            observed_at=observed_at, data=record,
+        ))
+    # New records must exist before their immutable observations are added.
+    session.flush()
+    session.add_all(observations)
+    for collection in preview.plan["collections"]:
+        scope_key = _hash([
+            collection["source"], collection["source_user_alias"], preview.account_id,
+            collection["view_type"], collection["scope"],
+        ])
+        session.add(CollectionObservation(
+            receipt_id=receipt.id, account_id=preview.account_id, scope_key=scope_key,
+            observed_at=_instant(collection["observed_at"]), data=deepcopy(collection),
+        ))
+    return _receipt_result(receipt, replayed=False)
 
 
 def commit_import(database: Database, preview_id: str, actor: str) -> dict:

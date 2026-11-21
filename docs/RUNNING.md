@@ -12,7 +12,7 @@ python3 -m venv .venv
 python -m pip install '.[postgres]'
 ```
 
-`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Paket 0.4.1 använder befintligt databasschema; bildimporten och tabellrättningen kräver ingen ny migration.
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Panelöverföringen i 0.5.0 kräver migration `0003_extension_sync`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
 
 ## 2. Välj en separat testdatakatalog
 
@@ -79,6 +79,22 @@ Kör lokala administrationskommandon som den användare som äger installationen
 
 Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med rätt migreringsbehörighet. Start av webbtjänsten ska inte ersätta det steget. Kör inte flera migreringsprocesser samtidigt. `household-finance db-check` kontrollerar anslutningen.
 
+## Panelöverföring i 0.5.0 och Edge 0.2.0
+
+Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.5.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
+
+```sh
+household-finance db-upgrade
+```
+
+Starta därefter om webbtjänsten. Kommandot lägger till synkens tabeller i både SQLite och PostgreSQL; det flyttar inga data mellan motorerna. Webbtjänsten migrerar inte automatiskt. De befintliga panelanvändarna loggar in igen efter omstart. Denna guide innebär inte att uppdateringen har körts i någon verklig VM.
+
+Tillägget behöver panelens **exakta HTTPS-origin**, till exempel `https://finance.example.invalid`, utan undersökväg. Ersätt exempeladressen i privat konfiguration. Datorn med Edge ska nå den privata adressen och lita på certifikatet; `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` ska ange samma origin. Reverse proxyn behöver vidarebefordra `Authorization` och låta appen känna igen ursprunglig HTTPS via en betrodd proxy. Den lokala HTTP-demoadressen fungerar för panelprovet men inte för tilläggets uppladdning. Se [driftplanen](DEPLOYMENT.md#paneloverforing-i-050).
+
+I den inloggade panelen väljer du plan och skapar en separat uppladdningsnyckel för SEB, källperson och vy: fakturor eller betalningar. Betalningsvyn kräver också ett lokalt källkontoalias. Nyckeln visas en gång och används tillsammans med HTTPS-adressen i [Edge 0.2.0](EDGE_EXTENSION.md). Den gäller i 90 dagar, kan återkallas i panelen och ger endast rätt att lämna utkast. Panelens inloggning och granskning använder fortsatt en separat session och CSRF-skydd.
+
+Ett uttryckligt klick skickar högst 200 avlästa rader till den valda planens granskningskö. Högst 20 utkast per användare väntar samtidigt, och varje utkast förfaller efter sju dagar. Granska valuta, datum, status och ny eller befintlig identitet innan förhandsgranskning och sparning. Ett identiskt återförsök skapar inte ett nytt utkast. Återkallad nyckel stoppar fler uppladdningar; redan mottagna utkast kan fortfarande granskas av sin ägare. [PRIVACY.md](PRIVACY.md#tillaggsnycklar-och-utkast-i-050) beskriver lagring, gallring och backup.
+
 <a id="bildimport-i-paket-040"></a>
 
 ## Bildimport i paket 0.4.1
@@ -133,6 +149,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Användaren har redan provat **0.3.0 i VM:n och godkänt resultatet**, och därefter bekräftat att **SEB-bilden nu går att läsa efter rättningen**. Dessa avgränsade prov är avslutade. Nästa lokala steg är [SEB-läsprovet i Edge](EDGE_EXTENSION.md) på datorn där banken används. Det kräver ingen uppdatering av VM:n; panelpaketet är fortsatt 0.4.1. Generella driftkrav som privat HTTPS och provad backup/återläsning gäller fortsatt; dokumentationen påstår inte att installationens återläsning har verifierats av utvecklingstesterna.
+Användaren har redan godkänt **0.3.0 i VM:n**, bekräftat **SEB-bildavläsningen efter rättningen** och återrapporterat **fungerande avläsning med Edge 0.1.2 på den provade SEB-sidan**. Dessa avgränsade prov är avslutade. Nästa lokala kontroll gäller den nya överföringen med panel 0.5.0 och Edge 0.2.0: HTTPS-vägen, uppladdningsnyckeln, rätt granskningskö samt förhandsgranskning och sparning. Den kräver paneluppdateringen och migrationen ovan. Användaren utför den verkliga körningen; den tidigare godkända läsaren behöver inte provas om som ett nytt acceptanskrav. Generella driftkrav som privat HTTPS och provad backup/återläsning gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.
