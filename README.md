@@ -2,7 +2,7 @@
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar, kommande autogiron, saldo och när kontot behöver fyllas på. Betalningar hanteras i banken.
 
-**Status 2026-11-21: design v0.6, paket v0.2.0. Körbar testversion med syntetisk import, personlig inloggning, webböversikt och saldoprognos är klar i repot. 194 automatiska tester passerar utan överhoppade fall, med SQLite och isolerad PostgreSQL. Riktig installation och bankavläsning är inte verifierade. Repot är fortsatt privat.**
+**Status 2026-11-21: design v0.6, paket v0.2.1. Körbar testversion med syntetisk import, personlig inloggning, webböversikt och saldoprognos är klar i repot. 202 automatiska tester passerar utan överhoppade fall, med SQLite och isolerad PostgreSQL. Separat demokörning i målmiljön har rapporterats godkänd; privat HTTPS, klienternas webbprov och bankavläsning återstår. Repot är fortsatt privat.**
 
 - [Kör testversionen](docs/RUNNING.md)
 - [Testfil och förväntat resultat](docs/DEMO.md)
@@ -19,6 +19,8 @@ Installatören väljer **SQLite på appens lokala disk eller PostgreSQL på en s
 Den medföljande [household-demo.json](src/household_finance/demo/household-demo.json) innehåller helt påhittade kontouppgifter, fakturor, betalningar, autogiron och förväntade kontohändelser. Samma fil används av demoimporten och integrationstesterna. Visningsdatumet är **2030-11-21** så att prognosens facit kan upprepas.
 
 Panelen har personlig inloggning och tvåstegsimport: granska först, spara sedan. Status och prognos använder samma importerade data. Det byggda paketets migrationer, demofil, webbfiler och fungerande importflöde har provats från en separat installation; se [verifieringsstatus](docs/DESIGN.md#2-leveranskontrakt-och-projektstatus). Installationens privata HTTPS-adress, databasanslutning och provade backup ordnas av driftansvarig enligt [körguiden](docs/RUNNING.md).
+
+Paket **0.2.1** rättar en loggläcka: SQLAlchemy kunde skriva hämtade databasrader vid DEBUG trots dolda bind-parametrar. Appens råa engine-/poolloggar blockeras nu, medan neutrala felkoder och annan apploggning finns kvar. Uppdateringen kräver ingen ny schema-migration. Se [databasloggning](docs/DATABASE.md#databasloggning).
 
 Bankadaptern är ett separat senare steg och kräver observation av en befintlig e-faktura och en redan signerad framtida betalning i SEB:s desktopwebb. Testversionen gör inga bankanrop eller betalningar.
 

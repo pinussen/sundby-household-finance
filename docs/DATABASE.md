@@ -71,6 +71,14 @@ I PostgreSQL ska databas och behörigheter skapas av databasadministratören i f
 
 PostgreSQL:s databasfiler och databasbackup finns där PostgreSQL körs; backup av enbart app-VM:n räcker inte. Lokala importer, eventuell framtida dokumentlagring och anslutningshemligheter behöver också en återställningsplan. Backup och återläsning i den verkliga miljön återstår att verifiera före verkliga ekonomidata.
 
+## Databasloggning
+
+Från paket **0.2.1** blockerar appen råa SQLAlchemy-poster från sin egen engine och anslutningspool på alla loggnivåer. Filtren sitter på de konkreta loggerobjekten före första anslutningen, med ett fast generiskt namn som återanvänds vid ny pool eller ändrad echo-inställning. Övrig apploggning och andra SQLAlchemy-engines påverkas inte. Fel via appens databasgräns fortsätter att ge neutrala koder som `DATABASE_OPERATION_FAILED`.
+
+Detta behövs även med `echo=False` och `hide_parameters=True`: extern DEBUG-konfiguration kan annars aktivera loggning av hämtade rader. `hide_parameters` döljer bind-parametrar men omfattar inte resultat-rader; se [SQLAlchemys loggningsdokumentation](https://docs.sqlalchemy.org/en/20/core/engines.html#configuring-logging). Parametermaskeringen behålls som ytterligare skydd.
+
+Installationens loggningskonfiguration ska bevara appens filter. PostgreSQL-serverns egen loggning är separat från Python-appens loggar och hanteras i databasdriften. Rättningen ändrar inga tabeller och kräver ingen ny schema-migration.
+
 ## Verifiering
 
 En gemensam testsvit körs mot en riktig SQLite-fil och en tillfällig PostgreSQL-server med en separat roll utan superuser-, create-role- eller create-database-rättigheter. Testharnessen tar inte emot en extern databas-URL. Den startar endast ett tillfälligt kluster på loopback, skapar syntetiska testdatabaser och stänger/raderar testklustret efteråt.

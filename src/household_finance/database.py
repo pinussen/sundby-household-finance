@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import logging
 from pathlib import Path
 from typing import Protocol
 
@@ -9,6 +10,16 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, URL
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
+
+class _NoDatabaseDiagnostics(logging.Filter):
+    """Raw SQLAlchemy records can contain rows or connection exceptions."""
+
+    def filter(self, _record: logging.LogRecord) -> bool:
+        return False
+
+
+_DATABASE_LOG_FILTER = _NoDatabaseDiagnostics()
 
 
 class DatabaseSettings(Protocol):
@@ -66,6 +77,9 @@ def create_database(settings: DatabaseSettings) -> Database:
             settings.database_url,
             connect_args=connect_args,
             echo=False,
+            echo_pool=False,
+            logging_name="household_finance",
+            pool_logging_name="household_finance",
             hide_parameters=True,
             pool_pre_ping=True,
         )
@@ -73,6 +87,14 @@ def create_database(settings: DatabaseSettings) -> Database:
         raise DatabaseError("DATABASE_DRIVER_UNAVAILABLE") from None
     except SQLAlchemyError:
         raise DatabaseError("DATABASE_CONFIGURATION_ERROR") from None
+
+    # hide_parameters covers bind values, not DEBUG result rows. Apply the
+    # filter to the emitting loggers: ancestor filters do not see propagated
+    # records. Fixed names also protect pool recreation and engine echo changes,
+    # while leaving other applications' SQLAlchemy logging alone. Install before
+    # the first connection. Public errors remain neutral DatabaseError codes.
+    engine.logger.addFilter(_DATABASE_LOG_FILTER)
+    engine.pool.logger.addFilter(_DATABASE_LOG_FILTER)
 
     if engine.dialect.name == "sqlite":
         # sqlite3's modern transaction control requires Python >= 3.12. Run the

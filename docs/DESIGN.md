@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.6**, paket **0.2.0**, 2026-11-21. Status: kodleverans med syntetisk import, personlig inloggning, webböversikt och prognos är verifierad för repoöverlämning. Riktig installation och bankintegration är inte verifierade.
+Designversion **0.6**, paket **0.2.1**, 2026-11-21. Status: kodleverans med syntetisk import, personlig inloggning, webböversikt och prognos är verifierad för repoöverlämning. Separat demo i målmiljön har rapporterats godkänd; privat HTTPS, klienternas webbprov, återläsning och bankintegration återstår.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -48,9 +48,13 @@ Koden och testunderlagen är klara för överlämning när den syntetiska filen 
 
 Kriterierna omfattar från v0.3 även separationen mellan kod och driftdata: verkliga importer får inte skriva till repot, och loggar/fel får inte återge privat innehåll. Det ska verifieras i implementationen före användning med verkliga data.
 
-**Aktuell verifieringsstatus: repoetappen klar.** Den samlade körningen `python -m pytest --require-postgres -q --tb=short` gav **194 passerade tester, inga överhoppade fall**. Databas- och importfallen kördes på både SQLite och en verklig isolerad PostgreSQL 16.2, med Python 3.12.14. Testerna omfattar bland annat atomisk import, återförsök utan dubbletter, kontoavgränsning, ofullständigt eller filtrerat underlag, bevarade fakturakopplingar vid ny observation, prognos, personlig inloggning, CSRF, sessionsavslut och neutral felhantering. En beroendevarning om Starlettes HTTP-testklient kvarstår; den gav inget testfel.
+**Aktuell verifieringsstatus: repoetappen klar.** Den samlade körningen `python -m pytest --require-postgres -q --tb=short` gav **202 passerade tester, inga överhoppade fall**. Databas- och importfallen kördes på både SQLite och en verklig isolerad PostgreSQL 16.2, med Python 3.12.14. Testerna omfattar bland annat atomisk import, återförsök utan dubbletter, kontoavgränsning, ofullständigt eller filtrerat underlag, bevarade fakturakopplingar vid ny observation, prognos, personlig inloggning, CSRF, sessionsavslut och neutral felhantering. Åtta nya loggtester omfattar lyckade läsningar/importer, DEBUG/echo, direkta handlers, återskapad pool och poolfel. En beroendevarning om Starlettes HTTP-testklient kvarstår; den gav inget testfel.
 
-Det byggda wheel-paketet installerades separat från källträdet. Dess medföljande migrationer, demofil och webbfiler användes för ett funktionellt DOM/HTTP-prov: inloggning, fakturafilter, 90-dagarskurva, förhandsgranskning, återimport utan dubbletter, säker textrendering av påhittad HTML och utloggning passerade. Provet verifierar körbarheten och webblogiken; visuell kontroll i en renderande webbläsare och prov på de verkliga klienterna återstår i driftmiljön. [ACCEPTANCE.md](ACCEPTANCE.md) skiljer panelens automatiska fall från observation i en verklig bank.
+Wheel-paketet 0.2.0 installerades separat från källträdet. Dess medföljande migrationer, demofil och webbfiler användes för ett funktionellt DOM/HTTP-prov: inloggning, fakturafilter, 90-dagarskurva, förhandsgranskning, återimport utan dubbletter, säker textrendering av påhittad HTML och utloggning passerade. Provet verifierar körbarheten och webblogiken; visuell kontroll i en renderande webbläsare och prov på de verkliga klienterna återstår i driftmiljön. [ACCEPTANCE.md](ACCEPTANCE.md) skiljer panelens automatiska fall från observation i en verklig bank.
+
+**Rättning i paket 0.2.1:** det tidigare loggprovet täckte misslyckad skrivning men fångade inte DEBUG-loggning av lyckade SELECT-resultat. Läckan reproducerades med en påhittad markör. Rå engine-/pooldiagnostik filtreras nu enligt [DATABASE.md](DATABASE.md#databasloggning); samma regression faller på markörläckan mot den gamla koden och passerar efter rättningen. Det installerade 0.2.1-paketet har också provats med migration, demoimport och verklig SELECT under DEBUG. Inga tabeller ändras.
+
+**Rapporterat prov i målmiljön:** driftansvarig har meddelat att commit `11eed54` installerats i en separat Pythonmiljö, att samtliga dåvarande 194 tester passerat inklusive isolerad PostgreSQL och att demots inloggning och påfyllning på 5 450 kr stämt. Rapporten avser 0.2.0; loggrättningen behöver hämtas separat. Ingen verklig hushållsdatabas ingick i provet. Testtjänsten var stoppad och privat webbåtkomst ännu inte öppnad. Detta är återrapporterad driftstatus, inte ett oberoende nät-/webbläsarprov från utvecklingsmiljön.
 
 Denna repoetapp omfattar en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartillägg, bankhämtning, betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i kodleveransens utförda prov. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
 
@@ -184,14 +188,14 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 |---|---|---|
 | 0: observation | Fältlista från SEB, saldotolkning, statusar och listtäckning; relevanta villkor kontrollerade | Officiella källor granskade; användarens vy och villkor för tillägg ej verifierade |
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
-| 1b: panel | Syntetisk fil, granskad import, status, 30/60/90-dagarsprognos och personlig inloggning | Klar i repot: 194 tester, separat paketinstallation och funktionellt DOM/HTTP-prov passerade; verklig körning återstår |
+| 1b: panel | Syntetisk fil, granskad import, status, 30/60/90-dagarsprognos och personlig inloggning | Klar i repot: 202 tester; separat demo i målmiljön rapporterad godkänd för 0.2.0. Privat HTTPS och klientprov återstår |
 | 2: SEB-avläsning | Användarinitierad export av verifierade vyer, följt av valfri direkt synk | Ej provad |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | Nordea-adapter, HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Den avslutade repoetappen levererar syntetisk import, status, prognos och personlig panelinloggning enligt kontraktet ovan. Nästa praktiska steg är användarens körning av [demo och facit](DEMO.md) i den egna miljön. Ingen verklig bankexport behövs för det provet.
+Den avslutade repoetappen levererar syntetisk import, status, prognos och personlig panelinloggning enligt kontraktet ovan. Efter den rapporterade demokörningen är nästa driftsteg att installera loggrättningen och ordna privat HTTPS och personliga inloggningar inför klientprovet. [Demo och facit](DEMO.md) används fortsatt utan verklig bankexport.
 
 För bankadaptern är närmaste praktiska steg att observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, även maskerade, stannar lokalt. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
 

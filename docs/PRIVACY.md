@@ -47,6 +47,8 @@ Bankcookies, BankID-data, autentiseringsheaders och banksessioner ska inte samla
 
 Normala loggar får innehålla operation, resultat, antal poster, tidsåtgång och ett internt import-ID. De ska inte innehålla rå payload, kontonummer, OCR, fakturainnehåll, verkliga belopp, autentiseringsuppgifter eller sessionslänkar. Felmeddelanden får inte råka återge hela felande posten.
 
+Paket 0.2.1 blockerar appens råa SQLAlchemy engine-/pooldiagnostik även när loggnivån sätts till DEBUG. Skyddet omfattar både resultat-rader och poolens undantagstexter; enbart dolda SQL-parametrar räcker inte. Neutrala felkoder och annan apploggning finns kvar. Se [databasloggning](DATABASE.md#databasloggning) för gränsen mot installationens och databasserverns loggkonfiguration.
+
 Privata revisionsuppgifter som behövs för hushållets granskning sparas i den valda privata databasen med samma åtkomstskydd som övriga ekonomidata. De skickas inte till GitHub eller en extern loggtjänst.
 
 ## 5. Skydd i repot och inför publicering
