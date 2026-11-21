@@ -4,17 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "household-finance"
-version = "0.1.0"
-description = "Private household finance dashboard: portable database foundation"
+version = "0.2.0"
+description = "Private household finance dashboard with reviewed imports and forecasts"
 requires-python = ">=3.12"
 dependencies = [
     "SQLAlchemy>=2.0.40,<2.1",
     "alembic>=1.15,<2",
+    "pydantic>=2.10,<3",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
 ]
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "httpx>=0.28,<1"]
 
 [project.scripts]
 household-finance = "household_finance.cli:main"
@@ -23,7 +26,7 @@ household-finance = "household_finance.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-household_finance = ["alembic/*.py", "alembic/versions/*.py"]
+household_finance = ["alembic/*.py", "alembic/versions/*.py", "static/*", "demo/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,1 +1,1 @@
-"""Household finance application foundation; no bank access or web service yet."""
+"""Private household finance panel; bank access and payments remain outside it."""

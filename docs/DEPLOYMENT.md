@@ -1,6 +1,6 @@
-# Ekonomikontroll – driftmiljö och nästa kodleverans
+# Ekonomikontroll – generisk driftplan
 
-2026-11-21. Generisk driftplan, uppdaterad för VM och valbar databas. Installationens verkliga värdnamn, VM-nummer, adresser, konton och hemligheter dokumenteras privat. Första databasgrunden är byggd och verifierad med syntetiska data; ingen körbar webbpanel har driftsatts av detta kodsteg.
+2026-11-21. Generisk driftplan, uppdaterad för VM och valbar databas. Installationens verkliga värdnamn, VM-nummer, adresser, konton och hemligheter dokumenteras privat. Repoetappen förbereder en körbar testpanel och generiska mallar. Den verkliga installationen, nätåtkomsten och databasanslutningen utförs av användaren. Koden har inte driftsatts i den befintliga VM:n av detta arbete.
 
 ## En liten VM som grund
 
@@ -15,9 +15,9 @@ Ubuntu Server 24.04 LTS är den valda generiska basen. Följande är en startpro
 | Disk | 24 GiB |
 | Nät | Privat nät; fjärråtkomst väljs som separat åtkomststeg |
 | Python | 3.12 |
-| Planerad webbtjänst | FastAPI/Uvicorn under systemd med separat tjänsteanvändare |
+| Webbtjänst i testversionen | FastAPI/Uvicorn under systemd med separat tjänsteanvändare |
 | Databas | Lokal SQLite eller separat privat PostgreSQL |
-| Planerad HTTPS | Privat adress och reverse proxy, exempelvis Caddy |
+| HTTPS i driften | Privat adress och reverse proxy, exempelvis Caddy |
 
 En VM passar den planerade tjänsten. Det finns inget krav på Docker, GPU, bankwebbläsare eller en AI-modell i gästen. Bankavläsningen ska ske i användarens egen webbläsare. Värdmiljöns administratörer ingår fortfarande i förtroendegränsen.
 
@@ -56,17 +56,19 @@ Verkliga backupmål, nycklar och återställningsinstruktioner för den egna ins
 
 En uppdaterad VM med administrativ åtkomst och separerade kod-/datakataloger räcker för att förbereda installationen. Nästa åtkomststeg är en privat HTTPS-adress som båda panelanvändarna kan nå. Valet av VPN eller annan privat väg görs för den egna installationen; någon särskild befintlig lösning antas inte här.
 
-Personliga panelinloggningar, serverkontrollerade behörigheter och provad backup krävs innan verkliga ekonomidata tas in. Dessa delar byggs och verifieras separat från databasgrunden. Inga publika portöppningar behövs som förutsättning för utvecklingen med syntetiska data.
+Panelen har en lokal modell för personliga inloggningar och serverkontrollerade sessioner. Skapa användare med CLI och håll användarfilen privat. Den verkliga installationen ska prova båda inloggningarna och backup/återläsning före verkliga ekonomidata. Inga publika portöppningar behövs för utvecklingen med syntetiska data.
 
-## Nästa avgränsade produktleverans
+## Repoöverlämning och driftprov
 
-Efter databasgrunden byggs en fungerande kedja med helt syntetiska data:
+Den nuvarande kodleveransen förbereder följande kedja med helt syntetiska data:
 
 1. Faktura-/betalningsmodell och JSON-import med förhandsgranskning och idempotens enligt [importkontraktet](IMPORT_CONTRACT.md).
 2. Korrekt status för åtgärdsbehov, osignerat uppdrag, signerad betalning och bokförd händelse.
 3. Saldoprognos och enkel översikt med påfyllnadsvarning och tydlig markering av saknade eller gamla uppgifter.
 
-Leveransen är klar när syntetiska fakturor och betalningar kan importeras, samma import kan köras om utan dubbletter och prognosen klarar relevanta [acceptansfall](ACCEPTANCE.md). Den ska fungera med båda databasvalen och kunna provas utan bankinloggning. Personlig panelinloggning och driftgränsen ska vara verifierade innan verkliga data används.
+Kodleveransen verifieras mot [acceptansfall](ACCEPTANCE.md), båda databasvalen och en reproducerbar [testfil med facit](DEMO.md). Resultat anges i [projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus). Den kan provas utan bankinloggning.
+
+[Körguiden](RUNNING.md) visar paketinstallation, privat testdatakatalog, demoimport och personliga panelkonton. [Systemd- och Caddy-mallarna](../deploy/README.md) är generiska förslag. Anpassade kopior placeras i den privata installationen; verkliga adresser och hemligheter skrivs inte tillbaka till repot. Testpanelen använder en worker eftersom sessionslagringen ligger i processens minne.
 
 SEB-adaptern är ett separat spår: observera fältnamn och statusar i en befintlig ny e-faktura och en redan signerad betalning. Verkliga observationer stannar privat; endast syntetiska fixtures skrivs till Git. Panelprototypen behöver inte invänta denna observation eller färdig webbåtkomst till servern.
 

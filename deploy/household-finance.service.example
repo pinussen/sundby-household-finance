@@ -1,0 +1,28 @@
+# Generic template. Copy and customize outside the repository.
+# Run schema migration separately before starting this one-worker web service.
+[Unit]
+Description=Private household finance panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=household-finance
+Group=household-finance
+WorkingDirectory=/opt/household-finance/app
+EnvironmentFile=/etc/household-finance/app.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/household-finance/venv/bin/household-finance serve --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+UMask=0077
+StateDirectory=household-finance
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/household-finance
+
+[Install]
+WantedBy=multi-user.target

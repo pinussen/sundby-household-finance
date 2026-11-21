@@ -1,0 +1,112 @@
+# Köra testversionen
+
+Den här guiden avser koden i repot. Servern, nätåtkomsten och den verkliga databasanslutningen installeras av driftansvarig. Använd först en tom testdatabas och den medföljande helt påhittade testfilen.
+
+## 1. Installera paketet
+
+Utgå från en ny klon av nuvarande `main` och Python 3.12 eller senare. Från repo-roten:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install '.[postgres]'
+```
+
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen.
+
+## 2. Välj en separat testdatakatalog
+
+För det första lokala provet:
+
+```sh
+export HOUSEHOLD_FINANCE_DATA_DIR="$HOME/.local/share/household-finance-demo"
+```
+
+Utelämna både `HOUSEHOLD_FINANCE_DATABASE_URL` och `HOUSEHOLD_FINANCE_DATABASE_URL_FILE` för SQLite. Om något av dem redan är satt i terminalen används den anslutningen; välj därför en separat testmiljö med avsikt. Katalogen skapas privat och ska ligga utanför checkouten. Appen accepterar inte en befintlig datakatalog som är läsbar för andra användare.
+
+## 3. Läs in den medföljande testfilen
+
+```sh
+household-finance demo-init
+```
+
+Kommandot använder paketets [household-demo.json](../src/household_finance/demo/household-demo.json). Det är en särskild demooperation för en tom appdatabas eller en tidigare initierad motsvarande demo. Den ska inte användas för att blanda testdata med ett riktigt hushåll. Upprepad demoimport ska ge samma resultat utan extra fakturor eller betalningar.
+
+Alla värden är påhittade och testens visningsdatum är **2030-11-21**. Se [demofacit](DEMO.md) för vad du ska se. Importen gör inga bankanrop.
+
+## 4. Skapa personliga panelinloggningar
+
+Följande namn är bara exempel:
+
+```sh
+household-finance user-set member-a
+household-finance user-set member-b
+```
+
+Varje kommando frågar efter ett lösenord med minst 12 tecken i terminalen. Det finns inga förvalda lösenord i repot eller testfilen. Lösenorden lagras som saltade scrypt-hashar i en privat användarfil, som standard `users.json` under datakatalogen. Filen ska inte kopieras till repot. Båda användarna tillhör samma hushåll i denna version och har samma åtkomst till dess valda konto.
+
+## 5. Starta webbpanelen
+
+```sh
+household-finance serve --host 127.0.0.1 --port 8000
+```
+
+Öppna `http://127.0.0.1:8000/?as_of=2030-11-21` när webbläsaren når den lokala testporten. Logga in med en av de skapade användarna. Vid körning på en annan maskin används den privata åtkomstväg som driftsättningen ordnar; loopback-adressen avser maskinen där tjänsten körs.
+
+Visningsdatumet är viktigt för testfilens fasta datum. Den vanliga översikten använder dagens datum om inget annat valts. Ett gammalt underlag ska då ge varning, inte framstå som nyhämtat.
+
+Webbpanelen visar konto, fakturastatus, kommande händelser, 30/60/90-dagarsprognos, påfyllningsbehov och kända brister i underlaget. Filimporten sker i två steg: välj konto och granska resultatet, bekräfta sedan samma granskning. En ändrad databasrevision kan kräva en ny granskning.
+
+## Privat serverdrift
+
+[DEPLOYMENT.md](DEPLOYMENT.md) beskriver dataplacering och återställning. Färdiga generiska mallar finns i [deploy/](../deploy/). Anpassade kopior av mallarna med verkliga värdnamn, adresser eller anslutningsuppgifter hör hemma i installationens privata konfiguration.
+
+| Inställning | Användning |
+|---|---|
+| `HOUSEHOLD_FINANCE_DATA_DIR` | Privat lokal datakatalog, även när PostgreSQL används. |
+| `HOUSEHOLD_FINANCE_DATABASE_URL_FILE` | Privat fil med PostgreSQL-URL, alternativ till URL i miljövariabel. |
+| `HOUSEHOLD_FINANCE_AUTH_FILE` | Valfri separat privat användarfil i stället för standardfilen i datakatalogen. |
+| `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` | Exakt adress som webbläsarna ska använda, exempelvis en privat HTTPS-adress. |
+| `HOUSEHOLD_FINANCE_CODE_DIR` | Kodcheckoutens absoluta plats när paketet installeras separat. |
+
+Använd verifierad HTTPS för åtkomst över nätet och låt en lokal reverse proxy nå appens loopback-port. Appens konfigurerade origin ska motsvara adressen i webbläsaren. Ändringsanrop skyddas av origin- och CSRF-kontroll. Detta ersätter inte brandvägg, privat åtkomst eller klienternas tillit till rätt certifikat.
+
+Sessioner lagras i tjänstens minne. Kör **en worker** i denna version; användarna loggar in igen efter omstart. Utloggning avslutar den aktuella sessionen. Användarfil, databas och nödvändiga privata konfigurationsfiler ingår i återställningsplanen; minnessessioner behöver inte säkerhetskopieras.
+
+Kör lokala administrationskommandon som den användare som äger installationens privata filer; i en systemtjänstinstallation är det normalt tjänsteanvändaren. Användarfilens och SQLite-filens ägare kontrolleras.
+
+Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med rätt migreringsbehörighet. Start av webbtjänsten ska inte ersätta det steget. Kör inte flera migreringsprocesser samtidigt. `household-finance db-check` kontrollerar anslutningen.
+
+## Egen strukturerad import
+
+Förbered ett konto med `household-finance account-add --alias Eget-konto`. Lagra faktiska importfiler utanför checkouten och följ det validerade [importkontraktet](IMPORT_CONTRACT.md). En verklig fil ska märkas `private`; ett ändrat klassificeringsfält gör inte ett verkligt underlag lämpligt för Git.
+
+Det går också att granska och bekräfta via CLI:
+
+```sh
+household-finance import-preview /var/lib/household-finance/imports/batch.json --account ACCOUNT_ID --confirm-account-mapping
+```
+
+Kommandot anger `review_file`, en privat JSON-fil under datakatalogens `previews/`. Läs den lokalt och granska konto, poster, kopplingar, ändringar och varningar. Filen innehåller ekonomidata och ska inte läggas i Git eller en felrapport. Först efter granskningen:
+
+```sh
+household-finance import-commit PREVIEW_ID
+```
+
+Ersätt `ACCOUNT_ID` och `PREVIEW_ID` med de lokala identifierare som skapats. En granskning gäller i 30 minuter och får bara bekräftas av samma importör. En webbgranskning bekräftas i webbpanelen; CLI använder sin separata lokala administratörsidentitet. Bekräftelsen gäller den granskade filens hash och databasrevision. Inga bankbetalningar utförs. Knyt bara en privat fakturainkorg till ett konto när du har granskat att det är rätt konto; importfilens källalias är inte en inloggning eller behörighet.
+
+## Repetera utvecklingstesterna
+
+Installera `.[postgres,test]` i en separat utvecklingsmiljö. PostgreSQL-testerna startar ett tillfälligt lokalt kluster och tar inte emot en anslutning till en befintlig hushållsdatabas. Tillhandahåll `initdb`, `pg_ctl` och `postgres` i `HOUSEHOLD_FINANCE_TEST_PG_BIN` eller på `PATH`.
+
+```sh
+python -m pytest --require-postgres -q
+```
+
+Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester. En sådan körning räcker inte för att verifiera båda motorerna. Se [aktuell verifieringsstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+
+## Vad som återstår i den egna miljön
+
+Det lokala driftprovet ska kontrollera att båda användarna når rätt privata HTTPS-adress, kan logga in var för sig och ser samma testkonto. Prova också backup och återläsning till en isolerad miljö innan verkliga ekonomidata importeras. Testdata och riktig hushållsdata ska hållas i separata installationer/databaser.
+
+SEB-avläsning, webbläsartillägg och automatiserad bankhämtning ingår ännu inte. Testfilen demonstrerar panelens eget importformat och säger inget om vilka fält en bank faktiskt lämnar ut.

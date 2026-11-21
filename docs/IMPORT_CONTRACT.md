@@ -1,8 +1,8 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.3, 2026-11-21. **Specifikation, inte implementerad integration.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL.
+Version 0.4, 2026-11-21. **Panelens strukturerade JSON-import implementeras i denna repoetapp; bankavläsningen är ännu inte implementerad eller verifierad.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
-## 1. Beslut för första provet
+## 1. Beslut för första bankavläsningsprovet
 
 Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs. Verklig export sparas utanför Git och molnsynkade mappar, förs till appens privata importkatalog och rensas från klienten efter verifierad import enligt lokal rutin. Raderna sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
 
@@ -21,6 +21,10 @@ Första versionens tillägg ska:
 Serverbaserad Playwright används inte för bankinloggning i första versionen. Sparad autentiseringsstatus kan innehålla känsliga cookies och headers, vilket [Playwrights dokumentation](https://playwright.dev/docs/auth) uttryckligen tar upp. Playwright kan senare användas för tester mot helt syntetiska sidor.
 
 ## 2. Paketformat
+
+Det körbara schemat är [import_schema.py](../src/household_finance/import_schema.py). Okända fält, dubbla JSON-nycklar och felaktiga datatyper avvisas; bankens autentiseringsfält ingår inte. Gränserna är 2 MiB per paket, högst 64 samlingar och totalt 2 000 poster. `data_classification` är `synthetic` för helt påhittade testdata och `private` för verkligt underlag. Klassificeringen ger inga extra behörigheter.
+
+Den kompletta, körbara [demofilen](../src/household_finance/demo/household-demo.json) innehåller alla huvudtyper utom aktiva reservationer. Exemplet nedan visar en enda fakturasamling.
 
 En batch kan innehålla flera samlingar, men **varje vy har egen observationstid och täckning**. Här visas bara en fakturasamling; paketet säger ingenting om konto, autogiron eller betalningar som inte lästs.
 
@@ -96,6 +100,49 @@ Gemensamma krav: käll-ID om tillgängligt, observationstid, spårbar batch och 
 
 `bank_debit_at` fylls bara när en faktisk bankuppgift ger tidpunkten. Härledda datum/tider får ett separat `derived_rule`, `derived_from` och antagandemarkering. `funds_required_by` kan vara härlett, men ska då presenteras som härlett.
 
+### Implementerade posttyper och relationer
+
+| `view_type` | `record_type` | Typens extra fält utöver gemensamma referenser/tider |
+|---|---|---|
+| `balances` | `balance` | `balance_type`, nullable signed `amount_minor`, `effective_at`, `reservations_included` |
+| `invoices` | `invoice` | nullable `amount_minor`, `invoice_state`, `payment_state` |
+| `payments` | `payment` | nullable `amount_minor`, `direction`, `payment_state`, `linked_invoice` |
+| `booked_transactions` | `booked_transaction` | nullable `amount_minor`, `direction`, `payment_state="booked"`, `booked_date`, `effective_at`, `linked_invoice`, `linked_payment` |
+| `direct_debit_mandates` | `direct_debit_mandate` | `mandate_state` |
+| `direct_debits` | `direct_debit` | nullable `amount_minor`, `direction`, `payment_state`, `period`, `recurring_rule`, `linked_mandate`, `linked_payment` |
+| `recurring_rules` | `recurring_rule` | nullable `amount_minor`, valfri `amount_upper_minor`, `direction`, `frequency="monthly"`, `day_of_month`, `start_date`, `end_date`, `linked_mandate` |
+| `reservations` | `reservation` | nullable `amount_minor`, `direction`, `reservation_state`, `linked_payment`, `linked_invoice` |
+
+En relation är ett objekt med `source_record_id`, valfri `source` och för personliga fakturainkorgar `source_user_alias`. Exempel från helt syntetisk data:
+
+```json
+{
+  "linked_invoice": {
+    "source_record_id": "demo-invoice-3",
+    "source_user_alias": "member-a"
+  },
+  "match_state": "linked"
+}
+```
+
+`match_state="linked"` betyder en uttrycklig koppling som ska granskas i förhandsgranskningen. Importören kontrollerar att målposten finns i samma konto eller batch. En okänd mållänk ger kontrollbehov. Liknande belopp eller namn skapar ingen automatisk koppling. I första gränssnittet rättas en osäker matchning genom ett granskat uppdaterat underlag; automatisk kandidatmatchning och en särskild dialog för manuella sammanslagningar ingår inte.
+
+Kopplingsbeslut bevaras när samma post observeras igen. En utelämnad relation eller `null` raderar inte en tidigare koppling; både förhandsgranskningen och det sparade resultatet innehåller den bevarade relationen. Tidigare osäkerhet kring en bevarad relation försvinner inte heller genom att fältet utelämnas. En uttryckligen angiven ny relation ersätter den tidigare efter granskning och visas med `LINK_CHANGED`; okänt mål eller annan matchningsstatus än `linked` ger fortsatt kontrollbehov.
+
+Avsiktlig rensning anges separat, exempelvis:
+
+```json
+{
+  "linked_invoice": null,
+  "match_state": "unmatched",
+  "clear_links": ["linked_invoice"]
+}
+```
+
+`clear_links` är normalt en tom lista. Den får bara nämna relationer som finns på posttypen, utan dubbletter, och kräver uttryckligt `match_state="unmatched"` samt utelämnad eller `null` relation för varje namngivet fält. Rensningen visas med `LINK_CLEARED` före sparning. Samma tidsregler gäller även kopplingsbeslut: äldre observationer rensar eller ersätter inte aktuella kopplingar; motstridiga uppgifter vid samma observationstid kräver granskning.
+
+Första importen riktas uttryckligen mot ett befintligt lokalt konto. Saknat källkonto, exempelvis en personlig fakturainkorg, eller ett källalias som skiljer sig från det valda kontots alias kräver en särskild kontobekräftelse. En batch med flera olika angivna källkonton avvisas. Källpersonens alias är fortfarande bara ursprungsinformation, aldrig autentisering.
+
 ## 4. Fullständighet, identitet och återförsök
 
 `coverage.state` är `complete`, `partial`, `unknown` eller `failed`. `complete` gäller endast avgränsningen i `scope`; det betyder inte att hushållets samtliga räkningar är kända. Fältet kräver stöd från radantal, filter och observerad sidindelning. Ett antal synliga rader i en virtualiserad lista är inte ett totalantal.
@@ -113,6 +160,10 @@ Gemensamma krav: käll-ID om tillgängligt, observationstid, spårbar batch och 
 1. **Förhandsgranska:** validera schema, datatyper, valuta, kontomappning och radantal; visa nya/ändrade poster, osäkra kopplingar och ofullständiga vyer. En privat fakturainkorg kopplas inte automatiskt till valt räkningskonto.
 2. **Bekräfta lokalt:** bind kvittensen till förhandsgranskad innehållshash, servergenererat gransknings-ID och den databasrevision som granskats. Om en annan import ändrat berörda uppgifter krävs ny granskning.
 3. **Spara atomiskt:** observationer, kopplingar och importkvitto sparas tillsammans. Räkna om prognosen från de sparade uppgifterna. Visa antalet importerade poster och kvarvarande begränsningar.
+
+Granskningen lagras privat i databasen och binds till importören. Den gäller i 30 minuter. Bekräftelse tar bara ett gransknings-ID; klienten får inte skicka ett ersättningsinnehåll i detta steg. En atomisk revisionskontroll skyddar mot ändringar sedan granskningen. Äldre observationer behålls i historiken utan att skriva över nya; motstridiga uppgifter vid samma observationstid markeras för granskning.
+
+Webben visar granskningen före knappen för sparning. CLI skriver en privat granskningsfil utanför checkouten och anger dess lokala sökväg. Den filen räknas som privat ekonomidata och behöver lokal rensning när den inte längre behövs. Samma krav gäller lagrade förhandsgranskningar i databasen; automatisk gallring är ännu inte implementerad.
 
 Samma regler ska gälla i SQLite och PostgreSQL. Bekräftelsens revisionskontroll och ändringar måste ingå i samma transaktion; en låsningsmetod som bara fungerar i en motor räcker inte. Import mot en otillgänglig vald databas ska misslyckas tydligt och får inte hamna i en automatiskt skapad reservdatabas.
 

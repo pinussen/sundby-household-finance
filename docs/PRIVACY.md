@@ -2,7 +2,7 @@
 
 Beslut 2026-11-21. **Repot ska kunna publiceras senare utan att hushållets ekonomi eller installationens hemligheter följer med.** Det förblir privat tills ett separat publiceringsbeslut fattas och historiken har granskats.
 
-Detta dokument anger gränsen för implementation och drift. Första databasgrunden är byggd och verifierad med syntetiska data enligt [DATABASE.md](DATABASE.md); full import, logghantering, personlig inloggning och backup är ännu inte implementerade eller driftverifierade. En förberedd VM innebär inte att dessa appkrav redan är uppfyllda.
+Detta dokument anger gränsen för implementation och drift. Databasgrunden har verifierats med syntetiska data. Import, personlig panelinloggning och översikt ingår i den aktuella repoetappen; dess slutliga provstatus finns i [DESIGN.md](DESIGN.md). Installationens backup, TLS och privata åtkomst behöver provas i den riktiga miljön. En förberedd VM innebär inte att de driftkraven redan är uppfyllda.
 
 ## 1. Var informationen hör hemma
 
@@ -41,7 +41,7 @@ En maskerad bankbild eller export kan fortfarande avslöja verkliga belopp, datu
 
 Samma gräns gäller kodassistenter, felrapporter, PR-kommentarer, issues, CI-loggar, skärmbilder, releases och test-artifakter. CI får bara syntetiska fixtures och behöver ingen bank- eller driftåtkomst. Ett privat repo är inte ett godkänt förvar för verklig hushållsdata.
 
-Bankcookies, BankID-data, autentiseringsheaders och banksessioner ska inte samlas in alls. En eventuell framtida lokal importnyckel är en separat panelhemlighet och stannar i den privata installationen.
+Bankcookies, BankID-data, autentiseringsheaders och banksessioner ska inte samlas in alls. Panelens egna lösenordshashar och sessionsuppgifter är separata från bankens autentisering. Hasharna ligger i en privat användarfil; inloggade sessioner finns i tjänstens minne och avslutas vid omstart. Inga förvalda lösenord eller användarfiler läggs i Git. En eventuell framtida lokal importnyckel är också en separat panelhemlighet och stannar i den privata installationen.
 
 ## 4. Loggar och fel
 

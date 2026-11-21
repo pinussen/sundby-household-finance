@@ -3,6 +3,7 @@
 from alembic import context
 
 from household_finance.models import Base
+from household_finance import import_models  # noqa: F401: register versioned import tables
 
 
 config = context.config

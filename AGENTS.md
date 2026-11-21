@@ -16,6 +16,8 @@ Treat every tracked file, commit message, issue, build log and artifact as poten
 
 ## Current project scope
 
-The first implementation is a database foundation for SQLite and PostgreSQL, with shared models and migrations. Follow [docs/DESIGN.md](docs/DESIGN.md) for scope and verified status. Import, forecast, UI, personal authentication and bank integration remain later steps. Bank integrations are read-only; payment authorization remains in the bank.
+The current delivery is a runnable synthetic-data panel: previewed and idempotent JSON import, status/forecast, personal panel login, and shared SQLite/PostgreSQL storage. Follow [docs/DESIGN.md](docs/DESIGN.md) for the fixed delivery criteria and actual verification status. Runtime deployment, real bank observation and bank adapters are separate work. Bank integrations are read-only; payment authorization remains in the bank.
+
+The bundled `src/household_finance/demo/household-demo.json` is the single source of truth for the public demo. All values are independently invented. Keep its documented forecast and end-to-end test aligned when it changes. Do not mix demo data into a real household installation. No default credentials, real user records or runtime sessions belong in source control.
 
 Keep business logic independent of the chosen database. A PostgreSQL connection failure must not silently switch storage to SQLite. Changing the configured database does not migrate existing data. Tests use wholly synthetic data and isolated databases; never run them against an existing household database. Only describe a requirement as verified when the relevant tests have actually run.

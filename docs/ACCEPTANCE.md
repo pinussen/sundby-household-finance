@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Specificerade panelfall, inte utförda tester.** Alla belopp och identiteter nedan är syntetiska. Fallen ska verifiera användbarhet och undvika felaktiga ekonomibesked, inte spegla varje intern kodrad. Verifieringen av databasgrunden redovisas separat i [DATABASE.md](DATABASE.md) och innebär inte att panelens fall redan passerar.
+2026-11-21. **Acceptansspecifikation för panelen.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. I v0.6 kopplas de till automatiska import-/prognosprov och en körbar demofil; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -63,6 +63,17 @@ Förväntat: separata observationstider, varning om gamla fakturor och saknade a
 Referens `00012345`, belopp `3 000,50` från syntetisk svensk vy, okänt datum och en avsändartext som innehåller HTML-liknande tecken importeras. Båda panelanvändarna öppnar samma hushåll; en oinloggad klient försöker läsa eller importera.
 
 Förväntat: referensen behåller nollor, giltigt belopp normaliseras till 300050 öre utan flyttalsfel, okänt datum markeras, text körs aldrig som HTML. Båda behöriga ser samma sparade data. Obehörig åtkomst nekas. Exporten innehåller inga bankcookies, tokens, BankID-uppgifter eller sessionslänkar; inga verkliga fakturor/testexporter ligger i Git.
+
+## Automatiserad verifiering i repot
+
+| Område | Testunderlag |
+|---|---|
+| Status, kvarvarande betalningsbehov, reservationer, uppskattningar och prognos | `tests/test_forecast.py` |
+| Förhandsgranskning, kvitto, konflikt, ålder, identitet, kontobekräftelse och atomisk sparning | `tests/test_import.py` mot båda motorerna |
+| Bundlad fil genom import och 30/60/90-dagarsfacit | `tests/test_demo.py` mot båda motorerna, [DEMO.md](DEMO.md) |
+| Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
+
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Provresultat ersätter inte ett verkligt driftprov med HTTPS och återläsning.
 
 ## Verifieringsordning under implementation
 

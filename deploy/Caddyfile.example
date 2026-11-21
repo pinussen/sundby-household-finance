@@ -1,0 +1,7 @@
+# Generic template only: use a real private DNS name in local configuration.
+# Set HOUSEHOLD_FINANCE_PUBLIC_ORIGIN to the matching HTTPS origin.
+# Clients must trust the chosen CA. No public DNS or port opening is implied.
+finance.example.invalid {
+    tls internal
+    reverse_proxy 127.0.0.1:8000
+}
