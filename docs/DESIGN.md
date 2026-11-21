@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.8**, paket **0.4.1**, 2026-11-21. Status: lokal bildimport har separata förslag för SEB:s tabellrader i faktura- och betalningsvyer. Skärmbild från SEB:s internetbank i mobilens webbläsare är bekräftad av användaren. Ett avgränsat lokalt avläsningsprov har delat upp den provade vyns rader och läst belopp och rådatum; datumens betydelse, status och namn kräver fortfarande granskning. Nordeas verkliga layout är inte verifierad. **346 tester passerar utan överhoppade fall; datumhjälpens DOM-prov och separat installerat 0.4.1-paket är verifierade nedan.** De tidigare 311 testerna och paketprovet för 0.4.0 bevaras som historik. Användarens godkända VM-prov av 0.3.0 är avslutat.
+Designversion **0.9**, panelpaket **0.4.1**, Edge-läsprov **0.1.0**, 2026-11-21. Användaren har bekräftat att SEB-bildavläsningen fungerar efter rättningen. Den avläsningen och det tidigare godkända VM-provet av 0.3.0 ska inte begäras om igen. Nästa steg är ett användarstartat Edge-tillägg för den öppna SEB-listan; leveranskontrakt och faktisk verifiering finns nedan. Direkt panelsynk och Nordea-läsare är kvarvarande arbete. Det historiska Pythonprovet gav **346 passerade tester utan överhoppade fall** för 0.4.1, med datumhjälpens DOM-prov och separat installerat paket. Datumsemantik, status och bankidentiteter är inte generellt verifierade av användarens bekräftelse.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -54,11 +54,11 @@ Wheel-paketet 0.3.0 installerades separat från källträdet; dess 20 paketfiler
 
 **Rättning i paket 0.2.1, historiskt prov:** det tidigare loggprovet täckte misslyckad skrivning men fångade inte DEBUG-loggning av lyckade SELECT-resultat. Läckan reproducerades med en påhittad markör. Rå engine-/pooldiagnostik filtreras enligt [DATABASE.md](DATABASE.md#databasloggning); samma regression faller på markörläckan mot den gamla koden och passerar efter rättningen. Den samlade körningen gav då **202 godkända tester utan överhoppade fall**, inklusive åtta loggtester för läsning/import, DEBUG/echo, direkta handlers, återskapad pool och poolfel. Det installerade 0.2.1-paketet provades också med migration, demoimport och verklig SELECT under DEBUG. Inga tabeller ändrades.
 
-**Rapporterat prov i målmiljön:** driftansvarig rapporterade först ett lyckat separat demo- och databasprov av 0.2.0 med 194 tester. Användaren har därefter uttryckligen bekräftat att **0.3.0 provkörts i VM:n och ser bra ut**. Det panelprovet är avslutat och ska inte begäras om igen. Detta är återrapporterad driftstatus, inte ett oberoende nät- eller återläsningsprov från utvecklingsmiljön. Nästa lokala prov gäller rättningen av SEB:s tabellförslag i 0.4.1.
+**Rapporterat prov i målmiljön:** driftansvarig rapporterade först ett lyckat separat demo- och databasprov av 0.2.0 med 194 tester. Användaren har därefter uttryckligen bekräftat att **0.3.0 provkörts i VM:n och ser bra ut**, och senare att **SEB-bilden nu går att läsa efter rättningen**. Dessa avgränsade prov är avslutade och ska inte begäras om igen. Det är återrapporterad driftstatus, inte ett oberoende nät- eller återläsningsprov från utvecklingsmiljön.
 
-Denna repoetapp omfattar en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartillägg, bankhämtning, betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i kodleveransens utförda prov. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
+Den ursprungliga repoetappen omfattade en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartilläggets nya läsprov har ett eget avgränsat kontrakt nedan. Betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i utvecklingsproven. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
 
-Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov av 0.3.0 är redan genomfört; återstående nya funktionsprov gäller 0.4.1.
+Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov och bekräftade SEB-bildavläsning är genomförda; nästa nya funktionsprov gäller Edge-läsaren.
 
 ### Grundleverans: lokal bildimport i paket 0.4.0
 
@@ -87,9 +87,24 @@ Rättningen är klar när följande avgränsade kriterier är verifierade:
 
 **Verifiering av 0.4.1:** `python -m pytest --require-postgres -q --tb=short` gav **346 passerade tester, inga överhoppade fall**, på 17,32 sekunder: de tidigare 311 fallen samt 35 helt syntetiska SEB-tabellfall, med SQLite och isolerad PostgreSQL. En befintlig `StarletteDeprecationWarning` kvarstår. Ett funktionellt JSDOM-prov av hela `app.js` och `image-import.js` passerade med två identiska syntetiska fakturarader och två betalningsrader: datumfälten förblev tomma tills användaren valde betydelse; flytt mellan datumfält, skydd för befintliga värden, krav på ny preview och att granskningsmetadata inte följer importinnehållet verifierades. Wheel 0.4.1 byggdes offline och installerades separat; samtliga **25 paketfiler** matchade källan byte för byte i både wheel och installation. Den installerade tolken behöll två identiska syntetiska rader som två förslag med rätt belopp, rådatum, okänd status och utan antagna betalningsdatum. Proven använder inga verkliga bankuppgifter.
 
-**Avgränsat lokalt avläsningsprov:** rättningen har delat upp den provade SEB-listans synliga rader och läst deras belopp och rådatum. Datumets betydelse, betalningsstatus och namn behöver fortsatt granskas. Detta verifierar inte andra SEB-vyer eller Nordeas verkliga layout. Uppdatering och återimport i användarens installation återstår; ingen faktisk renderad mobilwebbläsare har verifierats i utvecklingsmiljön. PDF-import, skrapning och driftsättning ingår inte i rättningen.
+**Avgränsat lokalt avläsningsprov:** rättningen har delat upp den provade SEB-listans synliga rader och läst deras belopp och rådatum. Användaren har därefter bekräftat att avläsningen fungerar. Datumets betydelse, betalningsstatus och namn behöver fortsatt granskas vid import. Bekräftelsen verifierar inte andra SEB-vyer eller Nordeas verkliga layout. Ingen faktisk renderad mobilwebbläsare har verifierats i utvecklingsmiljön. PDF-import, skrapning och driftsättning ingick inte i rättningen.
 
 De ursprungliga bankkriterierna ligger kvar: en befintlig ny e-faktura och en redan signerad framtida betalning ska kontrolleras lokalt i **vardera banken**, med belopp, status, datum, identiteter och listtäckning. Ett godkänt syntetiskt kodflöde gör inte de verkliga bankproven genomförda. Se [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna) och [ACCEPTANCE.md](ACCEPTANCE.md).
+
+### Edge-läsprov i tillägg 0.1.0
+
+Användaren har valt tilläggsspåret eftersom skärmbilder och manuell granskning är för omständliga för vardagsanvändning. Den aktuella leveransen är **det första körbara läsprovet från en öppen SEB-lista**, som underlag för direkt synk. Den ska inte beskrivas som färdig panelsynk.
+
+1. En egen katalog med Manifest V3, popup och läsare kan laddas som ett okomprimerat Edge-tillägg på datorn. Ett användarklick använder endast `activeTab` och `scripting`; exakt tillåten SEB-vy kontrolleras före och under injektion i huvudramens isolerade kontext.
+2. Popupen visar avlästa mottagare, belopp, datum, uttrycklig statustext och kontrollsummor per datum/valuta utan OCR. Okända värden och partiell täckning framgår. Identiska rader bevaras; knappar ger ingen betalningsstatus och bank-ID:n gissas inte. Felaktig/okänd struktur får inte bli en lyckad tom lista.
+3. Läsaren gör inga bankändringar eller bankanrop och läser inte sessions-/inloggningsdata. Ingen banktext går till logg, filer, urklipp, beständig webbläsarlagring eller server. Rensa/stängning avslutar popupens lokala visning.
+4. Oberoende syntetiska DOM- och popup-prov täcker datatolkning, förbjudna ursprung/vyer, begränsad injektion, osäkra värden, dubbletter, säker textrendering och att bankens DOM inte ändras. En kort installations-/provguide finns i [EDGE_EXTENSION.md](EDGE_EXTENSION.md).
+
+**Verifierat kodprov:** `npm ci --ignore-scripts --offline --no-audit --no-fund` följt av `npm test` i `extensions/edge` gav **54 passerade tester, inga överhoppade fall**, på 1,82 sekunder med Node 24.22.3 och jsdom 31.0.1. Det omfattar 26 läsarfall, 9 fångst-/behörighetsfall och 19 popupfall. Varje lyckad läsarfixture valideras också genom fångstkontraktet. En oberoende sammanhängande JSDOM-körning av verklig läsare, fångstfunktion och popup verifierade även oförändrad bank-DOM, inga cookie-/lagrings-/formulärvärdes-/nätverksanrop, säker textvisning, exakta summor och rensning. Granskningen hittade och verifierade rättningar för överlappande radbehållare samt ogiltigt belopp/datum som annars kunde ogiltigförklara hela avläsningen. Panelens Pythonkod och databas har inte ändrats; de 346 tidigare Pythonfallen är historiskt verifierade och har inte körts om för denna separata tilläggsleverans.
+
+**Återstående lokalt prov:** faktisk Edge-installation, native-popupens utseende, webbläsarens riktiga behörighetsgivning och SEB:s verkliga DOM kräver användarprovet. Ett försök att starta en separat Chromium-process i utvecklingsmiljön stoppades av miljöns socketbegränsning före sidstart; det är inte ett genomfört webbläsarprov.
+
+Panelöverföring, stabil bankidentitet eller explicit matchning, kontomappning och Nordea-adapter återstår efter detta läsprov. Automatisk inloggning, banksessioner på servern, automatisk paginering och betalningar ingår inte. [Importkontraktet](IMPORT_CONTRACT.md#6-direkt-synk-senare) bevarar kraven för kommande synk; ingen databasändring krävs för att prova tillägget.
 
 ## 3. Första versionens omfattning
 
@@ -228,15 +243,22 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 0: observation | Fältlista, saldotolkning, statusar och listtäckning för SEB och Nordea | Skärmbild från SEB:s internetbank i mobilens webbläsare bekräftad; avgränsat avläsningsprov gjort. Datumsemantik, status, övriga vyer och Nordea återstår |
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
 | 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
-| 2: bankimport | SEB och Nordea: bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt flöde verifierat i 0.4.0; SEB-tabellrader och datumhjälp verifierade i 0.4.1. Återimport i användarens installation återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md) |
+| 2: bankimport | SEB och Nordea: bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt flöde verifierat i 0.4.0; SEB-tabellrader och datumhjälp verifierade i 0.4.1. Användaren har bekräftat att SEB-avläsningen nu fungerar |
+| 2b: tillägg | Första lokala SEB-läsprov i Edge inför direkt panelsynk | Tillägg 0.1.0 enligt kontraktet ovan; verklig DOM, användarens Edge och direkt panelsynk är inte verifierade |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Panelen i 0.3.0 är redan provad och godkänd av användaren i VM:n. Nästa lokala steg är att **uppdatera till 0.4.1 och importera den befintliga SEB-bilden igen**. Granska radförslagen, välj datumets betydelse och kontrollera status före sparning. [Körguiden](RUNNING.md#bildimport-i-paket-041) beskriver flödet. Den tidigare panelacceptansen och den bekräftade insamlingsvägen behöver inte göras om.
+Panelen i 0.3.0 och SEB-bildavläsningen efter rättningen är redan bekräftade av användaren. Nästa lokala steg är **Edge-läsprovet på den öppna SEB-listan**, enligt [provguide](EDGE_EXTENSION.md). De tidigare godkända proven behöver inte göras om.
 
 De bredare bankproven kvarstår: en ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea, med status, datum, identiteter och listtäckning enligt [insamling och prov](MOBILE_IMPORT.md). De utvidgar inte den avgränsade rättningen i 0.4.1. Dokumentera bara fältnamn, allmän struktur och generell provstatus; incheckade exempel ska vara helt oberoende syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.9
+
+- Byggt första användarstartade SEB-läsprovet som ett separat Edge-tillägg 0.1.0; panelpaketet är fortsatt 0.4.1.
+- Lagt till lokala rad-/summavyer, avgränsad DOM-läsning och syntetiska tilläggstester. Direkt panelsynk och Nordea-läsare redovisas som kvarvarande arbete.
+- Rättat projektstatus efter användarens bekräftelse att SEB-bildavläsningen fungerar; det provet ska inte begäras om igen.
 
 ## Ändrat i v0.8
 

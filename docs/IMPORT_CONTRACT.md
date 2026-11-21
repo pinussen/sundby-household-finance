@@ -1,10 +1,10 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.7, 2026-11-21, för paket 0.4.0. **Strukturerad JSON-import och lokal bildimport är implementerade. Bildtolkningen läser generella etiketter; verkliga bankvyer är ännu inte verifierade.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.8, 2026-11-21, för panelpaket 0.4.1 och Edge-läsprov 0.1.0. **Strukturerad JSON-import och lokal bildimport är implementerade. Användaren har bekräftat SEB-bildavläsningen efter rättningen. Edge-tillägget är ett separat första DOM-läsprov utan panelöverföring.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
-**Både SEB och Nordea ingår som valda bankkällor i bildimporten.** Användaren väljer en PNG/JPEG i panelen, lokal Tesseract ger förslag, och användaren granskar och redigerar dem före samma validerade preview och commit som JSON-importen. Etikettläsningen är generell och har inte verifierats mot verkliga banklayouter. Skärmbildsmöjlighet och faktiska fält behöver provas lokalt i båda bankerna. Flöde, lokal identitetsmatchning, täckning och gallring beskrivs i [MOBILE_IMPORT.md](MOBILE_IMPORT.md).
+**Både SEB och Nordea ingår som valda bankkällor i bildimporten.** Användaren väljer en PNG/JPEG i panelen, lokal Tesseract ger förslag, och användaren granskar och redigerar dem före samma validerade preview och commit som JSON-importen. Den generella etikettläsningen kompletteras av SEB-tabellförslag i 0.4.1, vars avläsning användaren har bekräftat. Betydelsen av datum, status, identiteter, andra vyer och Nordea behöver fortsatt kontrolleras lokalt. Flöde, lokal identitetsmatchning, täckning och gallring beskrivs i [MOBILE_IMPORT.md](MOBILE_IMPORT.md).
 
 Bildsteget har egna autentiserade endpoints; JSON-importens endpoints tar fortsatt strukturerad JSON. Bilder och OCR-text hålls i privat lagring utanför Git, och källperson och källkonto väljs uttryckligen. OCR får inte gissa bort ett okänt belopp, ändra datumets betydelse eller bekräfta en betalning på egen hand. Importerade rader sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
 
@@ -30,19 +30,19 @@ Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldr
 
 ### Alternativ avläsning i desktopwebben
 
-Ett användarstartat tillägg kan senare läsa en bestämd vy efter vanlig bankinloggning, förhandsgranska fälten och exportera JSON till samma importkontrakt. Verkliga exportfiler stannar utanför Git och molnsynkade mappar och rensas enligt lokal rutin efter verifierad import.
+Det första användarstartade [Edge-tillägget 0.1.0](EDGE_EXTENSION.md) läser en bestämd öppen SEB-vy efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor i popupen. Det exporterar inga filer och uppdaterar inte panelen. Det interna läsprovsformatet `sundby-seb-read-v1` är skilt från importformatet nedan, eftersom identitet, kontomappning och flera fälts betydelse ännu inte är verifierade.
 
-Chrome/Chromium är ett möjligt första testmål; faktisk desktopwebbläsare behöver fastställas. `activeTab` ger tillfällig åtkomst efter en användarhandling och kan kombineras med `scripting`. Ett isolerat content script kan läsa DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts).
+Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Installation i användarens Edge och bankens verkliga DOM behöver provas lokalt.
 
 Det finns ingen garanti om enbart läsning i dessa behörigheter: kod med åtkomst till DOM kan även ändra den. Kravet på skrivskydd mot banken måste uppfyllas av granskad kod och prov: inga klick, formulärändringar eller bankanrop.
 
-Om ett tillägg byggs ska det:
+Tillägget och en senare synk ska följa dessa gränser:
 
 - Kräva användarinitiering och exakt kontroll av observerad bankdomän/vy. Ingen bred `<all_urls>`-behörighet.
 - Läsa en bestämd tillåten fältlista från synlig DOM. Ingen hel HTML-export, `MAIN`-world-injektion, nätverksavlyssning, cookies, lagrings-/tokenavläsning eller sessionsbundna URL:er.
-- Visa bankens radantal/filter och vilken del som faktiskt kunnat läsas. Paginering, iframes och virtualiserade listor måste observeras före adapterimplementation.
+- Visa faktiskt avläst radantal. I läsprov 0.1.0 är bankens totalantal/filter inte tolkade och täckningen alltid partiell. Inför direkt synk ska bankens radantal, filter, paginering, iframes och eventuella virtualiserade listor fastställas lokalt och redovisas i importens täckning.
 - Sluta med begripligt fel om kända fält saknas. Ett parserfel får inte bli en giltig tom lista.
-- Exportera efter förhandsgranskning. Servern validerar samma innehåll igen. Verklig JSON hanteras som privat ekonomidata.
+- I första läsprovet bara visa resultatet lokalt. En senare överföring kräver fastställd identitet/kontomappning och granskning; servern validerar samma innehåll igen. Verkliga överförda uppgifter är privat ekonomidata.
 
 Serverbaserad Playwright används inte för bankinloggning i första versionen. Sparad autentiseringsstatus kan innehålla känsliga cookies och headers, vilket [Playwrights dokumentation](https://playwright.dev/docs/auth) uttryckligen tar upp. Playwright kan senare användas för tester mot helt syntetiska sidor.
 
@@ -201,7 +201,7 @@ Första implementationen stoppar filen vid struktur-/schemafel i stället för a
 
 ## 6. Direkt synk senare
 
-Om ett tillägg väljs efter verifierad avläsning kan det paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning.
+Efter verifierad avläsning med Edge-tillägget ska en senare synk paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning. Varken parning, importbehörighet eller överföring ingår i läsprov 0.1.0.
 
 Anrop från tilläggets egen kontext med specifika host permissions är skilt från content-script-anrop; se [Chromes nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Lokal TLS, faktisk webbläsare, VPN och eventuella nätverksrestriktioner måste provas. Serverkvitto och samma batch-ID krävs för säkra återförsök. Detta är ännu inte implementerat eller utlovat för någon viss mobilwebbläsare.
 

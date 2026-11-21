@@ -1,0 +1,249 @@
+import { captureActiveSebTab, validateReadResult } from './capture.js';
+
+const MINOR_AMOUNT = /^-?\d+$/;
+
+const ERROR_MESSAGES = Object.freeze({
+  UNSUPPORTED_PAGE: 'Öppna SEB:s internetbank i den aktiva fliken och försök igen.',
+  UNSUPPORTED_VIEW: 'Den här SEB-vyn stöds inte av läsprovet. Öppna listan med betalningar och försök igen.',
+  UNSUPPORTED_FRAME: 'Listan ligger i en inbäddad ram som läsprovet inte kan läsa.',
+  LIST_NOT_RECOGNIZED: 'Ingen betalningslista kunde kännas igen säkert. Kontrollera att listan är öppen och färdigladdad.',
+  READ_FAILED: 'Listan kunde inte läsas. Kontrollera att SEB-fliken är öppen och försök igen.',
+  PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna SEB-fliken och försök igen.',
+  NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna SEB:s internetbank och försök igen.',
+  INVALID_RESULT: 'Läsresultatet kunde inte verifieras och visas därför inte.',
+});
+
+// The probe schema represents displayed decimal amounts in hundredths.
+// The shared validator accepts six two-decimal currencies or an unconfirmed one.
+export function formatMinorAmount(amountMinor) {
+  if (typeof amountMinor !== 'string' || !MINOR_AMOUNT.test(amountMinor)) {
+    throw new TypeError('INVALID_MINOR_AMOUNT');
+  }
+  const amount = BigInt(amountMinor);
+  const absolute = amount < 0n ? -amount : amount;
+  const units = (absolute / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  const decimals = (absolute % 100n).toString().padStart(2, '0');
+  return `${amount < 0n ? '−' : ''}${units},${decimals}`;
+}
+
+export function summarizeRecords(records) {
+  const groups = new Map();
+  for (const record of records) {
+    if (record.amount_minor === null) continue;
+    const key = `${record.displayed_date ?? ''}|${record.currency ?? ''}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        displayed_date: record.displayed_date,
+        currency: record.currency,
+        amount_minor: 0n,
+        record_count: 0,
+      });
+    }
+    const group = groups.get(key);
+    group.amount_minor += BigInt(record.amount_minor);
+    group.record_count += 1;
+  }
+  return [...groups.values()]
+    .sort((a, b) => {
+      const aKey = `${a.displayed_date ?? '9999-99-99'}|${a.currency ?? 'ZZZ'}`;
+      const bKey = `${b.displayed_date ?? '9999-99-99'}|${b.currency ?? 'ZZZ'}`;
+      return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
+    })
+    .map(group => ({ ...group, amount_minor: group.amount_minor.toString() }));
+}
+
+function element(document, tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderRecord(document, record) {
+  const row = element(document, 'tr');
+  const counterparty = record.counterparty?.trim() || null;
+  row.append(element(document, 'td', counterparty ? '' : 'unknown', counterparty ?? 'Okänd mottagare'));
+
+  const dateCell = element(document, 'td');
+  dateCell.append(element(document, 'span', record.displayed_date ? 'date-value' : 'unknown', record.displayed_date ?? 'Okänt datum'));
+  const dateLabel = {
+    invoice_due_date: 'Förfallodatum',
+    bank_payment_date: 'Betalningsdatum',
+  }[record.date_kind];
+  if (dateLabel && record.displayed_date) dateCell.append(element(document, 'span', 'cell-detail', dateLabel));
+  row.append(dateCell);
+
+  const amountCell = element(document, 'td', 'amount-cell');
+  amountCell.append(element(document, 'span', record.amount_minor === null ? 'unknown' : '',
+    record.amount_minor === null ? 'Okänt belopp' : formatMinorAmount(record.amount_minor)));
+  amountCell.append(element(document, 'span', record.currency ? 'cell-detail' : 'cell-detail unconfirmed',
+    record.currency ?? 'Valuta ej bekräftad'));
+  row.append(amountCell);
+
+  const status = record.status_original?.trim() || null;
+  row.append(element(document, 'td', status ? '' : 'unknown', status ?? 'Okänd'));
+  return row;
+}
+
+function renderTotal(document, group) {
+  const item = element(document, 'li', group.currency ? 'total-card' : 'total-card is-unconfirmed');
+  const label = `${group.displayed_date ?? 'Datum saknas'} · ${group.currency ?? 'Valuta ej bekräftad'}`;
+  item.append(element(document, 'p', 'total-label', label));
+  item.append(element(document, 'strong', 'total-amount', formatMinorAmount(group.amount_minor)));
+  const count = `${group.record_count} ${group.record_count === 1 ? 'rad' : 'rader'}`;
+  item.append(element(document, 'p', group.currency ? 'total-detail' : 'total-detail unconfirmed',
+    group.currency ? count : `Obekräftad summa · ${count}`));
+  return item;
+}
+
+function coverageNotes(observation) {
+  const notes = [];
+  const diagnostics = observation.diagnostics ?? {};
+  const warnings = new Set(Array.isArray(observation.warnings) ? observation.warnings : []);
+  if (Number.isSafeInteger(diagnostics.rejected_rows) && diagnostics.rejected_rows > 0) {
+    notes.push(`${diagnostics.rejected_rows} möjliga ${diagnostics.rejected_rows === 1 ? 'rad kunde' : 'rader kunde'} inte läsas säkert.`);
+  }
+  if (diagnostics.truncated === true || warnings.has('TRUNCATED')) {
+    notes.push('Läsprovets radgräns nåddes. Ytterligare rader kan finnas på sidan.');
+  }
+  if (diagnostics.has_iframes === true || warnings.has('IFRAMES_IGNORED')) {
+    notes.push('Innehåll i inbäddade ramar har inte lästs.');
+  }
+  if (['MISSING_OR_INVALID_FIELDS', 'AMBIGUOUS_FIELDS', 'FIELD_TOO_LONG', 'UNLABELED_ACTION_ROWS']
+    .some(code => warnings.has(code))) {
+    notes.push('Fält som inte kunde tolkas säkert har lämnats okända.');
+  }
+  if (warnings.has('UNSUPPORTED_CURRENCY')) {
+    notes.push('En valuta stöds inte av läsprovet. Sådana belopp är inte bekräftade.');
+  }
+  return notes;
+}
+
+export function createPopup({ document, capture = captureActiveSebTab }) {
+  const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count',
+    'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
+    'empty-result', 'totals-section', 'totals-list', 'totals-note'];
+  const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
+  if (Object.values(ui).some(node => !node)) throw new Error('POPUP_MARKUP_MISSING');
+
+  let reading = false;
+  let generation = 0;
+
+  function setBusy(busy) {
+    reading = busy;
+    ui['read-button'].disabled = busy;
+    ui['read-button'].classList.toggle('is-loading', busy);
+    ui['read-button'].setAttribute('aria-busy', String(busy));
+    ui['read-button'].textContent = busy ? 'Läser listan…' : 'Läs SEB-listan';
+    ui['clear-button'].disabled = busy || ui.results.hidden;
+  }
+
+  function setStatus(message, isError = false) {
+    ui['read-status'].textContent = message;
+    ui['read-status'].classList.toggle('is-error', isError);
+  }
+
+  function emptyResults() {
+    ui.results.hidden = true;
+    ui['record-count'].textContent = '';
+    ui['records-body'].replaceChildren();
+    ui['totals-list'].replaceChildren();
+    ui['coverage-notes'].replaceChildren();
+    ui['coverage-notes'].hidden = true;
+    ui['date-explanation'].hidden = true;
+    ui['totals-section'].hidden = true;
+    ui['totals-note'].textContent = '';
+    ui['totals-note'].hidden = true;
+    ui['empty-result'].hidden = true;
+  }
+
+  function clear() {
+    generation += 1;
+    emptyResults();
+    setBusy(false);
+    setStatus('Läsresultatet är rensat.');
+  }
+
+  function showObservation(observation) {
+    const records = observation.records;
+    const rows = document.createDocumentFragment();
+    for (const record of records) rows.append(renderRecord(document, record));
+    ui['records-body'].replaceChildren(rows);
+
+    const totals = document.createDocumentFragment();
+    const groups = summarizeRecords(records);
+    for (const group of groups) totals.append(renderTotal(document, group));
+    ui['totals-list'].replaceChildren(totals);
+    ui['totals-section'].hidden = groups.length === 0;
+
+    const notes = coverageNotes(observation);
+    ui['coverage-notes'].replaceChildren(...notes.map(note => element(document, 'li', '', note)));
+    ui['coverage-notes'].hidden = notes.length === 0;
+    ui['date-explanation'].hidden = !records.some(record => record.date_kind === 'unknown');
+    ui['records-table-container'].hidden = records.length === 0;
+    ui['empty-result'].hidden = records.length !== 0;
+    ui['record-count'].textContent = `${records.length} ${records.length === 1 ? 'rad' : 'rader'}`;
+
+    const missingAmounts = records.filter(record => record.amount_minor === null).length;
+    const unconfirmedCurrency = records.some(record => record.amount_minor !== null && record.currency === null);
+    const totalNotes = [];
+    if (missingAmounts) {
+      totalNotes.push(`${missingAmounts} ${missingAmounts === 1 ? 'rad saknar' : 'rader saknar'} läsbart belopp och ingår inte i summorna.`);
+    }
+    if (unconfirmedCurrency) {
+      totalNotes.push('Belopp utan bekräftad valuta hålls separat; deras summa är obekräftad.');
+    }
+    ui['totals-note'].textContent = totalNotes.join(' ');
+    ui['totals-note'].hidden = totalNotes.length === 0;
+    ui.results.hidden = false;
+    ui['clear-button'].disabled = false;
+    setStatus(`${records.length} ${records.length === 1 ? 'rad lästes' : 'rader lästes'} från den inlästa delen av listan.`);
+  }
+
+  async function read() {
+    if (reading) return;
+    const currentGeneration = ++generation;
+    emptyResults();
+    setBusy(true);
+    setStatus('Läser den aktiva SEB-fliken…');
+    let result;
+    try {
+      result = validateReadResult(await capture());
+    } catch {
+      // Bank-page data or runtime error details must never enter logs or the UI.
+      result = { ok: false, error: 'READ_FAILED' };
+    }
+    if (currentGeneration !== generation) return;
+    setBusy(false);
+    if (!result || result.ok !== true) {
+      const message = Object.hasOwn(ERROR_MESSAGES, result?.error)
+        ? ERROR_MESSAGES[result.error] : ERROR_MESSAGES.READ_FAILED;
+      setStatus(message, true);
+      return;
+    }
+    try {
+      showObservation(result.observation);
+    } catch {
+      emptyResults();
+      ui['clear-button'].disabled = true;
+      setStatus(ERROR_MESSAGES.INVALID_RESULT, true);
+    }
+  }
+
+  ui['read-button'].addEventListener('click', read);
+  ui['clear-button'].addEventListener('click', clear);
+
+  return {
+    read,
+    clear,
+    destroy() {
+      generation += 1;
+      emptyResults();
+      setBusy(false);
+      ui['read-button'].removeEventListener('click', read);
+      ui['clear-button'].removeEventListener('click', clear);
+    },
+  };
+}
+
+if (typeof document !== 'undefined') createPopup({ document });

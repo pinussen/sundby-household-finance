@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för panelen, design v0.8 och paket 0.4.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
+2026-11-21. **Acceptansspecifikation för panelen, design v0.9 och panelpaket 0.4.1.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Edge-läsprov 0.1.0 har ett eget kontrakt där och en [lokal provguide](EDGE_EXTENSION.md). Bankavläsning och den verkliga driftmiljön är separata prov.
 
 ## 1. En känd faktura som inte godkänts
 

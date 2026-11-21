@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Ekonomikontroll – SEB-läsprov",
+  "short_name": "Ekonomikontroll",
+  "version": "0.1.0",
+  "description": "Läs den öppna SEB-listan lokalt och granska rader och summor. Första läsprovet inför panelsynk.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "Ekonomikontroll – läs SEB-listan",
+    "default_popup": "popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

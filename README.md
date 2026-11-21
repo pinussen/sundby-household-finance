@@ -2,13 +2,14 @@
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar och kommande autogiron. Utan saldo visar den utgifter per datum och ackumulerat; med saldo visar den också saldoprognos och påfyllningsbehov. Betalningar hanteras i banken.
 
-**Status 2026-11-21: design v0.8, paket v0.4.1. Bildimport med lokal OCR, redigerbar granskning och explicit matchning finns i panelen för SEB och Nordea. Rättningen i 0.4.1 ger separata förslag för SEB:s tabellrader i faktura- och betalningsvyer. Användaren har bekräftat skärmbild från SEB:s internetbank i mobilens webbläsare och provat importen; 0.4.0:s generella etikettolkning delade inte upp tabellen. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-vyns synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande granskas; Nordeas verkliga layout är inte verifierad. 346 tester passerar utan överhoppade fall, med SQLite och isolerad PostgreSQL; datumhjälpen och separat installerat 0.4.1-paket är också provade enligt designen. Användarens godkända VM-prov av 0.3.0 är avslutat. Repot är fortsatt privat.**
+**Status 2026-11-21: design v0.9, panelpaket v0.4.1 och Edge-läsprov v0.1.0. Användaren har bekräftat att SEB-bilden nu går att läsa; det avläsningsprovet och det tidigare VM-provet av panelen är avslutade. Ett första Edge-tillägg läser den öppna SEB-listan och visar rader och datumvisa summor lokalt. Direkt panelsynk och en Nordea-läsare återstår. Verifieringsgränser och testresultat finns i designen. Repot är fortsatt privat.**
 
 - [Kör testversionen](docs/RUNNING.md)
 - [Testfil och förväntat resultat](docs/DEMO.md)
 - [Design, avgränsning och aktuell projektstatus](docs/DESIGN.md)
 - [Importkontrakt och första tekniska prov](docs/IMPORT_CONTRACT.md)
 - [Mobil bildimport för SEB och Nordea](docs/MOBILE_IMPORT.md)
+- [Prova SEB-läsaren i Edge](docs/EDGE_EXTENSION.md)
 - [Verifierat SEB-underlag och kvarvarande observationer](docs/SEB_DISCOVERY.md)
 - [Acceptansfall och verifieringsgränser](docs/ACCEPTANCE.md)
 - [Gränsen mellan publik källkod och privata driftdata](docs/PRIVACY.md)
@@ -27,7 +28,7 @@ Loggrättningen från paket **0.2.1** ingår: SQLAlchemy kunde skriva hämtade d
 
 Bildimporten tar **en PNG/JPEG i taget** och visar bilden bredvid redigerbara fält. Användaren bekräftar observationstid, väljer ny eller befintlig post och granskar före sparning. Tesseract körs lokalt; manuell bildgranskning fungerar även utan OCR. SEB:s tabellförslag håller ett datum utan känd kolumnbetydelse separat tills användaren väljer rätt datumfält. Kryssrutor och knapparna Visa/Ändra/Ta bort ger ingen betalningsstatus, och liknande rader slås inte ihop. Den generella etikettolkningen och Nordea-flödet finns kvar. Två helt syntetiska exempel kan hämtas i bildpanelen; se [bildflödet](docs/MOBILE_IMPORT.md) och [demofacit](docs/DEMO.md#bildimport-med-påhittade-exempel). Testversionen gör inga bankanrop eller betalningar.
 
-Nästa lokala steg är att **uppdatera till 0.4.1 och importera den befintliga SEB-bilden igen**. Kontrollera radförslagen mot originalet, välj datumets betydelse och granska status före sparning. Den bekräftade skärmbildsvägen behöver inte provas om.
+Nästa lokala steg är [Edge-läsprovet](docs/EDGE_EXTENSION.md) på datorn där banken används. Tillägget behöver ingen uppdatering av VM:n. Det använder ingen skärmbild och visar avläsningen innan en kommande synkkoppling byggs. Okänd datumsemantik, status och identitet ska fortsatt vara tydliga; verklig banklayout är inte verifierad av syntetiska tester.
 
 Repot förbereds för möjlig framtida publicering. Kod och helt syntetiska exempel hör hemma här. Verkliga kontonummer, kontomappning, fakturor och saldon hör hemma i den valda privata databasen; exporter, lokala inställningar, loggar och säkerhetskopior hålls också utanför kodträdet. Med separat PostgreSQL finns databasraderna på den servern och behöver egen backup. Även maskerade verkliga underlag stannar i den privata installationen. Bankens sessionsdata samlas inte in.
 

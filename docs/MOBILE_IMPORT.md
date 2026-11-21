@@ -1,6 +1,6 @@
 # Mobil avläsning från SEB och Nordea
 
-Paket **0.4.1**, design 0.8. **Bildimport finns i panelen för SEB och Nordea**, med lokal OCR, redigerbar granskning och samma validerade import som JSON-flödet. Rättningen i 0.4.1 lägger till separata förslag för SEB:s tabellrader i faktura- och betalningsvyer. **Användaren har bekräftat skärmbild från SEB:s internetbank i mobilens webbläsare och provat importen.** Den generella etikettolkningen i 0.4.0 delade inte upp tabellen. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-vyns rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande granskas; Nordeas verkliga layout är inte verifierad. Samlad verifieringsstatus finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Paket **0.4.1**, design 0.9. **Bildimport finns i panelen för SEB och Nordea**, med lokal OCR, redigerbar granskning och samma validerade import som JSON-flödet. Rättningen i 0.4.1 lägger till separata förslag för SEB:s tabellrader i faktura- och betalningsvyer. **Användaren har bekräftat att SEB-bilden nu går att läsa efter rättningen.** Det avläsningsprovet är avslutat. Datumens betydelse, status och namn behöver fortfarande granskas vid import; Nordeas verkliga layout är inte verifierad. Nästa insamlingsspår är [Edge-läsprovet](EDGE_EXTENSION.md), eftersom bildflödet bedömts för omständligt i vardagen. Samlad verifieringsstatus finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus).
 
 <a id="insamling-verifiera-webbläsarvägen-först"></a>
 
@@ -10,7 +10,7 @@ Ett tidigare lokalt prov 2026-11-21 rapporterade att skärmbilder inte gick att 
 
 Den tidigare källgenomgången noterade att SEB beskriver sin internetbank som anpassad för mobil, surfplatta och dator, medan Nordea anger webbläsarstöd på iOS och Android. Det belägger webbåtkomst; användarens senare lokala prov är belägget för fungerande skärmbild i den provade SEB-vyn. Historiskt källunderlag, kontrollerat 2026-11-21: [SEB:s beskrivning](https://seb.se/juridik-och-sakerhet/tillganglighet/tillganglighetsredogorelse-for-internetbanken-privat), [Nordeas tekniska förutsättningar](https://www.nordea.se/privat/produkter/mobilbank-internetbank/internetbanken.html).
 
-Bildflödet accepterar PNG/JPEG från mobil eller dator. Nästa lokala steg är att **uppdatera till 0.4.1 och importera den befintliga SEB-bilden igen**. Den bekräftade insamlingen behöver inte göras om. Granska radförslagen, välj datumets betydelse och kontrollera status före sparning. Bankinloggning och verkliga underlag stannar hos användaren.
+Bildflödet accepterar PNG/JPEG från mobil eller dator. Användarens bekräftade SEB-avläsning ska inte begäras om igen. Vid fortsatt bildimport granskas radförslag, datumets betydelse och status före sparning. Bankinloggning och verkliga underlag stannar hos användaren.
 
 Faktura-PDF är en möjlig separat källa. Den tidigare källgenomgången noterade sparande som PDF hos SEB och att **Visa faktura** hos Nordea öppnar den bifogade fakturan som PDF. **PDF-import ingår inte i 0.4.1.** En faktura visar inte i sig om bankens uppdrag just nu är osignerat, signerat, misslyckat eller bokfört. Ett framtida PDF-flöde behöver skilja fakturadokument (`issuer_document`) från bankens aktuella statusvy (`bank_ui`); att bara konvertera fakturan till PNG löser inte denna skillnad. Saldo och kommande autogirodragningar behöver också egna observationer. Historiskt källunderlag, kontrollerat 2026-11-21: [SEB e-faktura](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/e-faktura), [Nordea e-faktura](https://www.nordea.se/privat/kundservice/fragor-svar-efaktura.html).
 
@@ -68,7 +68,7 @@ Regressionsproven för SEB-tabellen använder också helt oberoende påhittade t
 
 ## Minsta lokala prov för båda bankerna
 
-SEB:s provade webbläsarväg behöver inte verifieras på nytt. Nästa lokala funktionsprov är återimport av den befintliga bilden i 0.4.1, med kontroll av radförslag, datumens betydelse, status, namn och valuta. Det avgränsade lokala avläsningsprovet har läst den provade listans synliga rader, belopp och rådatum; det fastställer inte betalningsstatus eller datumsemantik.
+SEB:s provade webbläsarväg och bildavläsning behöver inte verifieras på nytt. Användaren har bekräftat att rättningen fungerar. Det fastställer inte all betalningsstatus eller datumsemantik. Nästa lokala insamlingsprov gäller [tilläggets direkta avläsning i Edge](EDGE_EXTENSION.md).
 
 De ursprungliga bredare bankproven kvarstår: en befintlig ny e-faktura och ett redan signerat framtida uppdrag i **vardera bankens faktiska vy**. För ännu oprövade vyer behöver insamling och läslighet kontrolleras. Kontrollera också belopp, status, datumens betydelse, källperson och konto samt om stabila ID:n finns. Autogiro kontrolleras separat. Nordeas verkliga layout är fortfarande oprövad. Verkliga underlag och jämförelser stannar lokalt.
 

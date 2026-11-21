@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ekonomikontroll · SEB-läsprov</title>
+    <link rel="stylesheet" href="popup.css">
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">E</span>
+          <span>Ekonomikontroll</span>
+        </div>
+        <span class="probe-label">Första läsprovet</span>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">SEB · Endast läsning</p>
+        <h1 id="page-title">Se vad listan innehåller</h1>
+        <p>Öppna SEB:s betalningslista i den aktiva fliken och läs de inlästa raderna här.</p>
+      </section>
+
+      <div class="actions">
+        <button id="read-button" class="button button-primary" type="button">Läs SEB-listan</button>
+        <button id="clear-button" class="button button-secondary" type="button" disabled>Rensa</button>
+      </div>
+      <p id="read-status" class="read-status" role="status" aria-live="polite" aria-atomic="true">Redo att läsa den aktiva SEB-fliken.</p>
+
+      <section id="results" class="results" aria-labelledby="results-title" hidden>
+        <div class="section-heading">
+          <h2 id="results-title">Det här lästes</h2>
+          <span id="record-count" class="record-count"></span>
+        </div>
+
+        <aside class="coverage" aria-labelledby="coverage-title">
+          <h3 id="coverage-title">Resultatet kan vara ofullständigt</h3>
+          <p>Endast rader som är inlästa i den öppna listan ingår. Fler sidor och dolda rader läses inte.</p>
+          <ul id="coverage-notes" hidden></ul>
+        </aside>
+
+        <p id="date-explanation" class="table-note" hidden>Datumtypen är okänd om inget annat anges under datumet.</p>
+        <div id="records-table-container" class="table-container" tabindex="0" role="region" aria-label="Lästa rader, rulla för att se hela tabellen">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Mottagare</th>
+                <th scope="col">Visat datum</th>
+                <th scope="col" class="amount-column">Belopp</th>
+                <th scope="col">Status hos SEB</th>
+              </tr>
+            </thead>
+            <tbody id="records-body"></tbody>
+          </table>
+        </div>
+        <p id="empty-result" class="empty-result" hidden>Inga läsbara rader hittades i den inlästa delen av listan.</p>
+
+        <section id="totals-section" class="totals-section" aria-labelledby="totals-title" hidden>
+          <h2 id="totals-title">Summor i läsprovet</h2>
+          <p class="section-note">Grupperade efter visat datum och valuta.</p>
+          <ul id="totals-list" class="totals-list"></ul>
+        </section>
+        <p id="totals-note" class="table-note" hidden></p>
+      </section>
+
+      <footer class="privacy-note">
+        <p>Panelen uppdateras inte i detta första läsprov.</p>
+        <p>Läsresultatet finns bara i popupen och försvinner när du stänger den eller väljer Rensa.</p>
+      </footer>
+    </main>
+  </body>
+</html>
