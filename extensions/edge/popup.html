@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Första läsprovet</span>
+        <span class="probe-label">Läsprov 0.1.1</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
@@ -28,6 +28,11 @@
         <button id="clear-button" class="button button-secondary" type="button" disabled>Rensa</button>
       </div>
       <p id="read-status" class="read-status" role="status" aria-live="polite" aria-atomic="true">Redo att läsa den aktiva SEB-fliken.</p>
+      <details id="failure-diagnostics" class="read-status" hidden>
+        <summary>Teknisk lässtatus</summary>
+        <p>Antal i huvuddokumentet. Innehåll i skugg-DOM och inbäddade ramar ingår inte.</p>
+        <ul id="failure-diagnostics-counts"></ul>
+      </details>
 
       <section id="results" class="results" aria-labelledby="results-title" hidden>
         <div class="section-heading">

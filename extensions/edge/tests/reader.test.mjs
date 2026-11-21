@@ -66,6 +66,31 @@ test("semantic ARIA rows retain column labels and bank payment date meaning", ()
   assert.equal(result.observation.records[0].currency, "EUR");
 });
 
+test("Betaldatum heading supplies payment date without detectable action controls", () => {
+  for (const action of ["", "<example-action>Visa</example-action>"]) {
+    const result = probe(`<table><thead><tr><th>Mottagare</th><th>Betaldatum</th><th>Belopp</th><th></th></tr></thead><tbody><tr><td>Påhittad Skogsservice AB</td><td>2032-06-18</td><td>847,29</td><td>${action}</td></tr></tbody></table>`);
+    assert.equal(result.ok, true);
+    assert.equal(result.observation.records.length, 1);
+    assert.equal(result.observation.records[0].displayed_date, "2032-06-18");
+    assert.equal(result.observation.records[0].date_kind, "bank_payment_date");
+    assert.equal(result.observation.records[0].amount_minor, "84729");
+    assert.equal(result.observation.records[0].currency, null);
+    assert.equal(result.observation.records[0].payment_state, "unknown");
+  }
+});
+
+test("THEAD selection cells and sortable button labels keep column positions", () => {
+  const result = probe(`<table><thead><tr><td><input type="checkbox"></td><th><button><span>Mottagare</span></button></th><th><button>Betaldatum</button></th><th><button>Belopp (SEK)</button></th><td></td></tr></thead><tbody><tr><td><input type="checkbox" value="PRIVATE_SELECTION"></td><td>Fiktiv Maskinservice AB<button>PRIVATE_CONTROL_LABEL</button></td><td>2032-07-14</td><td>572,48</td><td><example-action>Visa</example-action></td></tr></tbody></table>`);
+  assert.equal(result.ok, true);
+  const observed = result.observation.records[0];
+  assert.equal(observed.counterparty, "Fiktiv Maskinservice AB");
+  assert.equal(observed.amount_minor, "57248");
+  assert.equal(observed.displayed_date, "2032-07-14");
+  assert.equal(observed.date_kind, "bank_payment_date");
+  assert.equal(observed.currency, "SEK");
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/u);
+});
+
 test("action rows handle wrapped payees, all three actions and Visa-only records", () => {
   const result = probe(`<section>${flex("<div>Fiktiva Fjärden</div><div>Vatten AB</div>", "2027-12-30", "2\u00a0345,67 SEK", "<button>Visa</button><button>Ändra</button><button>Ta bort</button>")}${flex("Demoviken Hyra AB")}</section>`);
   assert.equal(result.ok, true);
@@ -179,7 +204,7 @@ test("rejects other origins, paths and non-https pages without returning URL dat
     ["https://apps.seb.se/cps/payments/other/", "UNSUPPORTED_VIEW"],
   ]) {
     const result = probe(table([row()]), url);
-    assert.deepEqual(result, { ok: false, error, diagnostics: { recognized_rows: 0, rejected_rows: 0 } });
+    assert.deepEqual(result, { ok: false, error });
   }
   assert.equal(probe(table([row()]), page.slice(0, -1)).ok, true);
 });
@@ -189,7 +214,32 @@ test("never succeeds with an empty or unrelated payment page", () => {
     const result = probe(html);
     assert.equal(result.ok, false);
     assert.equal(result.error, "LIST_NOT_RECOGNIZED");
-    assert.deepEqual(Object.keys(result.diagnostics).sort(), ["recognized_rows", "rejected_rows"]);
+    assert.deepEqual(Object.keys(result.diagnostics).sort(), ["action_controls", "cells", "iframes", "open_shadow_roots", "rows", "scan_limited", "schema_version", "tables"]);
+    assert.equal(result.diagnostics.schema_version, "sundby-dom-counts-v1");
+  }
+});
+
+test("failure diagnostics expose only bounded main-document structure counts", () => {
+  const dom = createDocument('<example-container data-value="PRIVATE_ATTRIBUTE"></example-container><iframe title="PRIVATE_FRAME"></iframe><input value="PRIVATE_VALUE"><button>PRIVATE_LABEL</button>', `${page}?session=PRIVATE_QUERY`);
+  try {
+    const host = dom.window.document.querySelector('example-container');
+    host.attachShadow({ mode: 'open' }).innerHTML = table([row('PRIVATE_SHADOW_FIELD')]);
+    const result = JSON.parse(JSON.stringify(dom.window.eval(source)));
+    assert.equal(result.error, "LIST_NOT_RECOGNIZED");
+    assert.deepEqual(result.diagnostics, {
+      schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
+      action_controls: 1, open_shadow_roots: 1, iframes: 1, scan_limited: false,
+    });
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_|session=|https?:/u);
+  } finally { dom.window.close(); }
+});
+
+test("failure structure scan is bounded even when a page has many unrelated nodes", () => {
+  const result = probe('<span></span>'.repeat(10005));
+  assert.equal(result.error, "LIST_NOT_RECOGNIZED");
+  assert.equal(result.diagnostics.scan_limited, true);
+  for (const [name, value] of Object.entries(result.diagnostics)) {
+    if (name !== 'schema_version' && name !== 'scan_limited') assert.ok(Number.isInteger(value) && value >= 0 && value <= 10000);
   }
 });
 

@@ -31,13 +31,12 @@
   let textNodesRead = 0;
   let truncated = false;
   let hasIframes = false;
+  let structure = null;
 
   const normalize = (value) => value.replace(/\s+/gu, " ").trim();
-  const fail = (error) => ({
-    ok: false,
-    error,
-    diagnostics: { recognized_rows: 0, rejected_rows: rejected.size },
-  });
+  const fail = (error) => error === "LIST_NOT_RECOGNIZED" && structure
+    ? { ok: false, error, diagnostics: structure }
+    : { ok: false, error };
   const noteLimit = () => {
     truncated = true;
     warnings.add("TRUNCATED");
@@ -48,6 +47,26 @@
     if (window.location.origin !== "https://apps.seb.se") return fail("UNSUPPORTED_PAGE");
     if (!/^\/cps\/payments\/payment-initiation\/?$/u.test(window.location.pathname)) {
       return fail("UNSUPPORTED_VIEW");
+    }
+
+    // Structure-only diagnostics. Never read names, field text, URLs or
+    // documents inside frames/shadow roots to produce this count summary.
+    // The walk is bounded independently of the financial field reader.
+    structure = {
+      schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
+      action_controls: 0, open_shadow_roots: 0, iframes: 0, scan_limited: false,
+    };
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
+    let walked = 0;
+    for (let node = walker.currentNode; node; node = walker.nextNode()) {
+      if (walked >= 10000) { structure.scan_limited = true; break; }
+      walked += 1;
+      if (node.matches(TABLES)) structure.tables += 1;
+      if (node.matches(ROWS)) structure.rows += 1;
+      if (node.matches(CELLS)) structure.cells += 1;
+      if (node.matches('button,[role="button"],a')) structure.action_controls += 1;
+      if (node.shadowRoot) structure.open_shadow_roots += 1;
+      if (node.tagName === "IFRAME") structure.iframes += 1;
     }
 
     hasIframes = document.querySelector("iframe") !== null;
@@ -113,9 +132,9 @@
       return { text: overflow ? "" : pieces.join(" "), overflow };
     }
 
-    function readField(cell, limit) {
+    function readField(cell, limit, includeControls = false) {
       if (!cell || !isVisible(cell)) return "";
-      const result = readText(cell, limit);
+      const result = readText(cell, limit, includeControls);
       if (result.overflow) warnings.add("FIELD_TOO_LONG");
       return result.text;
     }
@@ -207,7 +226,7 @@
       if (["förfallodatum", "förfallodag", "sista betalningsdag", "due date"].includes(label)) {
         return { field: "date", kind: "invoice_due_date" };
       }
-      if (["betalningsdatum", "betalningsdag", "payment date"].includes(label)) {
+      if (["betaldatum", "betalningsdatum", "betalningsdag", "payment date"].includes(label)) {
         return { field: "date", kind: "bank_payment_date" };
       }
       if (["datum", "date"].includes(label)) return { field: "date", kind: "unknown" };
@@ -290,10 +309,15 @@
         if (!isVisible(row)) continue;
         const cells = cellsForRow(row, layout);
         if (!cells.length || cells.length > 16) continue;
-        const isHeader = cells.every((cell) => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
+        // THEAD may include ordinary TD cells for selection/action columns.
+        // Those empty columns must keep their positions in the field mapping.
+        const isHeader = row.parentElement?.tagName === "THEAD" ||
+          cells.every((cell) => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
         if (isHeader) {
           if (hasSpans(cells)) { mapping = null; warnings.add("AMBIGUOUS_FIELDS"); continue; }
-          const proposed = cells.map((cell) => headerDescriptor(readField(cell, 100)));
+          // Sortable heading labels are often inside buttons. Only headings
+          // include control text; record fields still exclude every control.
+          const proposed = cells.map((cell) => headerDescriptor(readField(cell, 100, true)));
           const names = proposed.filter(Boolean).map((descriptor) => descriptor.field);
           mapping = names.includes("amount") && (names.includes("date") || names.includes("counterparty")) ? proposed : null;
           continue;

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Ekonomikontroll – SEB-läsprov",
   "short_name": "Ekonomikontroll",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Läs den öppna SEB-listan lokalt och granska rader och summor. Första läsprovet inför panelsynk.",
   "permissions": ["activeTab", "scripting"],
   "action": {

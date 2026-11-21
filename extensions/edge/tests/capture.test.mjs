@@ -16,6 +16,11 @@ function sample() {
   } };
 }
 
+function domCounts(overrides = {}) {
+  return { schema_version: "sundby-dom-counts-v1", tables: 0, rows: 12, cells: 48,
+    action_controls: 7, open_shadow_roots: 2, iframes: 1, scan_limited: false, ...overrides };
+}
+
 function browser(url = "https://apps.seb.se/cps/payments/payment-initiation/", result = sample()) {
   const calls = [];
   return { calls, tabs: { query: async (query) => {
@@ -108,6 +113,50 @@ test("reader failures cannot forward raw diagnostic text", () => {
   assert.deepEqual(validateReadResult({ ok: false, error: "LIST_NOT_RECOGNIZED", diagnostics: { html: "private" } }),
     { ok: false, error: "LIST_NOT_RECOGNIZED" });
   assert.deepEqual(validateReadResult({ ok: false, error: "private" }), { ok: false, error: "READ_FAILED" });
+});
+
+test("an unrecognized list can return only copied, bounded structural counts", async () => {
+  const diagnostics = domCounts({ cells: 10000, scan_limited: true });
+  const input = { ok: false, error: "LIST_NOT_RECOGNIZED", diagnostics,
+    raw_html: "<p>synthetic-private</p>", url: "https://example.test/synthetic-private" };
+  const result = validateReadResult(input);
+  assert.deepEqual(result, { ok: false, error: "LIST_NOT_RECOGNIZED", diagnostics });
+  assert.notEqual(result.diagnostics, diagnostics);
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-private/);
+  assert.deepEqual(await captureActiveSebTab(browser(undefined, input)), result);
+  for (const error of ["UNSUPPORTED_PAGE", "UNSUPPORTED_VIEW", "UNSUPPORTED_FRAME", "READ_FAILED",
+    "PERMISSION_DENIED", "NO_ACTIVE_TAB", "INVALID_RESULT", "synthetic-private"]) {
+    assert.deepEqual(validateReadResult({ ok: false, error, diagnostics }),
+      { ok: false, error: error === "synthetic-private" ? "READ_FAILED" : error });
+  }
+});
+
+test("malformed or expanded failure diagnostics are discarded in full", () => {
+  const mutations = [
+    value => { value.html = "<img src=synthetic-private>"; },
+    value => { value.url = "https://example.test/synthetic-private"; },
+    value => { value.schema_version = "<script>synthetic-private</script>"; },
+    value => { value.scan_limited = "https://example.test/synthetic-private"; },
+    value => { delete value.iframes; },
+    value => { value[Symbol("synthetic-private")] = "hidden"; },
+    value => { Object.defineProperty(value, "hidden", { value: "synthetic-private" }); },
+    value => { Object.defineProperty(value, "rows", { get() { throw new Error("must not read accessors"); } }); },
+  ];
+  for (const field of ["tables", "rows", "cells", "action_controls", "open_shadow_roots", "iframes"]) {
+    for (const invalid of [-1, 10001, 1.5, NaN, Infinity, "12", null, true,
+      "<img src=synthetic-private>", "https://example.test/synthetic-private"]) {
+      mutations.push(value => { value[field] = invalid; });
+    }
+  }
+  const invalidValues = [null, undefined, [], "synthetic-private", ...mutations.map(mutate => {
+    const value = domCounts();
+    mutate(value);
+    return value;
+  })];
+  for (const diagnostics of invalidValues) {
+    assert.deepEqual(validateReadResult({ ok: false, error: "LIST_NOT_RECOGNIZED", diagnostics }),
+      { ok: false, error: "LIST_NOT_RECOGNIZED" });
+  }
 });
 
 test("manifest keeps transient action permissions and disables popup network", async () => {

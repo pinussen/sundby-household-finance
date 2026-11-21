@@ -36,6 +36,13 @@ function observation(records = [record()], overrides = {}) {
   };
 }
 
+function unreadableList(overrides = {}) {
+  return { ok: false, error: 'LIST_NOT_RECOGNIZED', diagnostics: {
+    schema_version: 'sundby-dom-counts-v1', tables: 0, rows: 12, cells: 48,
+    action_controls: 7, open_shadow_roots: 2, iframes: 1, scan_limited: false, ...overrides,
+  } };
+}
+
 function setup(t, capture = async () => ({ ok: true, observation: observation() })) {
   const dom = new JSDOM(markup, { url: 'https://synthetic-popup.invalid/' });
   const popup = createPopup({ document: dom.window.document, capture });
@@ -83,6 +90,8 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
+  assert.equal(document.querySelector('.probe-label').textContent, 'Läsprov 0.1.1');
+  assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Panelen uppdateras inte/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
   await popup.read();
@@ -225,4 +234,96 @@ test('a malformed result is not displayed or summarized', async t => {
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('totals-list').textContent, '');
   assert.match(document.getElementById('read-status').textContent, /kunde inte verifieras/);
+});
+
+test('unrecognized-list details begin collapsed and display only fixed labels and counts', async t => {
+  const { document, popup } = setup(t, async () => unreadableList());
+  await popup.read();
+  const details = document.getElementById('failure-diagnostics');
+  assert.equal(details.hidden, false);
+  assert.equal(details.open, false);
+  assert.equal(details.querySelector('summary').textContent, 'Teknisk lässtatus');
+  assert.equal(document.getElementById('read-status').nextElementSibling, details);
+  assert.deepEqual([...details.querySelectorAll('li')].map(item => item.textContent), [
+    'Tabeller: 0', 'Rader: 12', 'Celler: 48', 'Åtgärdskontroller: 7',
+    'Öppna skugg-DOM-rötter: 2', 'Inbäddade ramar: 1', 'Räknegräns nådd: Nej',
+  ]);
+  assert.match(details.textContent, /huvuddokumentet/);
+  assert.match(details.textContent, /skugg-DOM och inbäddade ramar ingår inte/);
+  assert.equal(document.getElementById('clear-button').disabled, false);
+  assert.equal(document.getElementById('results').hidden, true);
+});
+
+test('unexpected diagnostic text and URLs cannot enter the popup', async t => {
+  const privateText = '<img src="https://example.test/synthetic-private" onerror="synthetic-private()">';
+  const inputs = [
+    unreadableList({ html: privateText }),
+    unreadableList({ url: 'https://example.test/synthetic-private' }),
+    unreadableList({ rows: privateText }),
+    unreadableList({ scan_limited: privateText }),
+    { ...unreadableList(), error: 'READ_FAILED' },
+  ];
+  for (const input of inputs) {
+    await t.test('discarded diagnostic', async t => {
+      const { document, popup } = setup(t, async () => input);
+      await popup.read();
+      assert.equal(document.getElementById('failure-diagnostics').hidden, true);
+      assert.equal(document.getElementById('failure-diagnostics-counts').textContent, '');
+      assert.doesNotMatch(document.body.innerHTML, /synthetic-private/);
+      assert.equal(document.getElementById('failure-diagnostics').querySelector('img'), null);
+    });
+  }
+});
+
+test('failure diagnostics disappear immediately on another read, success, clear, and destroy', async t => {
+  let nextResult = unreadableList({ scan_limited: true });
+  const { document, popup } = setup(t, async () => nextResult);
+  const details = document.getElementById('failure-diagnostics');
+  const counts = document.getElementById('failure-diagnostics-counts');
+  const assertEmpty = () => {
+    assert.equal(details.hidden, true);
+    assert.equal(details.open, false);
+    assert.equal(counts.textContent, '');
+  };
+  await popup.read();
+  assert.match(counts.textContent, /Räknegräns nådd: Ja/);
+  details.open = true;
+  let finishCapture;
+  nextResult = new Promise(resolve => { finishCapture = resolve; });
+  const pending = popup.read();
+  assertEmpty();
+  finishCapture({ ok: true, observation: observation() });
+  await pending;
+  assertEmpty();
+  assert.equal(document.getElementById('results').hidden, false);
+
+  nextResult = unreadableList();
+  await popup.read();
+  details.open = true;
+  document.getElementById('clear-button').click();
+  assertEmpty();
+  assert.equal(document.getElementById('clear-button').disabled, true);
+  assert.equal(document.getElementById('read-status').classList.contains('is-error'), false);
+
+  await popup.read();
+  details.open = true;
+  popup.destroy();
+  assertEmpty();
+  assert.equal(document.getElementById('clear-button').disabled, true);
+});
+
+test('clearing or destroying a pending read prevents late failure diagnostics', async t => {
+  for (const action of ['clear', 'destroy']) {
+    await t.test(action, async t => {
+      let finishCapture;
+      const { document, popup } = setup(t, () => new Promise(resolve => { finishCapture = resolve; }));
+      const pending = popup.read();
+      popup[action]();
+      finishCapture(unreadableList());
+      await pending;
+      assert.equal(document.getElementById('failure-diagnostics').hidden, true);
+      assert.equal(document.getElementById('failure-diagnostics-counts').textContent, '');
+      assert.equal(document.getElementById('clear-button').disabled, true);
+    });
+  }
 });

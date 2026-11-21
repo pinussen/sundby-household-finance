@@ -9,6 +9,7 @@ const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
 const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"]);
 const LAYOUTS = new Set(["table", "roles", "action_rows", "mixed"]);
 const MAX_AMOUNT = 9223372036854775807n;
+const FAILURE_COUNT_FIELDS = ["tables", "rows", "cells", "action_controls", "open_shadow_roots", "iframes"];
 
 function keysAre(value, names) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -43,12 +44,34 @@ function validDiagnostics(value) {
     && typeof value.has_iframes === "boolean" && typeof value.truncated === "boolean";
 }
 
+function failureDiagnostics(value) {
+  const names = ["schema_version", ...FAILURE_COUNT_FIELDS, "scan_limited"];
+  if (!keysAre(value, names) || Reflect.ownKeys(value).length !== names.length) return null;
+  // Copy data properties only. No page-provided strings, accessors, or extra
+  // properties may accompany these bounded structural counts into the popup.
+  const clean = {};
+  for (const name of names) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, name);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) return null;
+    clean[name] = descriptor.value;
+  }
+  if (clean.schema_version !== "sundby-dom-counts-v1" || typeof clean.scan_limited !== "boolean"
+    || !FAILURE_COUNT_FIELDS.every(name => Number.isInteger(clean[name])
+      && clean[name] >= 0 && clean[name] <= 10000)) return null;
+  return clean;
+}
+
 // The reader returns only the narrow probe schema. Reject accidental expansion
 // (for example a diagnostic containing HTML or a tab URL) at the UI boundary.
 export function validateReadResult(result) {
   const invalid = { ok: false, error: "INVALID_RESULT" };
   if (result?.ok === false) {
-    return { ok: false, error: ERRORS.has(result.error) ? result.error : "READ_FAILED" };
+    const failure = { ok: false, error: ERRORS.has(result.error) ? result.error : "READ_FAILED" };
+    if (failure.error === "LIST_NOT_RECOGNIZED") {
+      const diagnostics = failureDiagnostics(result.diagnostics);
+      if (diagnostics) failure.diagnostics = diagnostics;
+    }
+    return failure;
   }
   if (!keysAre(result, ["ok", "observation"]) || result.ok !== true) return invalid;
   const value = result.observation;

@@ -122,12 +122,14 @@ function coverageNotes(observation) {
 export function createPopup({ document, capture = captureActiveSebTab }) {
   const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
-    'empty-result', 'totals-section', 'totals-list', 'totals-note'];
+    'empty-result', 'totals-section', 'totals-list', 'totals-note',
+    'failure-diagnostics', 'failure-diagnostics-counts'];
   const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (Object.values(ui).some(node => !node)) throw new Error('POPUP_MARKUP_MISSING');
 
   let reading = false;
   let generation = 0;
+  let hasFailure = false;
 
   function setBusy(busy) {
     reading = busy;
@@ -135,15 +137,21 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
     ui['read-button'].classList.toggle('is-loading', busy);
     ui['read-button'].setAttribute('aria-busy', String(busy));
     ui['read-button'].textContent = busy ? 'Läser listan…' : 'Läs SEB-listan';
-    ui['clear-button'].disabled = busy || ui.results.hidden;
+    ui['clear-button'].disabled = busy || (ui.results.hidden && !hasFailure);
   }
 
   function setStatus(message, isError = false) {
+    hasFailure = isError;
     ui['read-status'].textContent = message;
     ui['read-status'].classList.toggle('is-error', isError);
+    ui['clear-button'].disabled = reading || (ui.results.hidden && !hasFailure);
   }
 
   function emptyResults() {
+    hasFailure = false;
+    ui['failure-diagnostics'].hidden = true;
+    ui['failure-diagnostics'].open = false;
+    ui['failure-diagnostics-counts'].replaceChildren();
     ui.results.hidden = true;
     ui['record-count'].textContent = '';
     ui['records-body'].replaceChildren();
@@ -155,6 +163,22 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
     ui['totals-note'].textContent = '';
     ui['totals-note'].hidden = true;
     ui['empty-result'].hidden = true;
+  }
+
+  function showFailureDiagnostics(diagnostics) {
+    const counts = [
+      ['Tabeller', diagnostics.tables],
+      ['Rader', diagnostics.rows],
+      ['Celler', diagnostics.cells],
+      ['Åtgärdskontroller', diagnostics.action_controls],
+      ['Öppna skugg-DOM-rötter', diagnostics.open_shadow_roots],
+      ['Inbäddade ramar', diagnostics.iframes],
+    ];
+    ui['failure-diagnostics-counts'].replaceChildren(
+      ...counts.map(([label, count]) => element(document, 'li', '', `${label}: ${count}`)),
+      element(document, 'li', '', `Räknegräns nådd: ${diagnostics.scan_limited ? 'Ja' : 'Nej'}`),
+    );
+    ui['failure-diagnostics'].hidden = false;
   }
 
   function clear() {
@@ -219,6 +243,9 @@ export function createPopup({ document, capture = captureActiveSebTab }) {
       const message = Object.hasOwn(ERROR_MESSAGES, result?.error)
         ? ERROR_MESSAGES[result.error] : ERROR_MESSAGES.READ_FAILED;
       setStatus(message, true);
+      if (result?.error === 'LIST_NOT_RECOGNIZED' && result.diagnostics) {
+        showFailureDiagnostics(result.diagnostics);
+      }
       return;
     }
     try {
