@@ -1,27 +1,64 @@
-# Secrets and local configuration
+# Installation configuration and credentials stay outside the code checkout.
 .env
 .env.*
 !.env.example
+*.local.toml
+*.local.yaml
+*.local.yml
+*.local.json
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx
 
-# Databases and backups
+# Runtime data; these are defence against accidents, not intended storage paths.
+data/
+private-data/
+runtime/
+instance/
+local/
+imports/
+exports/
+invoices/
+attachments/
+backups/
+logs/
+
+# Databases, their sidecars, backups and logs.
 *.db
+*.db-*
 *.sqlite
+*.sqlite-*
 *.sqlite3
-*.db-journal
-*.sqlite-journal
+*.sqlite3-*
 *.bak
 *.backup
-backups/
+*.dump
+*.log
+*.log.*
 
-# Private/imported financial data
-private-data/
-data/private/
-invoices/
+# Real document exports and browser diagnostics never belong in Git.
 *.pdf
 *.csv
+*.har
+captures/
+screenshots/
+browser-profile/
+playwright/.auth/
+storageState.json
+storage-state.json
+test-results/
+playwright-report/
 
-# Python
+# Development caches.
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+node_modules/
+.pytest_cache/
+.mypy_cache/
+
+# Source-controlled JSON schemas and wholly synthetic fixtures are allowed.
+# Never move a real export into tests/fixtures to work around these rules.

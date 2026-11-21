@@ -66,4 +66,10 @@ Förväntat: referensen behåller nollor, giltigt belopp normaliseras till 30005
 
 ## Verifieringsordning när implementation beställs
 
+### Tillagt i v0.3: gränsen mot Git
+
+Använd helt syntetiska uppgifter för att prova en installation med privat datakatalog utanför checkouten. Gör import, felaktig import och backup. Förväntat: databasen, temporära filer, loggar och backup skrivs bara till de valda externa katalogerna; kodcheckoutens innehåll ändras inte. Loggar och felmeddelanden återger inte testpostens kontonummer, referens eller payload. Försök därefter ange data-/logg-/backupkatalog inne i checkouten, även via symbolisk länk: start/import ska nekas med ett neutralt fel. Detta är ett kommande implementationstest, inte redan verifierat beteende.
+
+Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
+
 Prova först prognos- och importfallen med syntetiska fixtures. Därefter jämförs en faktisk användarinitierad avläsning visuellt med originalet utan att ändra något i banken. Ett lyckat syntetiskt test får inte räknas som verifierat SEB-stöd. Acceptansstatus och eventuella blockerare hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

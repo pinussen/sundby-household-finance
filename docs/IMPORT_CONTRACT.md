@@ -1,10 +1,10 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.1, 2026-11-21. **Specifikation, inte implementerad integration.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API.
+Version 0.2, 2026-11-21. **Specifikation, inte implementerad integration.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API.
 
 ## 1. Beslut för första provet
 
-Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs.
+Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs. Verklig export sparas utanför Git och molnsynkade mappar, förs till VM:ens privata importkatalog och rensas från klienten efter verifierad import enligt lokal rutin. Se [PRIVACY.md](PRIVACY.md).
 
 Chrome/Chromium är ett möjligt första testmål; faktisk desktopwebbläsare behöver fastställas. `activeTab` ger tillfällig åtkomst efter en användarhandling och kan kombineras med `scripting`. Ett isolerat content script kan läsa DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts).
 
@@ -76,7 +76,7 @@ En batch kan innehålla flera samlingar, men **varje vy har egen observationstid
 }
 ```
 
-Avsändare, alias, etiketter, ID och siffror är uppdiktade. Detaljer om riktiga bank-ID:n fastställs vid observation, inte från exemplet. Importör och hushåll hämtas från panelens autentisering; `source_user_alias` är källinformation och ger inga behörigheter.
+Avsändare, alias, etiketter, ID och siffror är uppdiktade. Detaljer om riktiga bank-ID:n fastställs vid observation, inte från exemplet. Importör och hushåll hämtas från panelens autentisering; `source_user_alias` är källinformation och ger inga behörigheter. Verkliga alias och kopplingen till kontonummer lagras enbart lokalt i VM:en. Publika demo-ID:n får inte härledas från verkliga kontonummer, deras sista siffror eller osaltade hashvärden.
 
 ## 3. Regler per posttyp
 

@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.2**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
+Designversion **0.3**, 2026-11-21. Status: analyserat och specificerat; inte implementerat.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -9,6 +9,8 @@ En privat, självhostad webbpanel där två hushållsmedlemmar med egna inloggni
 Vardagsfrågorna är: Vilka räkningar finns? Vilka väntar på godkännande? Vilka har signerats? Vad väntas dras automatiskt? Hur mycket finns kvar ett visst datum och när behöver kontot fyllas på?
 
 Den gemensamma överblicken är skild från personlig bankbehörighet. En delad panel ger ingen åtkomst till den andres bankinloggning och kan inte fortsätta hämta personliga fakturor om ingen längre har behörig åtkomst till dem. Lösningen ersätter därför inte hushållets separata kontinuitetsplan.
+
+**Fast krav från v0.3:** källkoden ska kunna publiceras senare. Alla verkliga hushålls- och installationsuppgifter hanteras i VM:en utanför Git-checkouten. Endast helt syntetiska exempel får finnas i repot. Se [PRIVACY.md](PRIVACY.md) för dataplacering, kontoidentifiering och kvarvarande historikfynd.
 
 ## 2. Leveranskontrakt och projektstatus
 
@@ -30,6 +32,8 @@ För en användbar första panel krävs följande observerbara resultat:
 4. Daglig prognos för 30/60/90 dagar inkluderar både kända kostnader och tydligt märkta uppskattningar; varningen anger belopp och tid för påfyllning.
 5. Saknade autogirobelopp, gamla saldon och ofullständiga importer syns som brister, inte som nollkostnad eller grönt besked.
 6. [Acceptansfallen](ACCEPTANCE.md) passerar, och import/gränssnitt skickar inga betalningar till banken.
+
+Kriterierna omfattar från v0.3 även separationen mellan kod och driftdata: verkliga importer får inte skriva till repot, och loggar/fel får inte återge privat innehåll. Det ska verifieras i implementationen före användning med verkliga data.
 
 Samtliga implementationskriterier är **ej testade**. Ett verifierat bankgränssnitt är en förutsättning för bankadaptern, men behöver inte blockera en prototyp med syntetiska data och manuell import.
 
@@ -151,7 +155,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 - Två personliga panelkonton. Befintlig lokal SSO används om den finns och passar; annars lokal autentisering. TLS och LAN/VPN-åtkomst. Rättigheter kontrolleras på servern, inte från importens påstådda hushålls-ID.
 - Läs-API: `/api/overview`, `/api/invoices`, `/api/events`, `/api/forecast?days=30`. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken.
 - Browserdelen läser bara tillåtna synliga fält efter användarens egen inloggning. Första transporten är en granskad JSON-fil; direkt lokal synk följer efter ett lyckat prov. Se [importarkitekturen](IMPORT_CONTRACT.md).
-- Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Importfiler kan innehålla ekonomiska personuppgifter och hanteras därför lokalt, utanför Git och vanliga debugloggar.
+- Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Kontomappning och driftdata placeras i privata absoluta VM-sökvägar utanför kodträdet, enligt [PRIVACY.md](PRIVACY.md). Importer och loggar får inte hamna i checkouten; maskering gör inte verkliga underlag lämpliga för Git.
 - Krypterad backup, dokumenterad återläsning och minimala filrättigheter före användning med verkliga data. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
 
 ## 9. Etapper och nästa beslut
@@ -166,7 +170,14 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Närmaste praktiska steg: observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Samla bara fältnamn, status och maskerade exempel. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+Närmaste praktiska steg: observera **en befintlig ny e-faktura och en redan signerad framtida betalning** i SEB:s desktopwebb. Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, även maskerade, stannar lokalt. Välj därefter exakt parser och kontoavgränsning. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.3
+
+- Låst fysisk separation mellan kodcheckout och installationens privata data/konfiguration/loggar/backup.
+- Förbjudit verkliga underlag i Git även när de är maskerade; exempel och fixtures ska vara helt syntetiska.
+- Lagt till repoanvisningar, utökad ignorefil och acceptansfall för datagränsen.
+- Dokumenterat personliga e-postmetadata i tidigare commits som ett öppet hinder inför framtida publicering. Repot är fortsatt privat.
 
 ## 10. Ändrat sedan v0.1
 

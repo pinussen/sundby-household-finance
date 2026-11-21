@@ -43,7 +43,7 @@ Varken privatkunders strukturerade fakturaexport, fullständig lista över framt
 
 Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betalning**. Notera rubriker och synliga fält, vilket konto som visas, statusetiketten och om datum uttryckligen betyder förfallodag eller betalningsdag. Detta förändrar inget i banken.
 
-Använd maskerade exempel för teknisk dokumentation. Kontonummer, personnummer, verklig OCR och sessionslänkar behöver inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från observerad struktur.
+Dokumentera fältnamn och allmän struktur med helt syntetiska exempelvärden. Verkliga skärmbilder och exporter stannar lokalt även när de maskeras; de får inte användas som fixtures eller skickas till GitHub/externa kodassistenter. Kontonummer, personnummer, verklig OCR och sessionslänkar ska inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från den allmänna strukturen enligt [PRIVACY.md](PRIVACY.md).
 
 Efter denna observation kan parsern avgränsas. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
 
