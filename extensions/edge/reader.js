@@ -6,13 +6,18 @@
   const MAX_LAYOUTS = 25;
   const MAX_SCANNED_ROWS = 1000;
   const MAX_ACTIONS = 1200;
+  const MAX_ACTION_ANCESTORS = 12;
   const MAX_ROW_NODES = 250;
   const MAX_TEXT_NODES = 40000;
   const MAX_ROW_TEXT = 1200;
+  const MAX_TREE_ELEMENTS = 10000;
+  const MAX_TREE_NODES = 40000;
+  const MAX_TREE_DEPTH = 256;
   const MAX_MINOR = 9223372036854775807n;
   const TABLES = 'table,[role="table"],[role="grid"],[role="treegrid"]';
   const ROWS = 'tr,[role="row"]';
   const CELLS = 'th,td,[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]';
+  const ACTIONS = 'button,[role="button"],a';
   const SUPPORTED_CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
   const IGNORED_TAGS = new Set([
     "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "INPUT", "TEXTAREA", "SELECT", "OPTION",
@@ -49,34 +54,125 @@
       return fail("UNSUPPORTED_VIEW");
     }
 
-    // Structure-only diagnostics. Never read names, field text, URLs or
-    // documents inside frames/shadow roots to produce this count summary.
-    // The walk is bounded independently of the financial field reader.
+    // Build one bounded composed-tree index, without reading field text, URLs,
+    // frame documents or closed roots. Every later lookup uses the same tree.
+    // A host with an open root exposes that root's children, not its unused
+    // light children. Keep slots in the tree so their visibility still applies.
     structure = {
       schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
       action_controls: 0, open_shadow_roots: 0, iframes: 0, scan_limited: false,
     };
-    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
-    let walked = 0;
-    for (let node = walker.currentNode; node; node = walker.nextNode()) {
-      if (walked >= 10000) { structure.scan_limited = true; break; }
-      walked += 1;
-      if (node.matches(TABLES)) structure.tables += 1;
-      if (node.matches(ROWS)) structure.rows += 1;
-      if (node.matches(CELLS)) structure.cells += 1;
-      if (node.matches('button,[role="button"],a')) structure.action_controls += 1;
-      if (node.shadowRoot) structure.open_shadow_roots += 1;
-      if (node.tagName === "IFRAME") structure.iframes += 1;
+    const tree = new WeakMap();
+    const elements = [];
+    let visitedNodes = 0;
+    let discoverySteps = 0;
+    const noteTreeLimit = () => {
+      structure.scan_limited = true;
+      noteLimit();
+    };
+
+    function indexNode(node, parent, depth) {
+      const entry = {
+        parent, children: [], order: visitedNodes, end: 0,
+        elementIndex: elements.length, elementEnd: 0, complete: true,
+      };
+      visitedNodes += 1;
+      tree.set(node, entry);
+      if (parent) tree.get(parent).children.push(node);
+      let children = [];
+      if (node.nodeType === 1) {
+        elements.push(node);
+        if (node.matches(TABLES)) structure.tables += 1;
+        if (node.matches(ROWS)) structure.rows += 1;
+        if (node.matches(CELLS)) structure.cells += 1;
+        if (node.matches(ACTIONS)) structure.action_controls += 1;
+        if (node.tagName === "IFRAME") structure.iframes += 1;
+        const shadow = node.shadowRoot;
+        if (shadow) structure.open_shadow_roots += 1;
+        if (!IGNORED_TAGS.has(node.tagName)) {
+          if (shadow) children = shadow.childNodes;
+          else if (node.tagName === "SLOT") {
+            // Do not flatten nested slots: doing so would lose their hidden,
+            // inert and aria-hidden ancestry. An assigned empty text node
+            // also suppresses fallback content, just as it does in the page.
+            const assigned = node.assignedNodes();
+            children = assigned.length ? assigned : node.childNodes;
+          } else children = node.childNodes;
+        }
+      }
+      if (depth >= MAX_TREE_DEPTH && children.length) {
+        entry.complete = false;
+        children = [];
+        noteTreeLimit();
+      }
+      return { node, entry, children, next: 0, depth };
     }
 
-    hasIframes = document.querySelector("iframe") !== null;
+    const stack = [];
+    if (document.documentElement) {
+      discoverySteps += 1;
+      stack.push(indexNode(document.documentElement, null, 0));
+    }
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.next < frame.children.length) {
+        const child = frame.children[frame.next];
+        if (discoverySteps >= MAX_TREE_NODES ||
+            (child.nodeType === 1 && !tree.has(child) && elements.length >= MAX_TREE_ELEMENTS)) {
+          noteTreeLimit();
+          // A partially indexed amount/date/payee must never become a valid
+          // prefix. Finished sibling rows remain usable; open subtrees do not.
+          for (const unfinished of stack) {
+            unfinished.entry.complete = false;
+            unfinished.next = unfinished.children.length;
+          }
+          continue;
+        }
+        frame.next += 1;
+        discoverySteps += 1;
+        // A node assigned through a slot is indexed once by identity; equal
+        // financial values in distinct sibling rows remain distinct records.
+        if (!tree.has(child)) stack.push(indexNode(child, frame.node, frame.depth + 1));
+      } else {
+        frame.entry.end = visitedNodes;
+        frame.entry.elementEnd = elements.length;
+        stack.pop();
+        if (!frame.entry.complete && stack.length) stack[stack.length - 1].entry.complete = false;
+      }
+    }
+
+    const parentOf = (node) => tree.get(node)?.parent || null;
+    const childrenOf = (node) => tree.get(node)?.children || [];
+    const isComplete = (node) => tree.get(node)?.complete === true;
+    function closestInTree(node, selector) {
+      for (let current = node; current; current = parentOf(current)) {
+        if (current.nodeType === 1 && current.matches(selector)) return current;
+      }
+      return null;
+    }
+    function containsInTree(parent, child) {
+      const outer = tree.get(parent);
+      const inner = tree.get(child);
+      return Boolean(outer && inner && inner.order >= outer.order && inner.order < outer.end);
+    }
+    function descendantsMatching(node, selector) {
+      const entry = tree.get(node);
+      const found = [];
+      if (!entry) return found;
+      for (let index = entry.elementIndex + 1; index < entry.elementEnd; index += 1) {
+        if (elements[index].matches(selector)) found.push(elements[index]);
+      }
+      return found;
+    }
+
+    hasIframes = structure.iframes > 0;
     if (hasIframes) warnings.add("IFRAMES_IGNORED");
 
     // Visibility is structural/style based, so loaded rows outside the viewport still count.
     function isVisible(element) {
       if (!element || element.nodeType !== 1) return true;
       if (visibility.has(element)) return visibility.get(element);
-      const parent = element.parentElement;
+      const parent = parentOf(element);
       let visible = !element.hidden &&
         element.getAttribute("aria-hidden")?.trim().toLowerCase() !== "true" &&
         !element.hasAttribute("inert") && (!parent || isVisible(parent));
@@ -107,6 +203,11 @@
       let overflow = false;
       function visit(node) {
         if (overflow) return;
+        if (!isComplete(node)) {
+          overflow = true;
+          noteLimit();
+          return;
+        }
         count += 1;
         textNodesRead += 1;
         if (count > MAX_ROW_NODES || textNodesRead > MAX_TEXT_NODES) {
@@ -126,7 +227,7 @@
         if (node.nodeType !== 1 || IGNORED_TAGS.has(node.tagName) || !isVisible(node)) return;
         if (!includeControls && isControl(node)) return;
         if (node !== root && (node.matches(TABLES) || node.matches(ROWS))) return;
-        for (const child of node.childNodes) visit(child);
+        for (const child of childrenOf(node)) visit(child);
       }
       visit(root);
       return { text: overflow ? "" : pieces.join(" "), overflow };
@@ -236,8 +337,8 @@
     }
 
     function cellsForRow(row, layout) {
-      return [...row.querySelectorAll(CELLS)].filter((cell) =>
-        cell.closest(ROWS) === row && cell.closest(TABLES) === layout);
+      return descendantsMatching(row, CELLS).filter((cell) =>
+        closestInTree(cell, ROWS) === row && closestInTree(cell, TABLES) === layout);
     }
 
     function hasSpans(cells) {
@@ -251,7 +352,7 @@
     function actionsIn(element) {
       const found = [];
       for (const [action, label] of actionLabels) {
-        if (element.contains(action)) found.push({ action, label });
+        if (containsInTree(element, action)) found.push({ action, label });
       }
       return found;
     }
@@ -277,7 +378,7 @@
     }
 
     function addCandidate(node, value, layout) {
-      if ([...candidateNodes].some((existing) => existing.contains(node) || node.contains(existing))) return;
+      if ([...candidateNodes].some((existing) => containsInTree(existing, node) || containsInTree(node, existing))) return;
       candidateNodes.add(node);
       candidates.push({ node, value, layout });
       if (candidates.length > MAX_ROWS) noteLimit();
@@ -285,10 +386,13 @@
 
     // Read visible action labels only. Link destinations and accessibility labels are never read.
     let actionCount = 0;
-    for (const element of document.querySelectorAll('button,[role="button"],a')) {
+    for (const element of elements.filter((node) => node.matches(ACTIONS))) {
       actionCount += 1;
       if (actionCount > MAX_ACTIONS) { noteLimit(); break; }
       if (!isVisible(element)) continue;
+      // A role=button host and its internal button represent one overlapping
+      // control. Distinct sibling controls still count separately below.
+      if ([...actionLabels.keys()].some((action) => containsInTree(action, element))) continue;
       const label = readText(element, 24, true);
       if (label.overflow) continue;
       const normalized = label.text.toLowerCase();
@@ -297,21 +401,23 @@
 
     let layoutCount = 0;
     let scannedRows = 0;
-    for (const layout of document.querySelectorAll(TABLES)) {
+    for (const layout of elements.filter((node) => node.matches(TABLES))) {
       layoutCount += 1;
       if (layoutCount > MAX_LAYOUTS || candidates.length > MAX_ROWS) { noteLimit(); break; }
       if (!isVisible(layout)) continue;
-      const rows = [...layout.querySelectorAll(ROWS)].filter((row) => row.closest(TABLES) === layout);
+      const rows = descendantsMatching(layout, ROWS).filter((row) => closestInTree(row, TABLES) === layout);
       let mapping = null;
       for (const row of rows) {
         scannedRows += 1;
         if (scannedRows > MAX_SCANNED_ROWS || candidates.length > MAX_ROWS) { noteLimit(); break; }
         if (!isVisible(row)) continue;
+        if (!isComplete(row)) { mapping = null; rejected.add(row); continue; }
         const cells = cellsForRow(row, layout);
         if (!cells.length || cells.length > 16) continue;
         // THEAD may include ordinary TD cells for selection/action columns.
         // Those empty columns must keep their positions in the field mapping.
-        const isHeader = row.parentElement?.tagName === "THEAD" ||
+        const headerGroup = closestInTree(parentOf(row), "thead");
+        const isHeader = (headerGroup !== null && containsInTree(layout, headerGroup)) ||
           cells.every((cell) => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
         if (isHeader) {
           if (hasSpans(cells)) { mapping = null; warnings.add("AMBIGUOUS_FIELDS"); continue; }
@@ -403,10 +509,10 @@
           parts.push(value.text);
           return;
         }
-        if (depth >= 5 || !node.children.length) parts.push(...splitFlatText(value.text));
-        else for (const child of node.childNodes) visit(child, depth + 1);
+        if (depth >= 5 || !childrenOf(node).some((child) => child.nodeType === 1)) parts.push(...splitFlatText(value.text));
+        else for (const child of childrenOf(node)) visit(child, depth + 1);
       }
-      for (const child of root.childNodes) visit(child, 0);
+      for (const child of childrenOf(root)) visit(child, 0);
       return tooLong ? null : parts;
     }
 
@@ -437,18 +543,20 @@
 
     for (const [action] of actionLabels) {
       if (candidates.length > MAX_ROWS) { noteLimit(); break; }
-      if ([...candidateNodes].some((node) => node.contains(action))) continue;
-      const semanticRow = action.closest(ROWS);
+      if ([...candidateNodes].some((node) => containsInTree(node, action))) continue;
+      const semanticRow = closestInTree(action, ROWS);
       if (semanticRow && semanticRows.has(semanticRow)) continue;
-      let ancestor = action.parentElement;
+      let ancestor = parentOf(action);
       let rejectionNode = ancestor || action;
-      for (let depth = 0; ancestor && depth < 6; depth += 1, ancestor = ancestor.parentElement) {
+      // Components and slots add real composed ancestors between an action
+      // and its row. Keep this search finite while allowing those wrappers.
+      for (let depth = 0; ancestor && depth < MAX_ACTION_ANCESTORS; depth += 1, ancestor = parentOf(ancestor)) {
         if (FORBIDDEN_ANCESTORS.has(ancestor.tagName) || ancestor.matches(TABLES)) break;
-        if ([...candidateNodes].some((node) => ancestor.contains(node) || node.contains(ancestor))) break;
+        if ([...candidateNodes].some((node) => containsInTree(ancestor, node) || containsInTree(node, ancestor))) break;
         const group = actionsIn(ancestor);
         const labels = group.map((item) => item.label);
         if (labels.length > 3 || new Set(labels).size !== labels.length) break;
-        const nestedRows = [...ancestor.querySelectorAll(ROWS)].filter(isVisible);
+        const nestedRows = descendantsMatching(ancestor, ROWS).filter(isVisible);
         if (nestedRows.length) break;
         const attempt = parseFallback(ancestor);
         rejectionNode = ancestor;
@@ -458,15 +566,12 @@
         }
         if (attempt.reject || ancestor.matches(ROWS)) break;
       }
-      if (![...candidateNodes].some((node) => node.contains(action))) rejected.add(rejectionNode);
+      if (![...candidateNodes].some((node) => containsInTree(node, action))) rejected.add(rejectionNode);
     }
 
     if (rejected.size) warnings.add("ROWS_REJECTED");
     if (!candidates.length) return fail("LIST_NOT_RECOGNIZED");
-    candidates.sort((a, b) => {
-      const position = a.node.compareDocumentPosition(b.node);
-      return position & 4 ? -1 : position & 2 ? 1 : 0;
-    });
+    candidates.sort((a, b) => tree.get(a.node).order - tree.get(b.node).order);
     const selected = candidates.slice(0, MAX_ROWS);
     const records = selected.map((item, index) => ({ ...item.value, row_index: index + 1 }));
     const layouts = new Set(selected.map((item) => item.layout));

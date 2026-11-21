@@ -1,6 +1,6 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.8, 2026-11-21, för panelpaket 0.4.1 och Edge-läsprov 0.1.1. **Strukturerad JSON-import och lokal bildimport är implementerade. Användaren har bekräftat SEB-bildavläsningen efter rättningen. Edge-tillägget är ett separat första DOM-läsprov utan panelöverföring.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.8, 2026-11-21, för panelpaket 0.4.1 och Edge-läsprov 0.1.2. **Strukturerad JSON-import och lokal bildimport är implementerade. Användaren har bekräftat SEB-bildavläsningen efter rättningen. Edge-tillägget är ett separat första DOM-läsprov utan panelöverföring.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
@@ -30,9 +30,9 @@ Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldr
 
 ### Alternativ avläsning i desktopwebben
 
-Det första användarstartade [Edge-tillägget 0.1.1](EDGE_EXTENSION.md) läser en bestämd öppen SEB-vy efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor i popupen. Det exporterar inga filer och uppdaterar inte panelen. Det interna läsprovsformatet `sundby-seb-read-v1` är skilt från importformatet nedan, eftersom identitet, kontomappning och flera fälts betydelse ännu inte är verifierade.
+Det första användarstartade [Edge-tillägget 0.1.2](EDGE_EXTENSION.md) läser en bestämd öppen SEB-vy efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor i popupen. Det exporterar inga filer och uppdaterar inte panelen. Det interna läsprovsformatet `sundby-seb-read-v1` är skilt från importformatet nedan, eftersom identitet, kontomappning och flera fälts betydelse ännu inte är verifierade.
 
-Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Installation och popup har bekräftats i användarens Edge, medan lyckad avläsning av bankens verkliga DOM fortfarande behöver bekräftas.
+Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM, inklusive öppna skugg-DOM-rötter och deras tilldelade slot-innehåll. Inbäddade ramars dokument och stängda skugg-DOM-rötter läses inte. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Installation och popup har bekräftats i användarens Edge, medan lyckad avläsning av bankens verkliga DOM fortfarande behöver bekräftas.
 
 Det finns ingen garanti om enbart läsning i dessa behörigheter: kod med åtkomst till DOM kan även ändra den. Kravet på skrivskydd mot banken måste uppfyllas av granskad kod och prov: inga klick, formulärändringar eller bankanrop.
 
@@ -40,7 +40,7 @@ Tillägget och en senare synk ska följa dessa gränser:
 
 - Kräva användarinitiering och exakt kontroll av observerad bankdomän/vy. Ingen bred `<all_urls>`-behörighet.
 - Läsa en bestämd tillåten fältlista från synlig DOM. Ingen hel HTML-export, `MAIN`-world-injektion, nätverksavlyssning, cookies, lagrings-/tokenavläsning eller sessionsbundna URL:er.
-- Visa faktiskt avläst radantal. I läsprov 0.1.1 är bankens totalantal/filter inte tolkade och täckningen alltid partiell. Inför direkt synk ska bankens radantal, filter, paginering, iframes och eventuella virtualiserade listor fastställas lokalt och redovisas i importens täckning.
+- Visa faktiskt avläst radantal. I läsprov 0.1.2 är bankens totalantal/filter inte tolkade och täckningen alltid partiell. Inför direkt synk ska bankens radantal, filter, paginering, iframes och eventuella virtualiserade listor fastställas lokalt och redovisas i importens täckning.
 - Sluta med begripligt fel om kända fält saknas. Ett parserfel får inte bli en giltig tom lista.
 - I första läsprovet bara visa resultatet lokalt. En senare överföring kräver fastställd identitet/kontomappning och granskning; servern validerar samma innehåll igen. Verkliga överförda uppgifter är privat ekonomidata.
 
@@ -201,7 +201,7 @@ Första implementationen stoppar filen vid struktur-/schemafel i stället för a
 
 ## 6. Direkt synk senare
 
-Efter verifierad avläsning med Edge-tillägget ska en senare synk paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning. Varken parning, importbehörighet eller överföring ingår i läsprov 0.1.1.
+Efter verifierad avläsning med Edge-tillägget ska en senare synk paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning. Varken parning, importbehörighet eller överföring ingår i läsprov 0.1.2.
 
 Anrop från tilläggets egen kontext med specifika host permissions är skilt från content-script-anrop; se [Chromes nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Lokal TLS, faktisk webbläsare, VPN och eventuella nätverksrestriktioner måste provas. Serverkvitto och samma batch-ID krävs för säkra återförsök. Detta är ännu inte implementerat eller utlovat för någon viss mobilwebbläsare.
 

@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.9**, panelpaket **0.4.1**, Edge-läsprov **0.1.1**, 2026-11-21. Användaren har bekräftat att SEB-bildavläsningen fungerar efter rättningen. Den avläsningen och det tidigare godkända VM-provet av 0.3.0 ska inte begäras om igen. Edge-tilläggets installation och popup är nu lokalt bekräftade, men 0.1.0 hittade inte den provade listan. Rättning 0.1.1 och dess verifieringsgränser redovisas nedan. Direkt panelsynk och Nordea-läsare är kvarvarande arbete. Det historiska Pythonprovet gav **346 passerade tester utan överhoppade fall** för 0.4.1, med datumhjälpens DOM-prov och separat installerat paket. Datumsemantik, status och bankidentiteter är inte generellt verifierade av användarens bekräftelse.
+Designversion **0.9**, panelpaket **0.4.1**, Edge-läsprov **0.1.2**, 2026-11-21. Användaren har bekräftat att SEB-bildavläsningen fungerar efter rättningen. Den avläsningen och det tidigare godkända VM-provet av 0.3.0 ska inte begäras om igen. Edge-tilläggets installation och popup är lokalt bekräftade, men även 0.1.1 missade den provade listan. Diagnostiken visade öppna skugg-DOM-rötter som den äldre läsaren inte sökte inuti. Rättning 0.1.2 och dess verifieringsgränser redovisas nedan. Direkt panelsynk och Nordea-läsare är kvarvarande arbete. Det historiska Pythonprovet gav **346 passerade tester utan överhoppade fall** för 0.4.1, med datumhjälpens DOM-prov och separat installerat paket. Datumsemantik, status och bankidentiteter är inte generellt verifierade av användarens bekräftelse.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -112,7 +112,17 @@ När ingen lista känns igen visas en stängd **Teknisk lässtatus** med enbart 
 
 **Verifierat kodprov för 0.1.1:** `npm test` gav **71 passerade tester, inga överhoppade fall**, på 1,94 sekunder. De tidigare 54 fallen och 17 nya kontroller täcker rubrikrättningen, blandade huvudceller, sorteringsknappar, strukturgränsen, strikt diagnostik och rensning. Oberoende granskning och ett separat syntetiskt prov verifierade att diagnostik inte läste fälttext, HTML, ramdokument eller skuggrötters innehåll. Ingen bild, bankrad eller privat runtimeuppgift har lagts i repot.
 
-**Nästa lokala kontroll:** byt filerna i tilläggets befintliga katalog, välj Uppdatera/Reload på `edge://extensions` och läs samma öppna lista med version 0.1.1. Om läsningen fortfarande misslyckas räcker strukturantalen i Teknisk lässtatus som nästa underlag; dela inte rå HTML, sessionsadresser eller bankvärden. Ingen lyckad verklig avläsning eller viss användning av skugg-DOM hos SEB påstås vara verifierad.
+**Återrapporterat 0.1.1-prov:** avläsningen misslyckades fortfarande. Strukturdiagnostiken visade öppna skugg-DOM-rötter och inbäddade ramar, men inga tabeller, rader eller celler i den då genomsökta vanliga DOM-strukturen. Detta belägger en lucka i läsarens sökområde; det fastställer inte var fakturaraderna ligger eller om någon ytterligare begränsning finns.
+
+#### Rättning 0.1.2 för öppna komponenter
+
+Det befintliga läsprovets kontrakt behålls. Rättningen omfattar genomgång av öppna skugg-DOM-rötter i den redan tillåtna huvudramen, tilldelade slotar, gemensam komponentordning och nedärvda synlighetsregler. Samma nod besöks en gång; separata rader med lika värden bevaras. Ingen iframe eller stängd rot öppnas, och ursprungs-, sökvägs- och behörighetsgränserna ändras inte.
+
+Strukturindexet läser ingen fälttext och har gränser för element, noder och djup. Ofullständigt genomgångna delträd får inte bli giltiga avkortade fält. Vid misslyckad läsning visar **Teknisk lässtatus** samma begränsade sex heltalsräknare och gränsflagga, nu för huvuddokumentet inklusive öppna komponenter. Detaljtexten i popupen förklarar den ändrade omfattningen.
+
+**Verifiering av 0.1.2:** `npm test` gav **84 passerade tester, inga överhoppade fall**, på 6,79 sekunder. De 13 nya komponentfallen täcker nästlade öppna rötter, tabell-/rad-/cellägarskap över komponentgränser, slot-ordning, ersatt reservtext, dold komponent-/slot-överordning, identiska separata rader, överlappande radknappar, bevarade ram-/ursprungsgränser, oförändrad DOM och läsgränser utan giltiga avkortade belopp. Ett nästlat radknappsfall visade att den tidigare gränsen på sex föräldraled var för snäv; en fortsatt begränsad gräns på tolv led löser fallet utan att släppa rad- och dubblettkontrollerna. Ett oberoende jämförelseprov gav `LIST_NOT_RECOGNIZED` med 0.1.1 och korrekt rad med 0.1.2 för samma helt påhittade tabell i en öppen rot. Panelens Pythonkod och databas har inte ändrats och deras tidigare tester har inte körts om. Ingen ny verklig Edge-/SEB-avläsning påstås vara genomförd.
+
+**Nästa lokala kontroll:** ersätt tilläggsfilerna i den befintliga katalogen, välj Uppdatera/Reload på `edge://extensions` och läs samma lista med **Läsprov 0.1.2**. Om det fortfarande misslyckas ger den utökade **Teknisk lässtatus** nästa strukturella underlag. Inga råa bankdokument, sessionsadresser eller bankvärden behövs. Verklig avläsning med 0.1.2 är ännu inte bekräftad.
 
 Panelöverföring, stabil bankidentitet eller explicit matchning, kontomappning och Nordea-adapter återstår efter detta läsprov. Automatisk inloggning, banksessioner på servern, automatisk paginering och betalningar ingår inte. [Importkontraktet](IMPORT_CONTRACT.md#6-direkt-synk-senare) bevarar kraven för kommande synk; ingen databasändring krävs för att prova tillägget.
 
@@ -254,7 +264,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
 | 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
 | 2: bankimport | SEB och Nordea: bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt flöde verifierat i 0.4.0; SEB-tabellrader och datumhjälp verifierade i 0.4.1. Användaren har bekräftat att SEB-avläsningen nu fungerar |
-| 2b: tillägg | Första lokala SEB-läsprov i Edge inför direkt panelsynk | Installation/popup i Edge bekräftad; första avläsningen misslyckades. Rättning 0.1.1 har 71 passerade tester; lyckad verklig avläsning och direkt panelsynk återstår |
+| 2b: tillägg | Första lokala SEB-läsprov i Edge inför direkt panelsynk | Installation/popup i Edge bekräftad; 0.1.1 missade listan och visade öppna komponenter. Rättning 0.1.2 söker även där; provstatus ovan. Lyckad verklig avläsning och direkt panelsynk återstår |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 

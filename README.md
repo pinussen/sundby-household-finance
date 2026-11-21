@@ -2,7 +2,7 @@
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar och kommande autogiron. Utan saldo visar den utgifter per datum och ackumulerat; med saldo visar den också saldoprognos och påfyllningsbehov. Betalningar hanteras i banken.
 
-**Status 2026-11-21: design v0.9, panelpaket v0.4.1 och Edge-läsprov v0.1.1. Användaren har bekräftat att SEB-bilden nu går att läsa; det avläsningsprovet och det tidigare VM-provet av panelen är avslutade. Edge-tillägget har installerats och popupen öppnas hos användaren, men 0.1.0 hittade inte den provade SEB-listan. Rättningen i 0.1.1 känner igen Betaldatum, förbättrar rubrikläsningen och visar ofarliga strukturantal när listan inte hittas; verklig avläsning behöver fortfarande bekräftas. Direkt panelsynk och en Nordea-läsare återstår. Verifieringsgränser och testresultat finns i designen. Repot är fortsatt privat.**
+**Status 2026-11-21: design v0.9, panelpaket v0.4.1 och Edge-läsprov v0.1.2. SEB-bildavläsningen och det tidigare VM-provet av panelen är bekräftade. Edge-installation och popup fungerar, men även 0.1.1 missade den provade listan. Strukturdiagnostiken visade öppna skugg-DOM-rötter som den äldre läsaren inte sökte inuti. Version 0.1.2 läser även öppna komponenter och deras slot-innehåll i huvudramen. Var bankens fakturarader ligger och om den nya läsaren hittar dem behöver fortfarande bekräftas lokalt. Direkt panelsynk och en Nordea-läsare återstår. Verifieringsgränser och testresultat finns i designen. Repot är fortsatt privat.**
 
 - [Kör testversionen](docs/RUNNING.md)
 - [Testfil och förväntat resultat](docs/DEMO.md)

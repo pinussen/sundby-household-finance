@@ -219,15 +219,15 @@ test("never succeeds with an empty or unrelated payment page", () => {
   }
 });
 
-test("failure diagnostics expose only bounded main-document structure counts", () => {
+test("failure diagnostics expose only bounded structure counts including open components", () => {
   const dom = createDocument('<example-container data-value="PRIVATE_ATTRIBUTE"></example-container><iframe title="PRIVATE_FRAME"></iframe><input value="PRIVATE_VALUE"><button>PRIVATE_LABEL</button>', `${page}?session=PRIVATE_QUERY`);
   try {
     const host = dom.window.document.querySelector('example-container');
-    host.attachShadow({ mode: 'open' }).innerHTML = table([row('PRIVATE_SHADOW_FIELD')]);
+    host.attachShadow({ mode: 'open' }).innerHTML = table([]) + '<p>PRIVATE_SHADOW_FIELD</p>';
     const result = JSON.parse(JSON.stringify(dom.window.eval(source)));
     assert.equal(result.error, "LIST_NOT_RECOGNIZED");
     assert.deepEqual(result.diagnostics, {
-      schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
+      schema_version: "sundby-dom-counts-v1", tables: 1, rows: 1, cells: 5,
       action_controls: 1, open_shadow_roots: 1, iframes: 1, scan_limited: false,
     });
     assert.doesNotMatch(JSON.stringify(result), /PRIVATE_|session=|https?:/u);

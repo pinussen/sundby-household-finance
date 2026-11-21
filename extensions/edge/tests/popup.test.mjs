@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Läsprov 0.1.1');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Läsprov 0.1.2');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Panelen uppdateras inte/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -249,7 +249,8 @@ test('unrecognized-list details begin collapsed and display only fixed labels an
     'Öppna skugg-DOM-rötter: 2', 'Inbäddade ramar: 1', 'Räknegräns nådd: Nej',
   ]);
   assert.match(details.textContent, /huvuddokumentet/);
-  assert.match(details.textContent, /skugg-DOM och inbäddade ramar ingår inte/);
+  assert.match(details.textContent, /inklusive öppna skugg-DOM-komponenter/);
+  assert.match(details.textContent, /inbäddade ramar och stängda skugg-DOM-rötter ingår inte/);
   assert.equal(document.getElementById('clear-button').disabled, false);
   assert.equal(document.getElementById('results').hidden, true);
 });
