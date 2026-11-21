@@ -46,11 +46,11 @@ const viewNames = {balances:"Saldo",invoices:"Fakturor",payments:"Betalningar",b
 const typeNames = {balance:"Saldo",invoice:"Faktura",payment:"Betalning",booked_transaction:"Bokförd händelse",direct_debit:"Autogiro",direct_debit_mandate:"Medgivande",recurring_rule:"Återkommande post",reservation:"Reservation"};
 function message(text, error=false) { $("message").textContent=text; $("message").className=error?"error":""; $("message").hidden=false; }
 function clearPreview() { previewEpoch+=1; previewId=null; $("preview").hidden=true; $("preview-json").textContent=""; $("preview-rows").replaceChildren(); }
-function signedOut() { overviewEpoch+=1; csrf=""; overview=null; clearPreview(); $("dashboard").hidden=true; $("identity").hidden=true; $("login-panel").hidden=false; for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart"]) $(id).replaceChildren(); }
+function signedOut() { document.dispatchEvent(new Event("finance:signed-out")); overviewEpoch+=1; csrf=""; overview=null; clearPreview(); $("dashboard").hidden=true; $("identity").hidden=true; $("login-panel").hidden=false; for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart"]) $(id).replaceChildren(); }
 async function api(path, options={}) {
   const method=options.method || "GET";
   const headers={...(options.headers || {})};
-  if(method!=="GET") { headers["X-Household-Request"]="1"; headers["X-CSRF-Token"]=csrf; headers["Content-Type"]="application/json"; }
+  if(method!=="GET") { headers["X-Household-Request"]="1"; headers["X-CSRF-Token"]=csrf; headers["Content-Type"]=headers["Content-Type"] || "application/json"; }
   const response=await fetch(path,{...options,headers,credentials:"same-origin",cache:"no-store"});
   const data=await response.json();
   if(!response.ok) { if(response.status===401 && path!=="/api/login") signedOut(); throw new Error(labels[data.error] || `Åtgärden kunde inte slutföras (${data.error || response.status}).`); }
@@ -64,6 +64,7 @@ function minorInput() { const value=$("buffer").value.trim().replace(",",".");if
 async function loadAccounts() { const data=await api("/api/accounts");const selected=$("account").value;$("account").replaceChildren();for(const item of data.accounts){const option=document.createElement("option");option.value=item.id;option.textContent=item.alias;$("account").append(option);}if(data.accounts.some(a=>a.id===selected))$("account").value=selected;$("empty-account").hidden=!!data.accounts.length;$("results").hidden=!data.accounts.length;return data.accounts.length; }
 async function refresh() {
   const requestEpoch=++overviewEpoch;
+  document.dispatchEvent(new CustomEvent("finance:account",{detail:{id:$("account").value}}));
   if(!$("account").value)return;
   clearPreview(); $("results").hidden=true;
   const q=new URLSearchParams({account_id:$("account").value,as_of:$("as-of").value,days:$("days").value,buffer_minor:minorInput()});
@@ -136,7 +137,7 @@ function renderOverview() {
   const observations=$("observations");observations.replaceChildren();const entries=Array.isArray(overview.last_observations)?overview.last_observations:Object.entries(overview.last_observations || {}).map(([view_type,value])=>typeof value==="object"?{view_type,...value}:{view_type,observed_at:value});
   for(const observation of entries){const item=document.createElement("div");item.className="observation";item.textContent=viewNames[observation.view_type] || observation.view_type || "Underlag";const time=document.createElement("small");time.textContent=instant(observation.observed_at);item.append(time);const coverage=document.createElement("small");coverage.textContent=({complete:"Fullständigt inom urvalet",partial:"Delvis inläst",failed:"Inläsning misslyckades",unknown:"Okänd täckning"})[observation.coverage] || "Okänd täckning";item.append(coverage);const owner=document.createElement("small");owner.textContent=`${bankName(observation.source)}${observation.source_user_alias?` · ${observation.source_user_alias}`:""}`;item.append(owner);observations.append(item);}
 }
-async function signedIn() { const session=await api("/api/session");csrf=session.csrf;today=session.today;$("username").textContent=session.username;$("identity").hidden=false;$("login-panel").hidden=true;$("dashboard").hidden=false;if(!$("as-of").value)$("as-of").value=new URLSearchParams(location.search).get("as_of") || today;if(await loadAccounts())await refresh(); }
+async function signedIn() { const session=await api("/api/session");csrf=session.csrf;today=session.today;$("username").textContent=session.username;$("identity").hidden=false;$("login-panel").hidden=true;$("dashboard").hidden=false;document.dispatchEvent(new CustomEvent("finance:signed-in",{detail:{username:session.username}}));if(!$("as-of").value)$("as-of").value=new URLSearchParams(location.search).get("as_of") || today;if(await loadAccounts())await refresh(); }
 async function safely(action) { try {$("message").hidden=true;await action();}catch(error){message(error.message,true);} }
 $("login-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{const data=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("login-user").value,password:$("login-password").value})});$("login-password").value="";csrf=data.csrf;await signedIn();});});
 $("logout").addEventListener("click",()=>safely(async()=>{await api("/api/logout",{method:"POST",body:"{}"});signedOut();}));

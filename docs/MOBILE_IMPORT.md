@@ -1,52 +1,63 @@
 # Mobil avläsning från SEB och Nordea
 
-Beslut 2026-11-21. **Både SEB och Nordea ingår i nästa bankimportetapp. Mobil bildimport är det prioriterade spåret.** Detta är en design; bilduppladdning, OCR och bankadaptrar är ännu inte implementerade eller verifierade. Att respektive bankapp tillåter användbara skärmbilder måste provas på den faktiska mobilen.
+Paket **0.4.0**, design 0.8. **Bildimport finns i panelen för SEB och Nordea**, med lokal OCR, redigerbar granskning och samma validerade import som JSON-flödet. Tolkningsreglerna läser generella etiketter; de är ännu inte provade mot bankernas verkliga mobilvyer. Att respektive bankapp tillåter användbara skärmbilder måste provas på den faktiska mobilen. Samlad verifieringsstatus finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus).
 
 ## Flöde och avgränsning
 
-Användaren öppnar sin bank och tar skärmbilder av relevanta ekonomivyer. I den inloggade panelen väljer användaren bank, källperson och lokal översikt, samt laddar upp bilderna med en vanlig bildväljare. En särskild mobilapp eller ett webbläsartillägg behövs inte för detta planerade flöde.
+I den inloggade panelens bildimport väljer användaren bank, källperson, lokal räkningsplan och typ av vy. En vanlig bildväljare tar emot **en PNG- eller JPEG-bild per jobb**. Servern validerar bildinnehållet, inte bara filändelsen. Gränsen är **8 MiB, 16 miljoner pixlar och 8 192 pixlar på längsta sidan**. Flerbildsfiler avvisas. PDF och HEIC ingår inte.
 
-VM:n tolkar bilderna lokalt. Tesseract är ett möjligt OCR-verktyg; dess dokumenterade TSV-format innehåller text, positioner och confidence-värden. De värdena kan styra markering av osäkra fält, men bevisar inte att ett belopp eller datum är korrekt. SEB och Nordea får separata tolkningsregler för sina observerade vyer. [Tesseract-dokumentation](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html).
+De fem vyerna är fakturor, betalningar, kommande autogirodragningar, bokförda transaktioner och saldo. För andra vyer än fakturor krävs ett lokalt källkontoalias, så att observationen anger vilket bankkonto den avser. Ett autogiromedgivande är ingen viss dragning och ska inte registreras som en sådan.
 
-Användaren får bilden bredvid redigerbara förslag och granskar belopp, valuta, datum, referens, originalstatus och kopplingar. Därefter skapas ett validerat paket enligt [IMPORT_CONTRACT.md](IMPORT_CONTRACT.md), med befintlig förhandsgranskning och separat bekräftelse. Ändringar efter granskning kräver en ny preview. Inget OCR-resultat importeras automatiskt, och inga betalningar skickas till banken.
+Tesseract körs lokalt i installationen. Bilden visas tillsammans med redigerbara förslag. Den första tolken läser generella svenska etiketter och ger ett försiktigt förslag för en detaljvy; den har ingen verifierad automatisk uppdelning av bankernas listor. Användaren rättar eller lägger till poster, högst **50 per jobb**, och kontrollerar belopp, valuta, referens, datum och status. OCR:s confidence-värden är stöd för granskning, inte bevis för att uppgifterna är rätt. Originalstatus bevaras; användaren väljer uttryckligen faktura- och betalningsstatus.
 
-Den befintliga JSON-endpointen tar inte emot bilder. Bildsteget behöver egen autentiserad uppladdning och privat granskningsyta, med begränsningar för antal bilder, filstorlek, pixlar och bearbetningstid. PNG/JPEG är lämpliga första testformat. Webbläsarens filtypsval är endast en ledtråd; servern måste validera det faktiska innehållet. [HTML-standarden om filinmatning](https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type=file)).
+Om Tesseract saknas eller misslyckas fungerar manuell granskning av bilden ändå. Om det svenska språkpaketet saknas visas en varning och tillgängligt engelskt språk kan användas. Installation beskrivs i [körguiden](RUNNING.md#bildimport-i-paket-040). Ingen bild eller OCR-text skickas till en extern tolkningstjänst.
+
+Varje rad kräver ett uttryckligt val: **ny post eller samma som en tidigare importerad post**. Användaren bekräftar också observationstid, kontomappning och att uppgifterna har granskats. Därefter skapas en förhandsgranskning; en separat bekräftelse sparar dess innehåll. Redigering kräver en ny förhandsgranskning. Appen skickar inga betalningar till banken.
 
 ## Identitet, datum och täckning
 
-| Fråga | Regel för bildimporten |
+| Fråga | Implementerad regel |
 |---|---|
-| Bank och transport | Nya bankadaptrar använder `source="seb"` eller `source="nordea"`. Transport/tolkningsversion anges exempelvis i `parser_version`; byte mellan bild och DOM ska inte skapa en ny bankidentitet. |
-| Personlig fakturainkorg | `source_user_alias` behålls som källperson. Gemensam panelinloggning innebär inte gemensam bankbehörighet. |
-| Samma bild igen | Ett privat innehållshashvärde kan känna igen exakt samma bild och återanvända dess importunderlag. |
-| Ny bild av samma faktura | Saknas stabilt bank-ID krävs uttrycklig lokal matchning mot en befintlig post. Liknande mottagare, referens, belopp och datum är förslag som användaren bekräftar eller förkastar. Ett lokalt adapter-ID måste anges som lokalt, inte utges för bankens ID. |
-| Överlappande bilder | Samma rad kan finnas på flera bilder. Överlapp och möjliga dubbletter granskas innan paketet skapas; två liknande verkliga betalningsuppdrag får inte slås ihop tyst. |
-| Observationstid | Användaren bekräftar när bankvyn observerades. Filnamn, filtid och uppladdningstid räcker inte som bevis. En gammal skärmbild får inte bli en ny bankobservation. |
-| Datum och belopp | Okända eller tvetydiga värden förblir okända. Förfallodag, bankens betalningsdag och täckningsgräns hålls isär; ledande nollor i referenser bevaras. |
-| Täckning | Bildimport börjar som `partial`. Fullständighet kräver granskat stöd för just vyns filter, datumintervall och sid-/radantal. En saknad rad bevisar inte betalning. |
+| Bank och transport | `source` är `seb` eller `nordea`; `parser_version` är `image-review-v1`. Transporten blir inte en separat bankidentitet. |
+| Personlig fakturainkorg | `source_user_alias` behålls. Befintliga fakturor väljs inom samma bank, plan och källperson. Panelinloggning ger ingen bankbehörighet. |
+| Exakt samma bild igen | Originalets SHA-256 och bank, källperson samt lokal plan ger ett deterministiskt `image-v1-...`-batch-ID. Befintligt importkvitto ger återförsök utan en ny kostnad, även om processen avbröts efter commit men före bildgallring. |
+| Ny eller beskuren bild av samma post | Användaren väljer uttryckligen en befintlig post. Dess stabila `source_record_id` återanvänds. Ingen automatisk sammanslagning görs på liknande namn, belopp eller referens. |
+| Ny lokal post | Servern skapar ett stabilt `local-image-v1:...`-ID. Det är ett lokalt ID, inte bankens faktura-ID. ID och kvitto ligger i den privata databasen; ingen ny databasmigration krävs. |
+| Överlapp och liknande betalningar | Samma befintliga post kan inte väljas två gånger i ett jobb. Två skilda betalningsuppdrag behålls som två poster om användaren väljer nya. |
+| Koppling | Betalning kan kopplas till en tidigare importerad faktura; andra tillåtna relationer använder tidigare importerad betalning. Mål måste ha rätt typ och samma bank och plan. Nya rader i samma bildjobb kan inte länkas till varandra i denna version. |
+| Observationstid | Användaren anger och bekräftar när vyn observerades. Tidpunkten behöver tidszon och får inte ligga efter jobbets uppladdningstid. Filnamn och filtid används inte som bevis. En äldre observation skriver inte över nyare data. |
+| Datum och belopp | Förfallodag, bankens betalningsdag och täckningsgräns hålls isär. Okända värden är `null`, inte noll. Referenser behåller inledande nollor. Webben skickar öresbelopp som heltalssträngar för exakt konvertering på servern. |
+| Täckning | Varje bildsamling är alltid `partial`, med faktiskt antal granskade poster och varningen `PARTIAL_SCREENSHOT`. En saknad rad bevisar inte betalning. |
+| Senaste granskning | Bara jobbets senaste förhandsgranskning kan sparas. Saknas jobbet får endast ett redan sparat kvitto återges; ingen ny import göras. JSON-flödets commit-endpoint kan inte användas för att kringgå bildgranskningen. |
 
-**Lokal identitetsmatchning är en del av bildimportetappen.** Dagens JSON-import ger poster utan stabilt käll-ID en identitet inom batchen. Att bara lägga OCR framför den skulle därför kunna skapa en ny kostnad vid nästa skärmbild. Den privata matchningsfunktionen och dess granskning måste finnas innan upprepade bildimporter används med verkliga data.
+Befintliga kopplingar bevaras när en senare observation utelämnar dem. Äldre uppgifter eller en bild med färre synliga rader får inte radera tidigare kostnader. Se [importkontraktet](IMPORT_CONTRACT.md).
 
-Importmålet är en lokal översikt. Källkonton och personliga inkorgar ska fortfarande vara tydligt avgränsade när ett gemensamt bankkonto ännu saknas. Bildtolkningen ska kunna lämna fakturor och betalningsdatum utan saldo; ett startsaldo får inte konstrueras för att fylla ett saknat fält.
+Importmålet kan vara en lokal räkningsplan utan saldo. Källkonton och personliga inkorgar hålls ändå avgränsade. Bildtolkningen konstruerar inget startsaldo för att fylla ett saknat fält.
 
 ## Privat lagring och gallring
 
-Råbilder, OCR-text, ordpositioner och matchningsunderlag behandlas enbart i den privata installationen. Temporära filer ligger i en separat katalog under den privata datakatalogen, utanför checkouten, med katalogrättighet 0700 och filrättighet 0600. Filnamn tilldelas lokalt; bildinnehåll, ursprungliga filnamn och OCR-text skrivs inte till loggar eller externa tjänster. Endast relevanta ekonomivyer tas emot, aldrig BankID-koder, autentiseringsbilder eller sessionsuppgifter.
+Bildjobb finns i `image-jobs/` under installationens privata datakatalog, utanför checkouten. Kataloger får rättighet **0700**, filer **0600** och lokalt tilldelade namn. Bilden avkodas och kodas om till PNG utan originalets metadata. Endast inloggad ägare får läsa jobbets bild, OCR-underlag och granskning. Ursprungsfilnamn, bildinnehåll och OCR-text skrivs inte till loggar eller externa tjänster. Ladda endast upp relevanta ekonomivyer, aldrig autentiseringsbilder eller sessionsuppgifter.
 
-Krav för kommande implementation: råbilder och OCR-arbetsfiler rensas efter bekräftad import eller avbruten granskning. Övergivna bildjobb förfaller efter 30 minuter och gallras även vid nästa uppstart. Den temporära bildkatalogen undantas från ordinarie backup. Strukturerade observationer, kvitton och bekräftade matchningsbeslut följer databasens privata revisionshistorik. Detta är ingen garanti om fysisk radering från lagringsmediet.
+Bilden och OCR-arbetsfilerna raderas efter bekräftad import eller avbruten granskning. Övergivna jobb förfaller efter **30 minuter**. Gallring sker vid åtkomst, uppstart och periodiskt var **60:e sekund** medan tjänsten körs. `image-jobs/` **måste undantas från backup**. Detta är ingen garanti om fysisk radering från lagringsmediet. Strukturerade observationer, förhandsgranskningar, kvitton och bekräftade matchningsbeslut ligger kvar i den privata databasen enligt dess lagringsrutiner.
 
-Mobilens originalkopior och eventuell synk av bildbiblioteket hanteras separat av användaren; panelen kan inte radera dem. Verkliga eller maskerade bilder/OCR-utskrifter skickas aldrig till GitHub, CI eller externa kodassistenter. Repoexempel byggs helt syntetiskt från generella fältnamn och layoutobservationer. Se [PRIVACY.md](PRIVACY.md).
+Mobilens original och eventuell synk av bildbiblioteket hanteras separat av användaren; panelen kan inte radera dem. Verkliga eller maskerade bilder och OCR-utskrifter får inte skickas till GitHub, CI eller externa kodassistenter. Se [PRIVACY.md](PRIVACY.md).
+
+## Helt syntetiska exempel
+
+Bildpanelen har två nedladdningsbara exempel: `seb-invoice.png` och `nordea-payment.png`. Båda genereras från projektets enda JSON-demofil. Layouten är helt påhittad och visar inte hur någon verklig bankapp ser ut. Använd en **ny separat lokal plan i en demoinstallation**, så att samma påhittade kostnad inte redan finns där med JSON-demots andra källidentitet. Se [DEMO.md](DEMO.md#bildimport-med-påhittade-exempel) för belopp, datum och förväntat resultat.
 
 ## Minsta lokala prov för båda bankerna
 
-Prova en befintlig ny e-faktura och ett redan signerat framtida uppdrag i **vardera bankens faktiska mobilvy**. Kontrollera skärmbildsmöjlighet, läslighet, belopp, status, datumens betydelse, källperson/konto och om stabila ID:n finns. Autogiro kontrolleras separat: ett medgivande är inte en viss framtida dragning. Verkliga underlag och jämförelser stannar lokalt.
+De ursprungliga bankproven kvarstår: prova en befintlig ny e-faktura och ett redan signerat framtida uppdrag i **vardera bankens faktiska mobilvy**. Kontrollera skärmbildsmöjlighet, läslighet, belopp, status, datumens betydelse, källperson och konto samt om stabila ID:n finns. Autogiro kontrolleras separat. Verkliga underlag och jämförelser stannar lokalt.
 
-Bildimportetappen är klar när:
+Bankstödet är verifierat först när:
 
-- Båda bankernas avgränsade provvyer ger granskningsbara förslag med rätt fält; osäkra värden och okända statusar kräver kontroll.
+- Båda bankernas avgränsade verkliga provvyer ger granskningsbara förslag med rätt fält; osäkra värden och okända statusar kräver kontroll.
 - Användarens rättningar bevaras genom validerad preview och atomisk commit i både SQLite och PostgreSQL.
 - Exakt återuppladdning, ny bild av samma faktura och överlappande bilder inte ger dubbla kostnader efter bekräftad matchning.
-- Gamla bilder, ofullständiga listor och saknade belopp/datum behåller sina begränsningar.
+- Gamla bilder, ofullständiga listor och saknade belopp och datum behåller sina begränsningar.
 - Privat bildåtkomst, gallring och avsaknad av rådata i loggar har provats med syntetiskt underlag.
 
-Desktopavläsning kan vara en alternativ transport enligt [importkontraktet](IMPORT_CONTRACT.md#1-beslut-för-nästa-bankimportetapp). Aktuell övergripande projektstatus finns i [DESIGN.md](DESIGN.md).
+Det implementerade kodflödet kan levereras med syntetisk verifiering enligt [designens leveranskontrakt](DESIGN.md#2-leveranskontrakt-och-projektstatus). Det ersätter inte bankproven ovan och innebär inte ett genomfört visuellt mobilprov. Användarens tidigare godkända VM-prov av **0.3.0** är avslutat; det nya lokala provet gäller bildfunktionen i **0.4.0**.
+
+Desktopavläsning kan senare bli en alternativ transport enligt [importkontraktet](IMPORT_CONTRACT.md#1-beslut-för-nästa-bankimportetapp).

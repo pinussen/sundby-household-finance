@@ -61,6 +61,25 @@ Skillnaden mellan prognoslängderna är månadsregeln för el: 800 kr den 24 dec
 
 Beloppen ovan gäller vyn **planerad** och förutsätter att den förväntade insättningen kommer. Det försiktiga scenariot kan utesluta osäker inkomst och använda elregelns övre uppskattning, 1 000 kr. Påfyllningsbeloppet är inte en garanti att pengarna räcker: ett fakturabelopp och delar av autogirounderlaget är fortfarande okända.
 
+## Bildimport med påhittade exempel
+
+Paket 0.4.0 innehåller [seb-invoice.png](../src/household_finance/demo/seb-invoice.png) och [nordea-payment.png](../src/household_finance/demo/nordea-payment.png). De skapas av [generate_image_examples.py](../scripts/generate_image_examples.py) från samma `household-demo.json` som ovan. Generatorn behöver Pillow och systemtypsnittet DejaVuSans. **Båda layouterna är helt påhittade; de återger ingen verklig bankapp.**
+
+I den inloggade bildpanelen kan bilderna hämtas med exempelknapparna. Samma filer finns via `GET /api/image-import/examples/seb-invoice.png` respektive `GET /api/image-import/examples/nordea-payment.png`; även dessa anrop kräver panelinloggning.
+
+Använd **en ny separat lokal räkningsplan i en demoinstallation**. Importera inte bildexemplen till planen som redan innehåller JSON-demot: JSON har källan `synthetic_demo`, medan bildflödet använder `seb` eller `nordea` och uttryckligt valda lokala ID:n. Samma påhittade kostnad skulle då kunna räknas två gånger.
+
+| Exempel | Bank och vy | Granskat innehåll |
+|---|---|---|
+| `seb-invoice.png` | SEB, fakturor | Exempel Vatten, 3 000 kr, referens `000123451`, förfallodag 2030-11-25, täckningsdag 2030-11-24 och originalstatus `Ny – syntetisk etikett`. Välj öppen faktura och ej planerad betalning. |
+| `nordea-payment.png` | Nordea, betalningar | Exempel Försäkring, 2 000 kr, bankens betalningsdag 2030-11-25 och täckningsdag 2030-11-24, originalstatus `Signerad – syntetisk etikett`. Välj signerad/planerad betalning och ange ett påhittat källkontoalias. |
+
+Bilddatumen 2030 är **förfallo- och betalningsdatum**. Ange den faktiska tid då du granskar den syntetiska bilden som observationstid, inte automatiskt 2030; observationen får inte ligga efter uppladdningen. Med visningsdatum 2030-11-21 kan du inspektera de framtida kostnaderna, men åldersvarningar är väntade om observationen gjordes tidigare.
+
+Välj **ny post** för båda, bekräfta observation och granskning, förhandsgranska och spara. Utan saldo ska planen visa totalt **5 000 kr i kända återstående utgifter**. Varning om partiellt underlag kvarstår. En exakt återuppladdning ger tidigare kvitto. En ändrad eller beskuren bild behöver uttryckligt val av samma befintliga post för att behålla en enda kostnad. Två liknande betalningar får inte automatiskt slås samman.
+
+Bildflödet sätter alltid `data_classification=private`, även när bilden i detta prov är syntetisk. Därför ska även bildprovet hållas i demoinstallationen och inte blandas med ett verkligt hushåll. Detta är en konservativ lagringsregel, inte ett påstående att exempelbilderna innehåller privata data.
+
 ## Vad som verifieras automatiskt
 
 `tests/test_demo.py` kör filen genom samma validering, förhandsgranskning, sparning och prognosfunktion som appen, mot både SQLite och en isolerad PostgreSQL. Testet kontrollerar att förhandsgranskning inte sparar ekonomiposter, att upprepad import återger samma kvitto och databasrevision samt att belopp och status stämmer med facit ovan. Det provar också demot utan saldo, återimport, 30/60/90-dagarssummorna och övergången till saldoprognos. Referenser med inledande nollor ska bevaras.

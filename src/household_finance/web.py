@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime
 from functools import partial
+from hashlib import sha256
 from importlib.resources import files
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Request
@@ -21,7 +25,11 @@ from .auth import AuthError, Sessions, WebSettings
 from .config import Settings
 from .database import DatabaseError, create_database
 from .forecast import build_overview
+from .image_ingest import ImageError, ImageStore
+from .image_review import candidates, commit_image_review, image_receipt, preview_image_review
+from .import_models import ImportPreview
 from .import_schema import ImportError as ImportFailure
+from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
 
@@ -49,6 +57,21 @@ class AccountInput(BaseModel):
 class CommitInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     preview_id: str = Field(min_length=1, max_length=100)
+
+
+class ImageUploadInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    bank: Literal["seb", "nordea"]
+    account_id: str = Field(min_length=1, max_length=36)
+    source_user_alias: Identifier
+    source_account_alias: Identifier | None = None
+    view_type: Literal["invoices", "payments", "direct_debits", "booked_transactions", "balances"]
+
+
+def _public_image_job(job):
+    fields = ("id", "bank", "account_id", "source_user_alias", "source_account_alias",
+              "view_type", "captured_at", "expires_at", "ocr", "preview_id")
+    return {key: job.get(key) for key in fields}
 
 
 def _json_data(value, key=""):
@@ -81,22 +104,51 @@ async def _body(request: Request, limit=2 * 1024 * 1024) -> bytes:
     return b"".join(chunks)
 
 
-def create_app(settings: Settings | None = None, *, database=None, environ=None) -> FastAPI:
+async def _image_body(request: Request) -> bytes:
+    if request.headers.get("content-type", "").split(";", 1)[0].lower() not in {"image/png", "image/jpeg"}:
+        raise WebError("IMAGE_CONTENT_TYPE_REQUIRED", 415)
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > 8 * 1024 * 1024:
+            raise WebError("IMAGE_TOO_LARGE", 413)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def create_app(settings: Settings | None = None, *, database=None, environ=None, image_store=None) -> FastAPI:
     settings = settings or Settings.from_env(environ)
     config = WebSettings.from_env(settings, environ)
     sessions = Sessions(config.auth_file)
     own_database = database is None
     database = database or create_database(settings)
+    images = image_store or ImageStore(settings)
+
+    async def clean_images():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await run_in_threadpool(images.purge_expired)
+            except Exception:
+                logging.getLogger("household_finance").warning("IMAGE_CLEANUP_FAILED")
 
     @asynccontextmanager
     async def lifespan(_app):
-        yield
-        if own_database:
-            database.close()
+        await run_in_threadpool(images.purge_expired)
+        cleanup = asyncio.create_task(clean_images())
+        try:
+            yield
+        finally:
+            cleanup.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup
+            if own_database:
+                database.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.sessions = sessions
     app.state.database = database
+    app.state.image_jobs = images
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[config.host])
 
     @app.middleware("http")
@@ -137,6 +189,14 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None)
     async def database_error(_request, _error):
         return _reply({"error": "DATABASE_OPERATION_FAILED"}, 503)
 
+    @app.exception_handler(ImageError)
+    async def image_error(_request, error):
+        code = error.code
+        status = 404 if code in {"IMAGE_JOB_NOT_FOUND", "IMAGE_JOB_EXPIRED"} else 400
+        if code == "IMAGE_TOO_LARGE":
+            status = 413
+        return _reply({"error": code}, status)
+
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
     async def invalid_input(_request, _error):
@@ -163,7 +223,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None)
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        types = {"app.js": "application/javascript", "app.css": "text/css"}
+        types = {"app.js": "application/javascript", "image-import.js": "application/javascript", "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
         return Response(files("household_finance").joinpath("static", name).read_bytes(), media_type=types[name])
@@ -225,7 +285,88 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None)
     @app.post("/api/import/commit")
     async def commit(request: Request, user=Depends(current_user)):
         value = CommitInput.model_validate_json(await _body(request, 8192))
-        return _reply(await run_in_threadpool(commit_import, database, value.preview_id, user["username"]))
+        def commit_json():
+            with database.session() as session:
+                preview = session.get(ImportPreview, value.preview_id)
+                if (preview is not None and preview.actor == user["username"]
+                        and preview.payload.get("parser_version") == "image-review-v1"):
+                    raise ImportFailure("IMAGE_PREVIEW_REQUIRES_IMAGE_ROUTE")
+            return commit_import(database, value.preview_id, user["username"])
+        return _reply(await run_in_threadpool(commit_json))
+
+    @app.post("/api/image-import/jobs")
+    async def image_upload(request: Request, user=Depends(current_user)):
+        query = dict(request.query_params)
+        if query.get("source_account_alias") == "":
+            query["source_account_alias"] = None
+        context = ImageUploadInput.model_validate(query)
+        if context.view_type != "invoices" and context.source_account_alias is None:
+            raise WebError("IMAGE_SOURCE_ACCOUNT_REQUIRED")
+        def account_exists():
+            with database.session() as session:
+                return session.get(Account, context.account_id) is not None
+        if not await run_in_threadpool(account_exists):
+            raise WebError("ACCOUNT_NOT_FOUND", 404)
+        raw = await _image_body(request)
+        receipt = await run_in_threadpool(
+            image_receipt, database, context.bank, context.source_user_alias,
+            context.account_id, sha256(raw).hexdigest(),
+        )
+        if receipt is not None:
+            return _reply({"already_imported": True, "receipt": receipt})
+        job = await run_in_threadpool(images.create, raw, user["username"], context.model_dump())
+        return _reply({"already_imported": False, "job": _public_image_job(job)}, 201)
+
+    @app.get("/api/image-import/examples/{name}")
+    def image_example(name: str, _user=Depends(current_user)):
+        if name not in {"seb-invoice.png", "nordea-payment.png"}:
+            raise WebError("NOT_FOUND", 404)
+        raw = files("household_finance").joinpath("demo", name).read_bytes()
+        return Response(raw, media_type="image/png", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/image-import/jobs/{job_id}")
+    def image_job(job_id: str, user=Depends(current_user)):
+        return _reply({"job": _public_image_job(images.get(job_id, user["username"]))})
+
+    @app.get("/api/image-import/jobs/{job_id}/image")
+    def image_content(job_id: str, user=Depends(current_user)):
+        return Response(images.image(job_id, user["username"]), media_type="image/png")
+
+    @app.get("/api/image-import/jobs/{job_id}/candidates")
+    def image_candidates(job_id: str, record_type: str, user=Depends(current_user)):
+        job = images.get(job_id, user["username"])
+        return _reply({"records": candidates(database, job, record_type)})
+
+    @app.post("/api/image-import/jobs/{job_id}/preview")
+    async def image_preview(job_id: str, request: Request, user=Depends(current_user)):
+        actor = user["username"]
+        job = await run_in_threadpool(images.get, job_id, actor)
+        payload = await _body(request)
+        # A changed review invalidates the previous commit button server-side too.
+        await run_in_threadpool(images.set_preview, job_id, actor, None)
+        result = await run_in_threadpool(preview_image_review, database, job, payload, actor)
+        await run_in_threadpool(images.set_preview, job_id, actor, result["preview_id"])
+        return _reply(result)
+
+    @app.post("/api/image-import/jobs/{job_id}/commit")
+    async def image_commit(job_id: str, request: Request, user=Depends(current_user)):
+        value = CommitInput.model_validate_json(await _body(request, 8192))
+        actor = user["username"]
+        try:
+            job = await run_in_threadpool(images.get, job_id, actor)
+        except ImageError as error:
+            if error.code not in {"IMAGE_JOB_NOT_FOUND", "IMAGE_JOB_EXPIRED"}:
+                raise
+            job = None
+        receipt = await run_in_threadpool(commit_image_review, database, job, value.preview_id, actor)
+        if job is not None:
+            await run_in_threadpool(images.delete, job_id, actor)
+        return _reply(receipt)
+
+    @app.delete("/api/image-import/jobs/{job_id}")
+    def image_cancel(job_id: str, user=Depends(current_user)):
+        images.delete(job_id, user["username"])
+        return _reply({"ok": True})
 
     @app.get("/api/overview")
     def overview(account_id: str, as_of: date | None = None, days: int = 30,

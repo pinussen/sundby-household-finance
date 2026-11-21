@@ -15,7 +15,7 @@ Följande är generiska sökvägar och dataplaceringar, inte uppgifter om en bef
 | Installationens inställningar och hemligheter | `/etc/household-finance/` | Nej |
 | Kontonummer, kontomappning, användare, fakturauppgifter, saldon och transaktioner | SQLite under `/var/lib/household-finance/`, eller vald privat PostgreSQL-databas | Nej |
 | Privata importer/exporter och eventuella dokument | Undermappar `imports/`, `exports/`, `attachments/` i datakatalogen | Nej |
-| Tillfälliga bankbilder och OCR-arbetsfiler i kommande mobilimport | Separat privat underkatalog för bildjobb, utanför checkout och ordinarie backup | Nej |
+| Tillfälliga bankbilder och OCR-arbetsfiler i bildimporten | Separat privat underkatalog för bildjobb, utanför checkout och ordinarie backup | Nej |
 | Lokala driftloggar | `/var/log/household-finance/` eller systemjournal med begränsad åtkomst | Nej |
 | Krypterade säkerhetskopior | Separat privat backupmål utanför repot; ingen offentlig moln-/CI-artifakt | Nej |
 
@@ -23,7 +23,11 @@ Med SQLite lagras ekonomidata på appens lokala disk. Med separat PostgreSQL lag
 
 När första filbaserade browserprovet tillfälligt skapar en export på användarens dator sparas den utanför Git-checkouts och molnsynkade mappar. Efter verifierad import till panelens valda databas tas den tillfälliga kopian bort enligt den valda lokala rutinen. Senare direkt synk kan undvika detta filsteg. Radering av en fil beskrivs inte som garanterad fysisk radering av lagringsmediet.
 
-För den planerade [mobilimporten från SEB och Nordea](MOBILE_IMPORT.md) sker bildtolkning lokalt i den privata VM:n. Råbilder och OCR-arbetsfiler ska rensas vid bekräftad import eller avbruten granskning; övergivna bildjobb förfaller efter 30 minuter och gallras även vid nästa uppstart. Detta är krav på en kommande funktion, inte redan implementerad gallring. Bildoriginal på mobilen och eventuell synk av bildbiblioteket behöver en separat lokal rutin; panelen kan inte radera dem. Verkliga bilder och OCR-texter får inte bli underlag för externa AI-tjänster, repo-fixtures eller felrapporter.
+[Bildimporten från SEB och Nordea](MOBILE_IMPORT.md) i paket 0.4.0 tolkar bilder lokalt. Jobben ligger under `image-jobs/` i den privata datakatalogen, med katalogrättighet 0700 och filrättighet 0600. Bilden kodas om till PNG utan ursprunglig metadata och filnamn; endast jobbets inloggade ägare får läsa bild, OCR-underlag och granskning. Innehållet skickas inte till externa OCR-tjänster eller loggar.
+
+Bildjobb och OCR-arbetsfiler raderas vid bekräftad import eller avbruten granskning. Övergivna jobb förfaller efter 30 minuter och gallras vid åtkomst, uppstart och var 60:e sekund medan tjänsten körs. **Katalogen `image-jobs/` måste undantas från backup.** Gallringen är ingen garanti om fysisk radering från lagringsmediet. Strukturerade uppgifter, lokala identiteter, kvitton och förhandsgranskningar i databasen är separata privata data och försvinner inte med bildjobbet.
+
+Bildoriginal på mobilen och eventuell synk av bildbiblioteket behöver en separat lokal rutin; panelen kan inte radera dem. Verkliga bilder och OCR-texter får inte bli underlag för externa AI-tjänster, repo-fixtures eller felrapporter. De två paketerade PNG-exemplen är helt påhittade och härleds från JSON-demot, inte från en verklig bankbild.
 
 Driftdata ska vara tillgängliga endast för tjänsten och behörig administratör. Grundläget är privata datakataloger med rättighet 0700 och känsliga filer 0600. PostgreSQL får en separat databas och begränsad applikationsroll; appen ska inte använda serverns administratörskonto. Serveranslutningen begränsas till privat nät och verifierad TLS. Verkliga adresser, rollnamn, certifikat och lösenord dokumenteras endast privat.
 

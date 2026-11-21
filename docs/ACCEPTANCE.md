@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för panelen, design v0.7 och paket 0.3.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
+2026-11-21. **Acceptansspecifikation för panelen, design v0.8 och paket 0.4.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -78,6 +78,26 @@ Importera en batch för ett påhittat `source_account_alias`, och försök däre
 
 Förväntat: den historiska kontoavgränsningen ger `SOURCE_ACCOUNT_SCOPE_CONFLICT`, utan att något sparas. Bekräftad mappning får inte kringgå kontrollen. En batch som redan innehåller flera källkonton ger `MULTIPLE_ACCOUNT_SCOPES`. Det andra faktiska kontot kan importeras till en separat lokal plan. Personliga inkorgar behåller sina egna identiteter.
 
+## 13. Bildgranskning, rättningar och samma post igen
+
+Ladda upp en helt syntetisk PNG/JPEG, välj rätt bank, källperson, plan och vy. Rätta ett förslag, välj uttryckligen ny post och bekräfta observation och granskning. Förhandsgranska, rätta igen och skapa en ny granskning före sparning. Prova sedan exakt samma bild och en ändrad bild av samma post.
+
+Förväntat: bara den senast granskade versionen kan sparas; redigerade belopp och referensnollor bevaras. Exakt återuppladdning ger samma kvitto utan nya poster. Ny eller beskuren bild kräver uttryckligt val av samma befintliga post. Två olika nya betalningar med liknande fält förblir två. En äldre observation skriver inte över nyare. Alla bildsamlingar är partiella, och okända värden förblir okända.
+
+En betalning kan kopplas till en tidigare importerad faktura och en bokföring till rätt betalning, så att samma behov inte räknas två gånger. Kopplingar kan inte gå till annan bank, plan eller fel typ. Befintliga länkar bevaras när nästa bild utelämnar dem. Öresbelopp skickas som heltalssträngar och negativa saldon bevaras utan flyttalsförlust.
+
+## 14. Ägare, senaste granskning och gallring
+
+Låt en annan inloggad användare försöka läsa eller spara ett bildjobb. Försök spara en äldre granskning efter en rättning, en förhandsgranskning efter avbryt och en bildgranskning via den vanliga JSON-endpointen. Prova ett förfallet jobb samt återförsök efter en lyckad commit där bilden har gallrats.
+
+Förväntat: ägarskap, origin/CSRF och jobbets senaste granskning kontrolleras. JSON-commit får inte kringgå bildgranskningen. Saknat jobb tillåter endast kvittoreplay för redan sparad bild, aldrig en ny import. Bildfiler raderas efter commit/avbryt; övergivna jobb förfaller efter 30 minuter och gallras vid åtkomst, uppstart och periodiskt. Filrättigheter är privata och backup ska undanta `image-jobs/`. Ingen fysisk raderingsgaranti utlovas.
+
+## 15. Bildformat, begränsningar och lokal OCR
+
+Prova påhittat bildinnehåll med fel filtyp, flerbildsformat, för stor fil, för många pixlar eller för lång sida. Prova lokal Tesseract, saknat svenskt språkpaket och otillgänglig OCR. Använd en syntetisk markör för att kontrollera diagnostik.
+
+Förväntat: endast faktisk PNG/JPEG inom 8 MiB, 16 miljoner pixlar och 8 192 pixlar accepteras. OCR har begränsad tid och utdata; osäker tolkning kräver manuell kontroll och manualflödet fungerar utan OCR. Bilden kodas om utan metadata. Rådata, referenser, OCR-text och ursprungsfilnamn hamnar inte i loggar. Separata bankval och syntetiska exempel bevisar inte att verkliga banklayouter fungerar.
+
 ## Automatiserad verifiering i repot
 
 | Område | Testunderlag |
@@ -85,9 +105,12 @@ Förväntat: den historiska kontoavgränsningen ger `SOURCE_ACCOUNT_SCOPE_CONFLI
 | Status, kvarvarande betalningsbehov, räkningsläge utan saldo, reservationer, uppskattningar och prognos | `tests/test_forecast.py` |
 | Förhandsgranskning, kvitto, konflikt, ålder, identitet, historisk kontoavgränsning och atomisk sparning | `tests/test_import.py` mot båda motorerna |
 | Bundlad fil, räkningsläge, övergång till saldo och 30/60/90-dagarsfacit | `tests/test_demo.py` mot båda motorerna, [DEMO.md](DEMO.md) |
+| Bildvalidering, lokal OCR, privata jobb och gallring | `tests/test_image_ingest.py` |
+| Explicit bildgranskning, identitet, kopplingar och commit | `tests/test_image_review.py` mot båda motorerna |
+| Autentiserade bild-endpoints och skydd mot kringgående av granskningen | `tests/test_image_web.py` |
 | Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 har **225 godkända tester utan överhoppade fall**, med SQLite och isolerad PostgreSQL. Provresultat ersätter inte ett verkligt driftprov med HTTPS och återläsning.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.4.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
 
 ## Verifieringsordning under implementation
 
@@ -97,8 +120,8 @@ Databasgrunden ska provas mot en verklig SQLite-fil och en isolerad PostgreSQL-t
 
 ### Tillagt i v0.3: gränsen mot Git
 
-Använd helt syntetiska uppgifter för att prova en installation med privat datakatalog utanför checkouten. Gör import, felaktig import och backup. Förväntat: rader sparas i vald privat databas, och SQLite-fil, temporära filer, loggar och backup skrivs bara till valda privata platser utanför checkouten. Kodcheckoutens innehåll ändras inte. Loggar och felmeddelanden återger inte testpostens kontonummer, referens eller payload. Försök därefter ange data-/logg-/backupkatalog eller anslutningsfil inne i checkouten, även via symbolisk länk: start/import ska nekas med ett neutralt fel. Import- och backupdelarna är kommande implementationstester, inte redan verifierat beteende.
+Använd helt syntetiska uppgifter för att prova en installation med privat datakatalog utanför checkouten. Gör import, felaktig import och backup. Förväntat: rader sparas i vald privat databas, och SQLite-fil, temporära filer, loggar och backup skrivs bara till valda privata platser utanför checkouten. Kodcheckoutens innehåll ändras inte. Loggar och felmeddelanden återger inte testpostens kontonummer, referens eller payload. Försök därefter ange data-/logg-/backupkatalog eller anslutningsfil inne i checkouten, även via symbolisk länk: start/import ska nekas med ett neutralt fel. Importens privata dataplacering och neutrala felhantering ingår i de automatiska proven. Installationens verkliga backup och återläsning är ett separat driftprov.
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 
-Nästa bankimportetapp omfattar både SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Mobil bildväljare, lokal OCR och redigerbar granskning före preview/commit är ännu endast dokumenterade. Tillgång till användbara skärmbilder och korrekt avläsning jämförs lokalt med originalet i båda bankerna; inga verkliga bilder hör hemma i repot. Ett lyckat syntetiskt test får inte räknas som verifierat bankstöd eller ett visuellt mobilprov. Acceptansstatus och eventuella blockerare hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: användbara skärmbilder och korrekt avläsning av en befintlig ny e-faktura och en redan signerad framtida betalning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett lyckat syntetiskt test får inte räknas som verifierat bankstöd eller ett visuellt mobilprov. Det nya lokala funktionsprovet gäller **0.4.0**; användarens godkända **0.3.0-prov återöppnas inte**. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

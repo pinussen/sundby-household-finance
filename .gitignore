@@ -19,6 +19,7 @@ runtime/
 instance/
 local/
 imports/
+image-jobs/
 exports/
 invoices/
 attachments/

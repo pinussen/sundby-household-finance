@@ -1,12 +1,32 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.6, 2026-11-21, för paket 0.3.0. **Panelens strukturerade JSON-import är implementerad; bankavläsning och bildtolkning är ännu inte implementerade eller verifierade.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.7, 2026-11-21, för paket 0.4.0. **Strukturerad JSON-import och lokal bildimport är implementerade. Bildtolkningen läser generella etiketter; verkliga bankvyer är ännu inte verifierade.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
-**Både SEB och Nordea ingår. Mobil bildimport prioriteras:** användaren väljer skärmbilder i panelen, lokal OCR i VM:n ger bankspecifika förslag, och användaren granskar/redigerar dem före samma validerade preview och commit som JSON-importen. Om bankapparna tillåter användbara skärmbilder och vilka fält som syns behöver provas lokalt i båda bankerna. Flöde, lokal identitetsmatchning, täckning och gallring beskrivs i [MOBILE_IMPORT.md](MOBILE_IMPORT.md).
+**Både SEB och Nordea ingår som valda bankkällor i bildimporten.** Användaren väljer en PNG/JPEG i panelen, lokal Tesseract ger förslag, och användaren granskar och redigerar dem före samma validerade preview och commit som JSON-importen. Etikettläsningen är generell och har inte verifierats mot verkliga banklayouter. Skärmbildsmöjlighet och faktiska fält behöver provas lokalt i båda bankerna. Flöde, lokal identitetsmatchning, täckning och gallring beskrivs i [MOBILE_IMPORT.md](MOBILE_IMPORT.md).
 
-Bildsteget är en kommande komponent; befintliga import-endpoints tar strukturerad JSON. Råbilder och OCR-text hålls i privat lagring utanför Git, och källperson/källkonto väljs uttryckligen. OCR får inte gissa bort ett okänt belopp, ändra datumets betydelse eller bekräfta en betalning på egen hand. Importerade rader sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
+Bildsteget har egna autentiserade endpoints; JSON-importens endpoints tar fortsatt strukturerad JSON. Bilder och OCR-text hålls i privat lagring utanför Git, och källperson och källkonto väljs uttryckligen. OCR får inte gissa bort ett okänt belopp, ändra datumets betydelse eller bekräfta en betalning på egen hand. Importerade rader sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
+
+### Bildjobb och granskning
+
+| Operation | Endpoint och innebörd |
+|---|---|
+| Ladda upp | `POST /api/image-import/jobs`: rå PNG/JPEG som body, vald plan, bank, källperson, källkontoalias och vy som anropsparametrar. Exakt tidigare bild kan ge befintligt kvitto redan före OCR. |
+| Läs jobb och bild | `GET /api/image-import/jobs/{id}` respektive `GET /api/image-import/jobs/{id}/image`, endast för jobbets ägare. |
+| Välj befintlig post | `GET /api/image-import/jobs/{id}/candidates?record_type=...`, högst 100 kandidater i rätt bank, plan och typ; fakturakandidater avgränsas även till källperson. |
+| Granska | `POST /api/image-import/jobs/{id}/preview`, med rättade fält och bekräftelserna nedan. |
+| Spara | `POST /api/image-import/jobs/{id}/commit`, med enbart `preview_id` från jobbets senaste granskning. |
+| Avbryt | `DELETE /api/image-import/jobs/{id}`, som tar bort jobbets temporära bildfiler. |
+| Syntetiska exempel | Inloggat `GET /api/image-import/examples/{name}` för `seb-invoice.png` och `nordea-payment.png`. |
+
+Bildgranskningens JSON har obligatorisk tidszonsmedveten `observed_at` och tre booleska bekräftelser som måste vara `true`: `observation_confirmed`, `review_confirmed`, `confirm_account_mapping`. `records` innehåller 1–50 rader med `client_id`, explicit `decision="new"` eller `"existing"`, valfritt `existing_record_id`, `linked_invoice_id`, `linked_payment_id` samt `record` med endast tillåtna redigerbara fält. Varje `client_id` är unikt i jobbet. Samma befintliga post får inte väljas två gånger.
+
+`record.amount_minor` är en **heltalssträng eller null** i bildgranskningens webbkontrakt och konverteras exakt på servern. Det skiljer sig från den vanliga JSON-importfilens heltal. Flyttal, JSON-tal, booleska värden och tvetydiga beloppssträngar avvisas. Referens är text. Klienten får inte sätta käll-ID, observationstid inne i posten, evidens, härledningsregler eller råa relationer; servern bygger metadata och kontrollerar de uttryckligt valda målposterna. Länkar gäller tidigare importerade poster av rätt typ i samma bank och plan, inte nya rader i samma bildjobb.
+
+Servern sätter `source` till vald bank, `parser_version="image-review-v1"`, `evidence_kind="bank_ui"` och `data_classification="private"`. Samlingens täckning är alltid `partial`, med faktiskt radantal och `PARTIAL_SCREENSHOT`. Observationstiden får inte ligga efter jobbets uppladdningstid. Andra vyer än fakturor kräver källkontoalias.
+
+Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldre granskning efter en rättning avvisas. Saknas jobbet tillåts endast återgivning av ett redan sparat bildkvitto för samma granskningsägare; ingen ny commit. Den vanliga JSON-endpointen `/api/import/commit` avvisar bildgranskningar med `IMAGE_PREVIEW_REQUIRES_IMAGE_ROUTE`, så den kan inte kringgå bildjobbets bindning eller avbrytning.
 
 ### Alternativ avläsning i desktopwebben
 
@@ -133,7 +153,7 @@ En relation är ett objekt med `source_record_id`, valfri `source` och för pers
 }
 ```
 
-`match_state="linked"` betyder en uttrycklig koppling som ska granskas i förhandsgranskningen. Importören kontrollerar att målposten finns i samma konto eller batch. En okänd mållänk ger kontrollbehov. Liknande belopp eller namn skapar ingen automatisk koppling. I första gränssnittet rättas en osäker matchning genom ett granskat uppdaterat underlag; automatisk kandidatmatchning och en särskild dialog för manuella sammanslagningar ingår inte.
+`match_state="linked"` betyder en uttrycklig koppling som ska granskas i förhandsgranskningen. Importören kontrollerar att målposten finns i samma konto eller batch. En okänd mållänk ger kontrollbehov. Liknande belopp eller namn skapar ingen automatisk koppling. JSON-flödet rättar en osäker matchning genom ett granskat uppdaterat underlag. Bildflödet har uttryckligt val av befintliga poster och tillåtna länkar, men gör ingen automatisk sammanslagning av liknande rader.
 
 Kopplingsbeslut bevaras när samma post observeras igen. En utelämnad relation eller `null` raderar inte en tidigare koppling; både förhandsgranskningen och det sparade resultatet innehåller den bevarade relationen. Tidigare osäkerhet kring en bevarad relation försvinner inte heller genom att fältet utelämnas. En uttryckligen angiven ny relation ersätter den tidigare efter granskning och visas med `LINK_CHANGED`; okänt mål eller annan matchningsstatus än `linked` ger fortsatt kontrollbehov.
 
@@ -160,7 +180,7 @@ Faktiska källkonton och personliga inkorgar behåller sina avgränsningar. Sakn
 - `(source, batch_id)` och en serverberäknad hash binder återförsök till samma payload. Samma ID/samma innehåll returnerar föregående kvitto. Samma ID/annat innehåll ger konflikt och ändrar inget.
 - En upprepad post i en ny batch matchas separat. Ny observation får uppdatera status/uppgifter och behåller föregående observation i historiken; identiteten byts inte bara för att belopp eller status ändrats.
 - Stabil fakturaidentitet omfattar rätt bank och personlig inkorg. Stabil betalnings-/transaktionsidentitet omfattar rätt bank och konto. Två personers observation av samma kontotransaktion ska inte skapa två kontoeffekter.
-- Saknas stabil identitet använder den nuvarande JSON-importen en identitet inom batchen och markerar kontrollbehov. Den kommande bildimporten måste lägga till lokal kandidatmatchning utifrån exempelvis mottagare, referens, belopp och datum, med uttrycklig användarbekräftelse. Likhet är inte bevis; en ny skärmbild eller en tvetydig post får inte automatiskt bli samma faktura. Se [bildimportens identitetskrav](MOBILE_IMPORT.md#identitet-datum-och-täckning).
+- Saknas stabil identitet använder JSON-importen en identitet inom batchen och markerar kontrollbehov. Bildflödet kräver uttryckligt val av ny eller befintlig post. En ny post får servergenererat `local-image-v1:...`; det påstås inte vara ett bank-ID. Ny bild av befintlig post återanvänder den valda postens stabila käll-ID. Exakt bilddigest tillsammans med bank, källperson och plan ger ett deterministiskt batch-ID och befintligt importkvitto. Likhet mellan belopp eller referenser orsakar aldrig automatisk sammanslagning. Se [bildimportens identitetskrav](MOBILE_IMPORT.md#identitet-datum-och-täckning).
 - Koppling betyder inte full reglering: belopp och valuta måste stämmas av. En säker delbetalning lämnar ett restbelopp; annars visas beloppsavvikelse och granskningsbehov.
 - Frånvaro, även i en komplett lista, ändrar inte status till betald. En senare explicit bankuppgift kan däremot uppdatera status.
 - Äldre exporter får inte skriva över nyare status/saldo. De får sparas som äldre observationer. Tidskonflikter visas för granskning.
@@ -173,7 +193,7 @@ Faktiska källkonton och personliga inkorgar behåller sina avgränsningar. Sakn
 
 Granskningen lagras privat i databasen och binds till importören. Den gäller i 30 minuter. Bekräftelse tar bara ett gransknings-ID; klienten får inte skicka ett ersättningsinnehåll i detta steg. En atomisk revisionskontroll skyddar mot ändringar sedan granskningen. Äldre observationer behålls i historiken utan att skriva över nya; motstridiga uppgifter vid samma observationstid markeras för granskning.
 
-Webben visar granskningen före knappen för sparning. CLI skriver en privat granskningsfil utanför checkouten och anger dess lokala sökväg. Den filen räknas som privat ekonomidata och behöver lokal rensning när den inte längre behövs. Samma krav gäller lagrade förhandsgranskningar i databasen; automatisk gallring är ännu inte implementerad.
+Webben visar granskningen före knappen för sparning. CLI skriver en privat granskningsfil utanför checkouten och anger dess lokala sökväg. Den filen räknas som privat ekonomidata och behöver lokal rensning när den inte längre behövs. Samma krav gäller lagrade förhandsgranskningar i databasen; automatisk gallring av dessa databasrader är ännu inte implementerad. Det är skilt från bildjobbens filer, som redan gallras efter commit/avbryt och 30 minuters livslängd enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#privat-lagring-och-gallring).
 
 Samma regler ska gälla i SQLite och PostgreSQL. Bekräftelsens revisionskontroll och ändringar måste ingå i samma transaktion; en låsningsmetod som bara fungerar i en motor räcker inte. Import mot en otillgänglig vald databas ska misslyckas tydligt och får inte hamna i en automatiskt skapad reservdatabas.
 
@@ -185,7 +205,7 @@ Om ett tillägg väljs efter verifierad avläsning kan det paras mot en fast HTT
 
 Anrop från tilläggets egen kontext med specifika host permissions är skilt från content-script-anrop; se [Chromes nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Lokal TLS, faktisk webbläsare, VPN och eventuella nätverksrestriktioner måste provas. Serverkvitto och samma batch-ID krävs för säkra återförsök. Detta är ännu inte implementerat eller utlovat för någon viss mobilwebbläsare.
 
-## 7. När första teknikprovet är klart
+## 7. När de verkliga bankproven är klara
 
 - En befintlig e-faktura och en befintlig signerad framtida betalning i vardera SEB och Nordea kan avläsas var för sig med rätt belopp, datum, konto/källägare och status.
 - Originaldata jämförs visuellt med förhandsgranskningen. Parsern skiljer förberett uppdrag från signerat.
@@ -193,6 +213,6 @@ Anrop från tilläggets egen kontext med specifika host permissions är skilt fr
 - Exportens tillåtna fält granskas, och inga autentiseringsuppgifter eller sessionslänkar finns med.
 - Samma export kan importeras två gånger utan dubbla händelser.
 
-För mobil bildimport gäller även [kraven på ny bild av samma faktura, lokal matchning och gallring](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna).
+Det implementerade syntetiska bildflödet ersätter inte dessa verkliga bankprov. För mobil bildimport gäller även [kraven på ny bild av samma faktura, lokal matchning och gallring](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna).
 
 Det här provet kräver inte bankbetalning, publicering av tillägget eller att bankens interna API:er undersöks. Om avläsning enligt relevanta villkor inte fungerar används samma importkontrakt med manuell inmatning.

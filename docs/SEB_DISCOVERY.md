@@ -2,7 +2,7 @@
 
 Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåståenden. Ingen inloggad bankvy har undersökts i arbetet. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
 
-**Uppdaterad inriktning:** nästa bankimportetapp omfattar både SEB och Nordea, med mobil bildimport som prioriterat spår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Om bankapparna medger användbara skärmbilder är ännu inte kontrollerat. Det befintliga SEB-underlaget nedan ger inte motsvarande belägg för Nordea.
+**Aktuell implementation:** version 0.4.0 innehåller lokal bildimport med granskning för både SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Tolken använder generella svenska fältnamn. Verkliga banklayouter och möjligheten att ta användbara skärmbilder i respektive app är ännu inte kontrollerade. Det befintliga SEB-underlaget nedan ger inte motsvarande belägg för Nordea.
 
 ## Vad som är belagt
 
@@ -48,13 +48,13 @@ Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betaln
 
 Dokumentera fältnamn och allmän struktur med helt syntetiska exempelvärden. Verkliga skärmbilder och exporter stannar lokalt även när de maskeras; de får inte användas som fixtures eller skickas till GitHub/externa kodassistenter. Kontonummer, personnummer, verklig OCR och sessionslänkar ska inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från den allmänna strukturen enligt [PRIVACY.md](PRIVACY.md).
 
-Efter denna observation kan parsern avgränsas. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
+Efter denna observation kan bildtolkarens generella etikettregler anpassas till verifierade bankvyer. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
 
-## Nordea i nästa bankimportetapp
+## Nordea i bildimporten
 
 Nordeas officiella kontoutdragssida anger export av kontoutdrag som PDF eller CSV. [N1] Det är användbart för transaktionsimport men bevisar inte åtkomst till inkomna e-fakturor, framtida uppdrag eller användbara skärmbilder i appen.
 
-Nordea ingår nu tillsammans med SEB i nästa bankimportetapp. Nordeas faktura-/betalningsstatusar, datum, synliga referenser/ID:n och listtäckning måste observeras separat innan en bildtolkare eller annan adapter kan beskrivas som fungerande. SEB:s etiketter eller tidsregler får inte återanvändas som om de gällde Nordea. Båda adaptrarna ska lämna samma validerade importformat med separata bankidentiteter; inga bankadaptrar är implementerade ännu.
+Nordea ingår tillsammans med SEB i den implementerade bildimporten. Nordeas faktura-/betalningsstatusar, datum, synliga referenser/ID:n och listtäckning måste fortfarande observeras separat innan tolkningen av verkliga bankvyer kan beskrivas som verifierad. SEB:s etiketter eller tidsregler får inte återanvändas som om de gällde Nordea. Båda bankkällorna lämnar samma validerade importformat med separata bankidentiteter. De syntetiska bilderna bevisar importflödet, inte bankernas faktiska layout.
 
 ## Källor
 

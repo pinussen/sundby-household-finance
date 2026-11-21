@@ -2,13 +2,13 @@
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar och kommande autogiron. Utan saldo visar den utgifter per datum och ackumulerat; med saldo visar den också saldoprognos och påfyllningsbehov. Betalningar hanteras i banken.
 
-**Status 2026-11-21: design v0.7, paket v0.3.0. Körbar testversion med syntetisk import, personlig inloggning, räkningsläge utan saldo och saldoprognos är klar i repot. 225 automatiska tester passerar utan överhoppade fall, med SQLite och isolerad PostgreSQL. Separat demokörning av 0.2.0 i målmiljön har rapporterats godkänd; uppdatering, privat HTTPS, klienternas webbprov och bankavläsning återstår. Repot är fortsatt privat.**
+**Status 2026-11-21: design v0.8, paket v0.4.0. Bildimport med lokal OCR, redigerbar granskning och explicit matchning finns i panelen för SEB och Nordea. JSON-import, personlig inloggning, räkningsläge utan saldo och saldoprognos finns fortsatt. Användarens VM-prov av 0.3.0 är godkänt och avslutat. Det nya bildflödet i 0.4.0 behöver installeras och provas lokalt; bankernas verkliga mobilvyer är ännu inte verifierade. 311 automatiska tester passerar utan överhoppade fall, med SQLite och isolerad PostgreSQL; provgränserna finns i designen. Repot är fortsatt privat.**
 
 - [Kör testversionen](docs/RUNNING.md)
 - [Testfil och förväntat resultat](docs/DEMO.md)
 - [Design, avgränsning och aktuell projektstatus](docs/DESIGN.md)
 - [Importkontrakt och första tekniska prov](docs/IMPORT_CONTRACT.md)
-- [Planerad mobil bildimport för SEB och Nordea](docs/MOBILE_IMPORT.md)
+- [Mobil bildimport för SEB och Nordea](docs/MOBILE_IMPORT.md)
 - [Verifierat SEB-underlag och kvarvarande observationer](docs/SEB_DISCOVERY.md)
 - [Acceptansfall och verifieringsgränser](docs/ACCEPTANCE.md)
 - [Gränsen mellan publik källkod och privata driftdata](docs/PRIVACY.md)
@@ -25,7 +25,7 @@ Prova räkningsläget med `household-finance demo-init --without-balance` i en n
 
 Loggrättningen från paket **0.2.1** ingår: SQLAlchemy kunde skriva hämtade databasrader vid DEBUG trots dolda bind-parametrar. Appens råa engine-/poolloggar blockeras, medan neutrala felkoder och annan apploggning finns kvar. Rättningen verifierades då med 202 tester och kräver ingen ny schema-migration. Se [databasloggning](docs/DATABASE.md#databasloggning).
 
-Nästa bankimportetapp omfattar **både SEB och Nordea**. Mobil bildväljare, lokal OCR i VM:n och redigerbar granskning före befintlig preview/commit är dokumenterade i [mobilplanen](docs/MOBILE_IMPORT.md), men ännu inte implementerade eller verifierade. Användbara skärmbilder och fält måste provas lokalt i båda bankerna. Testversionen gör inga bankanrop eller betalningar.
+Bildimporten tar **en PNG/JPEG i taget** och visar bilden bredvid redigerbara fält. Användaren bekräftar observationstid, väljer ny eller befintlig post och granskar före sparning. Tesseract körs lokalt; manuell bildgranskning fungerar även utan OCR. Tolken läser generella etiketter och har ännu inte verifierats mot bankernas verkliga layouter. Två helt syntetiska exempel kan hämtas i bildpanelen; se [bildflödet](docs/MOBILE_IMPORT.md) och [demofacit](docs/DEMO.md#bildimport-med-påhittade-exempel). Testversionen gör inga bankanrop eller betalningar.
 
 Repot förbereds för möjlig framtida publicering. Kod och helt syntetiska exempel hör hemma här. Verkliga kontonummer, kontomappning, fakturor och saldon hör hemma i den valda privata databasen; exporter, lokala inställningar, loggar och säkerhetskopior hålls också utanför kodträdet. Med separat PostgreSQL finns databasraderna på den servern och behöver egen backup. Även maskerade verkliga underlag stannar i den privata installationen. Bankens sessionsdata samlas inte in.
 

@@ -1,10 +1,10 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.7**, paket **0.3.0**, 2026-11-21. Status: kodleverans med syntetisk import, personlig inloggning, räkningsläge utan saldo och saldoprognos är verifierad för repoöverlämning. Separat demo av 0.2.0 i målmiljön har rapporterats godkänd; uppdatering, privat HTTPS, klienternas webbprov, återläsning och bankintegration återstår.
+Designversion **0.8**, paket **0.4.0**, 2026-11-21. Status: bildimport med lokal OCR, redigerbar granskning och explicit identitetsmatchning är implementerad; **311 automatiska tester passerar utan överhoppade fall**. Användarens VM-prov av 0.3.0 är godkänt och avslutat. Det nya bildflödet i 0.4.0 behöver installeras och provas lokalt; verkliga banklayouter är ännu inte verifierade.
 
 ## 1. Syfte och beslutad inriktning
 
-En privat, självhostad webbpanel där två hushållsmedlemmar med egna inloggningar ser samma ekonomi. Både SEB och Nordea ingår från nästa bankimportetapp, med mobil bildimport som prioriterat spår. Användaren godkänner betalningar hos banken; panelen samlar överblick, åtgärdsbehov och planering, även innan ett gemensamt bankkonto finns.
+En privat, självhostad webbpanel där två hushållsmedlemmar med egna inloggningar ser samma ekonomi. Både SEB och Nordea finns som valda bankkällor i den lokala bildimporten. Användaren godkänner betalningar hos banken; panelen samlar överblick, åtgärdsbehov och planering, även innan ett gemensamt bankkonto finns.
 
 Vardagsfrågorna är: Vilka räkningar finns? Vilka väntar på godkännande? Vilka har signerats? Vad väntas dras automatiskt? Hur stora utgifter återstår vid olika datum? När ett saldo finns: hur mycket finns kvar och när behöver kontot fyllas på?
 
@@ -35,7 +35,7 @@ Kodsteget omfattar `Account`, `BalanceSnapshot`, transaktioner, gemensamma migra
 
 **Status: databasgrunden klar, kriterierna ovan verifierade med syntetiska data.** 62 tester passerade utan överhoppade fall. Testresultat och körinstruktioner hör till [DATABASE.md](DATABASE.md). Inga tester mot en verklig hushållsdatabas ingår. Byte mellan motorerna flyttar inte befintliga data; ett sådant överföringsverktyg ligger utanför detta kodsteg.
 
-### Aktuell leverans: körbar testversion i repot
+### Avslutad del: panelen i paket 0.3.0
 
 Koden och testunderlagen är klara för överlämning när den syntetiska filen kan förhandsgranskas, importeras och visas i panelen, med samma resultat i SQLite och PostgreSQL. Den befintliga panelens krav behålls:
 
@@ -48,24 +48,42 @@ Koden och testunderlagen är klara för överlämning när den syntetiska filen 
 
 Kriterierna omfattar från v0.3 även separationen mellan kod och driftdata: verkliga importer får inte skriva till repot, och loggar/fel får inte återge privat innehåll. Det ska verifieras i implementationen före användning med verkliga data.
 
-**Aktuell verifieringsstatus: repoetappen klar.** Den samlade körningen `python -m pytest --require-postgres -q --tb=short` gav **225 passerade tester, inga överhoppade fall**, med SQLite och en verklig isolerad PostgreSQL. Testerna omfattar bland annat atomisk import, återförsök utan dubbletter, historisk kontoavgränsning, ofullständigt eller filtrerat underlag, bevarade fakturakopplingar, räkningsläge utan saldo, övergång till saldoprognos, personlig inloggning, CSRF, sessionsavslut och neutral felhantering. Loggproven från 0.2.1 ingår fortsatt. En befintlig beroendevarning om Starlettes HTTP-testklient kvarstår; den gav inget testfel.
+**Historisk verifiering av paket 0.3.0: repoetappen klar.** Den samlade körningen `python -m pytest --require-postgres -q --tb=short` gav **225 passerade tester, inga överhoppade fall**, med SQLite och en verklig isolerad PostgreSQL. Testerna omfattar bland annat atomisk import, återförsök utan dubbletter, historisk kontoavgränsning, ofullständigt eller filtrerat underlag, bevarade fakturakopplingar, räkningsläge utan saldo, övergång till saldoprognos, personlig inloggning, CSRF, sessionsavslut och neutral felhantering. Loggproven från 0.2.1 ingår fortsatt. En befintlig beroendevarning om Starlettes HTTP-testklient kvarstår; den gav inget testfel.
 
-Wheel-paketet 0.3.0 installerades separat från källträdet; dess 20 paketfiler stämde med källan. CLI-flödet `demo-init --without-balance` följt av vanlig `demo-init` passerade i en ny temporär databas. Det funktionella DOM/HTTP-provet omfattade inloggning, fakturafilter, 90-dagarskurva, förhandsgranskning, återimport utan dubbletter, säker textrendering av påhittad HTML, ny räkningsplan, 13 450 kr i utgifter utan saldo, senare saldoimport med 5 450 kr i påfyllning och utloggning. Provet verifierar körbarheten och webblogiken; visuell kontroll i en renderande webbläsare och mobilprov återstår i driftmiljön. [ACCEPTANCE.md](ACCEPTANCE.md) skiljer panelens automatiska fall från observation i en verklig bank.
+Wheel-paketet 0.3.0 installerades separat från källträdet; dess 20 paketfiler stämde med källan. CLI-flödet `demo-init --without-balance` följt av vanlig `demo-init` passerade i en ny temporär databas. Det funktionella DOM/HTTP-provet omfattade inloggning, fakturafilter, 90-dagarskurva, förhandsgranskning, återimport utan dubbletter, säker textrendering av påhittad HTML, ny räkningsplan, 13 450 kr i utgifter utan saldo, senare saldoimport med 5 450 kr i påfyllning och utloggning. Detta utvecklingsprov verifierade körbarheten och webblogiken; användarens efterföljande godkända VM-prov redovisas nedan. [ACCEPTANCE.md](ACCEPTANCE.md) skiljer panelens automatiska fall från observation i en verklig bank.
 
 **Rättning i paket 0.2.1, historiskt prov:** det tidigare loggprovet täckte misslyckad skrivning men fångade inte DEBUG-loggning av lyckade SELECT-resultat. Läckan reproducerades med en påhittad markör. Rå engine-/pooldiagnostik filtreras enligt [DATABASE.md](DATABASE.md#databasloggning); samma regression faller på markörläckan mot den gamla koden och passerar efter rättningen. Den samlade körningen gav då **202 godkända tester utan överhoppade fall**, inklusive åtta loggtester för läsning/import, DEBUG/echo, direkta handlers, återskapad pool och poolfel. Det installerade 0.2.1-paketet provades också med migration, demoimport och verklig SELECT under DEBUG. Inga tabeller ändrades.
 
-**Rapporterat prov i målmiljön:** driftansvarig har meddelat att commit `11eed54` installerats i en separat Pythonmiljö, att samtliga dåvarande 194 tester passerat inklusive isolerad PostgreSQL och att demots inloggning och påfyllning på 5 450 kr stämt. Rapporten avser 0.2.0; uppdatering till 0.3.0 behöver göras separat. Ingen verklig hushållsdatabas ingick i provet. Testtjänsten var stoppad och privat webbåtkomst ännu inte öppnad. Detta är återrapporterad driftstatus, inte ett oberoende nät-/webbläsarprov från utvecklingsmiljön.
+**Rapporterat prov i målmiljön:** driftansvarig rapporterade först ett lyckat separat demo- och databasprov av 0.2.0 med 194 tester. Användaren har därefter uttryckligen bekräftat att **0.3.0 provkörts i VM:n och ser bra ut**. Det panelprovet är avslutat och ska inte begäras om igen. Detta är återrapporterad driftstatus, inte ett oberoende nät- eller återläsningsprov från utvecklingsmiljön. Det nya lokala provet nedan gäller bildfunktionen i 0.4.0.
 
 Denna repoetapp omfattar en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartillägg, bankhämtning, betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i kodleveransens utförda prov. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
 
-Automatiska tester ersätter inte ett driftprov med båda användarna. Det är användarens återstående körning; utvecklingen och repoöverlämningen kan bli klar före det provet.
+Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov av 0.3.0 är redan genomfört; återstående nya funktionsprov gäller 0.4.0.
+
+### Aktuell leverans: lokal bildimport i paket 0.4.0
+
+Denna kodleverans är avgränsad till ett fungerande lokalt bildflöde med syntetisk verifiering. Följande leveranskriterier är fasta:
+
+1. Inloggad användare kan välja SEB eller Nordea, rätt lokal plan och källperson samt en av fem vyer: faktura, betalning, autogirodragning, bokförd transaktion eller saldo. En PNG/JPEG valideras på servern; högst 8 MiB, 16 miljoner pixlar och 8 192 pixlar på längsta sidan.
+2. Lokal Tesseract ger redigerbara förslag med synlig bild. Saknad OCR eller svenska språkdata ger varning och tillåter manuell granskning. Användaren väljer uttryckligen status, observationstid och ny eller befintlig post; högst 50 poster får granskas i ett jobb.
+3. Granskningen går genom befintlig validering, preview och atomisk commit på båda databasmotorerna. Exakt bild återger befintligt kvitto; ändrad bild av samma post återanvänder explicit vald identitet. Länkar och äldre observationer följer befintliga regler, och två olika betalningar slås inte ihop automatiskt.
+4. Ägare, senaste granskning, databasrevision och origin/CSRF kontrolleras. Ett avbrutet eller gallrat jobb får inte användas för en ny commit, heller inte via JSON-flödets endpoint. Redan sparad bild kan återge kvitto. Bildfiler hålls privata och gallras efter commit/avbryt eller 30 minuter; `image-jobs/` undantas från backup.
+5. Två helt påhittade PNG-exempel från samma JSON-fixture följer med paketet och kan hämtas i bildpanelen. Dokumentationen beskriver installation, facit, datagräns och kvarvarande verkliga bankprov. Inga bankdata eller banksessioner används i repoarbetet.
+
+**Verifierat kodprov:** `python -m pytest --require-postgres -q --tb=short` gav **311 passerade tester, inga överhoppade fall**, på 17,41 sekunder. Det omfattar de tidigare 225 fallen samt 25 bild-/OCR-fall, 51 bildgranskningsfall och 10 bild-HTTP-fall. SQLite och ett nytt isolerat PostgreSQL-kluster används; inga befintliga databaser berörs. Riktig lokal Tesseract 5.5.0 kördes med engelska språkdata och varning för saknat svenskt språkpaket; Pillow 13.0.0 användes. Tester skiljer generella etikettregler från verkliga banklayouter.
+
+**Verifierat paketprov:** wheel 0.4.0 byggdes och installerades separat. Alla **25 paketfiler** matchade källträdet byte för byte, både i wheel och installation. Det installerade DOM/HTTP-provet körde appens HTML/JS mot riktig Uvicorn, en ny temporär SQLite-databas och lokal Tesseract. De två syntetiska PNG-exemplen gav 3 000 kr respektive 2 000 kr; efter användargranskade datum och statusar visades totalt **5 000 kr inför 2030-11-24** med visningsdatum 2030-11-21. Provet omfattade rättning efter preview, ny preview och commit, exakt återuppladdning, ändrade bildbytes med explicit befintlig matchning utan dubbelfaktura, bildgallring efter commit/avbryt och rensad bild/OCR-vy vid utloggning. Filvalet anpassades till JSDOM:s FileList-begränsning; övrig formulärvalidering behölls. Detta är ett funktionellt DOM-prov, inte visuell mobilrendering. Testserver och temporär databas avvecklades efter provet.
+
+**Kvarvarande provgränser:** installation och prov av den nya funktionen i användarens VM återstår. Ingen faktisk renderad mobilwebbläsare har verifierats i utvecklingsmiljön. OCR-reglerna är generisk etikettläsning; varken faktisk SEB-layout eller faktisk Nordea-layout har provats. Ingen uppgift ges om bankapparnas skärmbildspolicy.
+
+De ursprungliga bankkriterierna ligger kvar: en befintlig ny e-faktura och en redan signerad framtida betalning ska kontrolleras lokalt i **vardera banken**, med belopp, status, datum, identiteter och listtäckning. Ett godkänt syntetiskt kodflöde gör inte de verkliga bankproven genomförda. Se [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna) och [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ## 3. Första versionens omfattning
 
 - En vald lokal räkningsplan eller ett räkningskonto i SEK, två användare och en gemensam mobilanpassad vy. Planen kräver bara ett alias och kan börja utan saldo. Olika faktiska konton hålls i separata planer, även inom samma bank. Importmålet väljs uttryckligen; fakturor antas inte tillhöra det enbart för att de syns i samma internetbank.
 - Fakturor, bankens kommande betalningar, specifika autogirodragningar och manuellt registrerade återkommande kostnader/insättningar.
 - Bolåneränta, amortering, stående överföringar och bankavgifter ska kunna representeras som kontohändelser även när de saknar e-faktura. Det är nödvändigt för kontots prognos, inte en ny separat lånemodul.
-- Manuell JSON-import är implementerad. Mobil bildväljare, lokal OCR och redigerbar granskning för både SEB och Nordea är dokumenterade för nästa bankimportetapp i [MOBILE_IMPORT.md](MOBILE_IMPORT.md), ännu inte implementerade eller verifierade. Faktura-PDF kan vara underlag för manuell registrering; generell PDF-tolkning ingår inte i denna leverans.
+- Manuell JSON-import och bildimport med lokal OCR och redigerbar granskning är implementerade. Bildflödet har bankval för SEB och Nordea, generella etikettregler och explicit lokal identitetsmatchning enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Faktiska bankvyer är ännu inte verifierade. Faktura-PDF kan vara underlag för manuell registrering; generell PDF-tolkning ingår inte i denna leverans.
 - Lokala varningar och indikator för senaste observation per källa. Eventuell direkt synk via tillägg följer först efter verifierad avläsning.
 
 Utanför första versionen: betalningsinitiering, automatisk bankinloggning, serverlagrad banksession, molnbaserad tolkning av bankdata, avancerad budgetanalys, automatisk växling av valuta och sammanslagning av flera kontons saldon. HA/Telegram-notiser, PDF-arkiv och Open Banking-koppling finns kvar som senare möjligheter.
@@ -164,7 +182,7 @@ En tom lista, missad sida, timeout eller bortfallen post bevisar aldrig betalnin
 
 Samma importfil får inte skapa en andra kostnad. Olika importer matchas med stabila käll-ID:n när de finns. Matchning på mottagare, referens, belopp och datum är annars ett förslag; tvetydighet går till granskning. Personliga fakturainkorgar hålls separata som källa, medan samma kontotransaktion från två personers observationer ska kunna matchas.
 
-En plan får inte blanda olika faktiska konton inom samma bank. En batch med flera källkonton avvisas. Har samma `source` redan observerats med ett annat angivet `source_account_alias` i planens historik stoppas importen med `SOURCE_ACCOUNT_SCOPE_CONFLICT`, även med bekräftad kontomappning. Den kommande bankimporten använder stabila källnamn `seb` och `nordea` oberoende av bild- eller DOM-transport.
+En plan får inte blanda olika faktiska konton inom samma bank. En batch med flera källkonton avvisas. Har samma `source` redan observerats med ett annat angivet `source_account_alias` i planens historik stoppas importen med `SOURCE_ACCOUNT_SCOPE_CONFLICT`, även med bekräftad kontomappning. Bildimporten använder stabila källnamn `seb` och `nordea` oberoende av bild- eller DOM-transport.
 
 Två betalningar som liknar samma faktura måste visas som en konflikt och möjlig dubbelbetalning. De får inte tyst slås samman. Otydliga matchningar gör prognosen preliminär tills användaren har valt korrekt koppling.
 
@@ -186,7 +204,7 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 - Installatören väljer lokal SQLite eller separat PostgreSQL genom privat konfiguration. Samma datamodell, migrationskedja och affärslogik ska fungera med båda. Pengar lagras som heltal i ören; tidsstämplar normaliseras till UTC och återges med tidszon. Ingen automatisk reservdatabas skapas vid anslutningsfel. Se [databasbeslutet](DATABASE.md).
 - Personliga panelkonton i en privat lokal användarfil med scrypt-hashade lösenord. Servern kontrollerar session och behörighet; importens källalias ger ingen behörighet. Sessionerna ligger i minne och denna version körs med en worker. TLS och privat LAN/VPN-åtkomst ordnas i driften. SSO är en senare möjlighet.
 - Läs-API: `/api/accounts` och `/api/overview` med vald plan, visningsdatum och prognoslängd. En lokal plan skapas med alias via autentiserad `POST /api/accounts`. Översikten innehåller fakturor, händelser och antingen `payment_schedule` i `payments_only`-läge eller saldoprognos. Lokal import: `/api/import/preview` och `/api/import/commit` med validering, granskningskvittens och idempotens. Det är skrivning till panelens databas, aldrig till banken. Webbsvar skickar öresfält med namn som slutar på `_minor` som heltalssträngar för att bevara precision i JavaScript; importfilens öresfält är JSON-heltal och okända belopp är `null`.
-- Första implementerade transporten är en granskad JSON-fil. Nästa etapp är mobil bildväljare, lokal OCR i VM:n och redigerbar granskning före samma validering/preview/commit, för både SEB och Nordea. Bankapparnas stöd för användbara skärmbilder måste provas lokalt. Ett användarinitierat desktop-tillägg är ett alternativ senare. Se [importarkitekturen](IMPORT_CONTRACT.md) och [mobilplanen](MOBILE_IMPORT.md).
+- Implementerade transporter är en granskad JSON-fil och mobil bildväljare med lokal Tesseract/Pillow och redigerbar granskning före samma validering/preview/commit. Bildjobben ligger privat under datakatalogens `image-jobs/`; beständiga poster och kvitton använder befintligt schema i SQLite eller PostgreSQL. Bankvalen är SEB och Nordea, men generiska etikettregler och syntetiska bilder ersätter inte prov av verkliga bankvyer. Ett användarinitierat desktop-tillägg är ett alternativ senare. Se [importarkitekturen](IMPORT_CONTRACT.md) och [bildflödet](MOBILE_IMPORT.md).
 - Bankens autentisering stannar i användarens webbläsare. Inga bankcookies, tokens eller BankID-data lagras. Kontomappning och ekonomidata ligger i den valda privata databasen. Konfiguration, importer och loggar placeras i privata absoluta sökvägar utanför kodträdet, enligt [PRIVACY.md](PRIVACY.md). Maskering gör inte verkliga underlag lämpliga för Git.
 - Krypterad backup, dokumenterad återläsning och minimala rättigheter före användning med verkliga data. Separat PostgreSQL får egen begränsad applikationsroll och privat anslutning med verifierad TLS; databasens backup omfattas inte automatiskt av app-VM:ens backup. Importhistorik ska kunna återställas. Backup/schemafel ska märkas; en gammal panel får inte låtsas vara uppdaterad.
 
@@ -196,16 +214,24 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 |---|---|---|
 | 0: observation | Fältlista, saldotolkning, statusar och listtäckning för SEB och Nordea | Officiellt SEB-underlag finns; användarnas vyer, användbara skärmbilder och eventuella tillägg ej verifierade |
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
-| 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar i repot: 225 tester och installerat 0.3.0-paket provat. Separat demo i målmiljön rapporterad godkänd för 0.2.0; uppdatering, privat HTTPS och klientprov återstår |
-| 2: bankimport | SEB och Nordea: mobil bildväljare, lokal OCR och redigerbar granskning före befintlig import | Dokumenterad i [MOBILE_IMPORT.md](MOBILE_IMPORT.md); bildflöde och bankadaptrar ej implementerade eller verifierade |
+| 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
+| 2: bankimport | SEB och Nordea: mobil bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt bildflöde implementerat i 0.4.0 med syntetisk verifiering; verkliga bankvyer och nytt lokalt funktionsprov återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md) |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Den avslutade repoetappen levererar syntetisk import, status, räkningsläge utan saldo, saldoprognos och personlig panelinloggning enligt kontraktet ovan. Nästa driftsteg är att installera 0.3.0, som inkluderar loggrättningen, och ordna privat HTTPS och personliga inloggningar inför klientprovet. [Demo och facit](DEMO.md) används fortsatt utan verklig bankexport.
+Panelen i 0.3.0 är redan provad och godkänd av användaren i VM:n. Nästa driftsteg är att installera **0.4.0** och lokal Tesseract med svenska språkdata, därefter prova det nya bildflödet med de syntetiska exempelbilderna i en separat lokal demoplan. [Körguide](RUNNING.md#bildimport-i-paket-040) och [bilddemo med facit](DEMO.md#bildimport-med-påhittade-exempel) beskriver provet. Den tidigare panelacceptansen behöver inte göras om.
 
 För bankimporten är närmaste praktiska steg att lokalt prova användbara skärmbilder av **en befintlig ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea**. Kontrollera status, datum, identiteter och listtäckning enligt [mobilplanen](MOBILE_IMPORT.md). Dokumentera fältnamn och allmän struktur; exempel som checkas in ska vara helt syntetiska. Verkliga observationer, råbilder och OCR-text stannar lokalt utanför Git och gallras enligt planen. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.8
+
+- Implementerat bildimport med PNG/JPEG, lokal Tesseract och redigerbar granskning för valda källor SEB/Nordea, med fem posttyper och manuell reservväg.
+- Krävt uttryckligt ny/befintlig-val, observationstid och bekräftelser; lagt till lokal identitetsmatchning, exakt bildkvitto och skydd för jobbets senaste granskning.
+- Begränsat och privatlagrat bildjobb med gallring; bevarat strukturerad historik i befintligt databasschema.
+- Lagt till två helt syntetiska PNG-exempel från samma JSON-fixture och dokumenterat kvarvarande verkliga bankprov.
+- Verifierat 311 tester utan överhoppade fall; bekräftat att användarens VM-prov av 0.3.0 redan är avslutat.
 
 ## Ändrat i v0.7
 
@@ -213,7 +239,7 @@ För bankimporten är närmaste praktiska steg att lokalt prova användbara skä
 - Behållit inkomster separat från utgiftssumman, undvikit dubbelräkning av bokförda betalningar och gjort okända/uppskattade delar synliga.
 - Stoppat historiska källkontokonflikter och krävt separata planer för olika faktiska konton inom samma bank.
 - Lagt till `demo-init --without-balance` från samma syntetiska fil; paket 0.3.0 har 225 godkända tester.
-- Prioriterat mobil bildimport med lokal OCR och granskning för både SEB och Nordea i nästa etapp; den delen är dokumenterad men ännu inte implementerad.
+- Prioriterat mobil bildimport med lokal OCR och granskning för både SEB och Nordea i nästa etapp; i v0.7 var den delen dokumenterad men ännu inte implementerad.
 
 ## Ändrat i v0.6
 

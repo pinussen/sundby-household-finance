@@ -12,7 +12,7 @@ python3 -m venv .venv
 python -m pip install '.[postgres]'
 ```
 
-`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen.
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Paket 0.4.0 använder befintligt databasschema; bildimporten kräver ingen ny migration.
 
 ## 2. Välj en separat testdatakatalog
 
@@ -79,6 +79,24 @@ Kör lokala administrationskommandon som den användare som äger installationen
 
 Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med rätt migreringsbehörighet. Start av webbtjänsten ska inte ersätta det steget. Kör inte flera migreringsprocesser samtidigt. `household-finance db-check` kontrollerar anslutningen.
 
+## Bildimport i paket 0.4.0
+
+Bildpanelen har en bildväljare för **SEB och Nordea**, med fakturor, betalningar, autogirodragningar, bokförda transaktioner och saldo. Välj lokal plan, bank, källperson och vy. För andra vyer än fakturor behövs också ett lokalt källkontoalias. En PNG/JPEG per jobb, högst 8 MiB, 16 miljoner pixlar och 8 192 pixlar på längsta sidan, valideras på servern.
+
+För lokal OCR på Ubuntu installeras Tesseract och svenska språkdata i VM:n:
+
+```sh
+sudo apt install tesseract-ocr tesseract-ocr-swe
+```
+
+Kontrollera tillgängliga språk med `tesseract --list-langs`. Tjänsteanvändaren behöver kunna köra Tesseract. Om OCR eller svenska språkdata saknas visas en varning; bilden kan fortfarande granskas manuellt och alla fält kan fyllas i. Tolkningen sker lokalt och läser generella etiketter. Verkliga banklayouter är ännu inte verifierade.
+
+Granska bilden och rätta uppgifterna. Välj uttryckligen ny eller befintlig post, kontrollera observationstid och kontomappning, skapa förhandsgranskning och bekräfta sedan sparningen. Högst 50 poster ryms i ett jobb. Bildsamlingen är alltid partiell; en bild får inte användas som bevis för att andra kostnader saknas. Se [bildimportens kontrakt](MOBILE_IMPORT.md).
+
+Panelen erbjuder två påhittade PNG-exempel. Prova dem i **en ny separat lokal plan i demoinstallationen**, inte ovanpå JSON-demots redan importerade kostnader. [DEMO.md](DEMO.md#bildimport-med-påhittade-exempel) beskriver facit och skillnaden mellan observationstid och betalningsdatum.
+
+Bildjobb sparas under `image-jobs/` i den privata datakatalogen, även med separat PostgreSQL. **Undanta katalogen från backup.** Kataloger är 0700, filer 0600; jobb gallras efter commit/avbryt, förfaller efter 30 minuter och rensas vid åtkomst, uppstart och var 60:e sekund medan tjänsten körs. Det finns ingen garanti om fysisk radering. Strukturerade poster och kvitton ligger kvar i den valda privata databasen.
+
 ## Egen strukturerad import
 
 Skapa en lokal räkningsplan med **Ny räkningsplan** i panelen eller `household-finance account-add --alias Räkningar`. Bara ett alias behövs; ett gemensamt bankkonto eller saldo behöver inte finnas. Lagra faktiska importfiler utanför checkouten och följ det validerade [importkontraktet](IMPORT_CONTRACT.md). En verklig fil ska märkas `private`; ett ändrat klassificeringsfält gör inte ett verkligt underlag lämpligt för Git.
@@ -111,6 +129,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Det lokala driftprovet ska kontrollera att båda användarna når rätt privata HTTPS-adress, kan logga in var för sig och ser samma testkonto. Prova också backup och återläsning till en isolerad miljö innan verkliga ekonomidata importeras. Testdata och riktig hushållsdata ska hållas i separata installationer/databaser.
+Användaren har redan provat **0.3.0 i VM:n och godkänt resultatet**. Det provet är avslutat. Nästa lokala kodprov gäller installation av **0.4.0**, lokal OCR och det nya bildflödet med syntetiska exempel. Bekräfta de nya funktionerna i mobilens webbläsare. Generella driftkrav som privat HTTPS och provad backup/återläsning gäller fortsatt; dokumentationen påstår inte att installationens återläsning har verifierats av utvecklingstesterna.
 
-Bankavläsning och bildimport ingår ännu inte. Nästa etapp omfattar både SEB och Nordea: mobil bildväljare, lokal OCR och redigerbar granskning före befintlig import enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Skärmbildernas tillgänglighet och innehåll behöver provas lokalt. Testfilen demonstrerar panelens eget importformat och säger inget om vilka fält en bank faktiskt lämnar ut.
+Både SEB och Nordea finns som bankkällor, men deras verkliga bilder och etiketter måste jämföras lokalt med originalet enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Ett lyckat syntetiskt bildprov bevisar inte bankernas skärmbildsstöd eller korrekta avläsning av verkliga vyer. Håll testdata och riktig hushållsdata i separata installationer/databaser.

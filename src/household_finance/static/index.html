@@ -6,6 +6,7 @@
   <title>Ekonomikontroll</title>
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/image-import.js" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span> Ekonomikontroll</a><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></header>
@@ -41,7 +42,51 @@
         <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
         <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
       </div>
-      <section class="panel import-panel"><span class="eyebrow">NYTT UNDERLAG</span><h2>Importera en fil</h2><p>Välj JSON-filen, granska innehållet och bekräfta sedan. Inga betalningar skickas till banken.</p><form id="import-form"><label>JSON-fil<input id="import-file" type="file" accept="application/json,.json" required></label><label class="checkbox"><input id="confirm-mapping" type="checkbox" required> Jag kopplar uppgifterna till vald räkningsplan eller konto och kontrollerar avgränsningen i förhandsgranskningen.</label><button type="submit">Förhandsgranska</button></form><div id="preview" hidden><h3>Granska före import</h3><p id="preview-summary"></p><ul id="preview-warnings"></ul><div class="table-scroll"><table><thead><tr><th>Typ / mottagare</th><th class="number">Belopp</th><th>Status</th><th>Ändring</th></tr></thead><tbody id="preview-rows"></tbody></table></div><details><summary>Alla fält, kontokopplingar och datum</summary><pre id="preview-json"></pre></details><button id="commit-import">Bekräfta och spara importen</button><button id="cancel-import" class="quiet">Avbryt</button></div></section>
+      <section id="image-import-panel" class="panel image-import-panel">
+        <span class="eyebrow">FRÅN MOBILEN</span><h2>Importera en skärmbild</h2>
+        <p>Välj en bild från banken. Texten läses lokalt och blir förslag som du granskar före import.</p>
+        <p class="small muted">Påhittade testbilder för en separat demo: <a href="/api/image-import/examples/seb-invoice.png" download="synthetic-seb-invoice.png">SEB-faktura</a> · <a href="/api/image-import/examples/nordea-payment.png" download="synthetic-nordea-payment.png">Nordea-betalning</a>. Layouterna är påhittade.</p>
+        <p id="image-message" class="image-message" role="status" aria-live="polite" hidden></p>
+        <form id="image-upload-form">
+          <fieldset id="image-upload-fields" class="plain-fieldset">
+            <div class="image-form-grid">
+              <label>Bank<select id="image-bank"><option value="seb">SEB</option><option value="nordea">Nordea</option></select></label>
+              <label>Vems bankvy är bilden från?<input id="image-owner" maxlength="160" required autocomplete="off" placeholder="Ett eget namn för personen"></label>
+              <label>Vad visar bilden?<select id="image-view"><option value="invoices">E-fakturor</option><option value="payments">Betalningsuppdrag</option><option value="direct_debits">Kommande autogirodragningar</option><option value="booked_transactions">Bokförda transaktioner</option><option value="balances">Kontosaldo</option></select></label>
+              <label>Bankkontots lokala namn<input id="image-source-account" maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small id="image-source-hint">Kan lämnas tomt för en personlig fakturainkorg.</small></label>
+            </div>
+            <label class="image-file-label">Skärmbild<input id="image-file" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" required><small>PNG eller JPEG, högst 8 MiB. En bild i taget.</small></label>
+            <p class="small muted">Bilden kopplas till vald räkningsplan ovan. Bankens inloggning görs som vanligt i bankappen.</p>
+            <button id="image-upload" type="submit">Läs bilden</button>
+          </fieldset>
+        </form>
+        <div id="image-review" hidden>
+          <div class="section-heading"><div><h3>Granska bilden</h3><p id="image-context" class="small"></p></div><button id="image-cancel" type="button" class="quiet">Avbryt bildimport</button></div>
+          <div class="notice image-review-notice"><p>Kontrollera förslagen mot bilden. Tomma fält betyder okända uppgifter. Bilden räknas som ett utsnitt; en saknad rad bevisar inte att något är betalt.</p><ul id="image-ocr-warnings"></ul></div>
+          <div class="image-review-layout">
+            <div class="image-source-pane"><img id="image-original" alt="Skärmbilden som granskas"><a id="image-open-original" target="_blank" rel="noopener">Öppna bilden större</a><details><summary>Läst text</summary><pre id="image-ocr-text"></pre></details></div>
+            <form id="image-review-form">
+              <fieldset id="image-review-fields" class="plain-fieldset">
+                <label>När såg du uppgifterna i banken?<input id="image-observed-at" type="datetime-local" required step="1"><small id="image-timezone"></small></label>
+                <button id="image-observed-now" type="button" class="quiet">Jag tog bilden nyss</button>
+                <label class="checkbox"><input id="image-observation-confirmed" type="checkbox" required> Jag bekräftar tidpunkten för bankuppgifterna, även om bilden är äldre.</label>
+                <div id="image-records"></div>
+                <button id="image-add-record" type="button" class="quiet">Lägg till en post från bilden</button>
+                <label class="checkbox"><input id="image-review-confirmed" type="checkbox" required> Jag har kontrollerat belopp, datum, status och val av ny eller befintlig post mot bilden. Uppgifterna hör till vald räkningsplan.</label>
+                <button id="image-preview-button" type="submit">Förhandsgranska importen</button>
+              </fieldset>
+            </form>
+          </div>
+          <div id="image-preview" class="image-preview" hidden>
+            <h3>Kontrollera ändringarna före sparning</h3><p id="image-preview-summary"></p><ul id="image-preview-warnings"></ul>
+            <div class="table-scroll"><table><thead><tr><th>Post / referens</th><th class="number">Belopp</th><th>Status</th><th>Ändring</th></tr></thead><tbody id="image-preview-rows"></tbody></table></div>
+            <details><summary>Alla fält och kopplingar</summary><pre id="image-preview-json"></pre></details>
+            <button id="image-commit" type="button">Bekräfta och spara bildimporten</button>
+          </div>
+          <p id="image-expires" class="small muted"></p>
+        </div>
+      </section>
+      <section class="panel import-panel"><span class="eyebrow">STRUKTURERAT UNDERLAG</span><h2>Importera en JSON-fil</h2><p>Välj JSON-filen, granska innehållet och bekräfta sedan. Inga betalningar skickas till banken.</p><form id="import-form"><label>JSON-fil<input id="import-file" type="file" accept="application/json,.json" required></label><label class="checkbox"><input id="confirm-mapping" type="checkbox" required> Jag kopplar uppgifterna till vald räkningsplan eller konto och kontrollerar avgränsningen i förhandsgranskningen.</label><button type="submit">Förhandsgranska</button></form><div id="preview" hidden><h3>Granska före import</h3><p id="preview-summary"></p><ul id="preview-warnings"></ul><div class="table-scroll"><table><thead><tr><th>Typ / mottagare</th><th class="number">Belopp</th><th>Status</th><th>Ändring</th></tr></thead><tbody id="preview-rows"></tbody></table></div><details><summary>Alla fält, kontokopplingar och datum</summary><pre id="preview-json"></pre></details><button id="commit-import">Bekräfta och spara importen</button><button id="cancel-import" class="quiet">Avbryt</button></div></section>
       <footer>Panelen visar ditt importerade underlag. Godkännande av betalningar görs i banken.</footer>
     </div>
   </main>

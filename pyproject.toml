@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "household-finance"
-version = "0.3.0"
+version = "0.4.0"
 description = "Private household finance dashboard with reviewed imports and forecasts"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.10,<3",
     "fastapi>=0.115,<1",
     "uvicorn>=0.34,<1",
+    "Pillow>=12,<14",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +27,7 @@ household-finance = "household_finance.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-household_finance = ["alembic/*.py", "alembic/versions/*.py", "static/*", "demo/*.json"]
+household_finance = ["alembic/*.py", "alembic/versions/*.py", "static/*", "demo/*.json", "demo/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
