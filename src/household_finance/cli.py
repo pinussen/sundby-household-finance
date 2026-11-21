@@ -28,7 +28,8 @@ def _parser():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("db-upgrade")
     commands.add_parser("db-check")
-    commands.add_parser("demo-init")
+    demo = commands.add_parser("demo-init")
+    demo.add_argument("--without-balance", action="store_true")
     account = commands.add_parser("account-add")
     account.add_argument("--alias", required=True)
     user = commands.add_parser("user-set")
@@ -56,12 +57,16 @@ def _save_preview(settings, preview):
         return file.name
 
 
-def _demo_init(database):
+def _demo_init(database, *, without_balance=False):
     # Only the bundled independently invented fixture can bypass manual review.
     raw = files("household_finance").joinpath("demo/household-demo.json").read_bytes()
     payload = json.loads(raw)
     if payload.get("data_classification") != "synthetic":
         raise ImportFailure("DEMO_CLASSIFICATION_REQUIRED")
+    if without_balance:
+        payload["batch_id"] += "-without-balance"
+        payload["collections"] = [item for item in payload["collections"] if item["view_type"] != "balances"]
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     with database.session() as session:
         if session.scalar(select(func.count()).select_from(BalanceSnapshot)):
             raise ImportFailure("DEMO_REQUIRES_EMPTY_DATABASE")
@@ -69,6 +74,9 @@ def _demo_init(database):
             if any(row.get("data_classification") != "synthetic"
                    for row in session.scalars(select(model.data))):
                 raise ImportFailure("DEMO_REQUIRES_EMPTY_DATABASE")
+        if without_balance and any(row.get("record_type") == "balance"
+                                   for row in session.scalars(select(RecordObservation.data))):
+            raise ImportFailure("DEMO_WITHOUT_BALANCE_REQUIRES_NEW_DATABASE")
         if any(payload.get("data_classification") != "synthetic"
                for payload in session.scalars(select(ImportPreview.payload))):
             raise ImportFailure("DEMO_REQUIRES_EMPTY_DATABASE")
@@ -84,7 +92,8 @@ def _demo_init(database):
     preview = preview_import(database, raw, account_id, "local-admin", confirm_account_mapping=True)
     receipt = commit_import(database, preview["preview_id"], "local-admin")
     return {"result": "DEMO_READY", "account_id": account_id,
-            "as_of": "2030-11-21", "replayed": receipt["replayed"]}
+            "as_of": "2030-11-21", "replayed": receipt["replayed"],
+            "view_mode": "payments_only" if without_balance else "balance"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"result": "ACCOUNT_CREATED", "account_id": account_id}))
         elif args.command == "demo-init":
             upgrade_database(database)
-            print(json.dumps(_demo_init(database)))
+            print(json.dumps(_demo_init(database, without_balance=args.without_balance)))
         elif args.command == "import-preview":
             path = _private_path(args.file.absolute(), settings.code_roots)
             _check_private_file(path)

@@ -164,3 +164,47 @@ def test_demo_rejects_private_classification_even_in_an_existing_demo(storage):
     commit_import(database, preview["preview_id"], "synthetic-reviewer")
     with pytest.raises(ImportFailure, match="DEMO_REQUIRES_EMPTY_DATABASE"):
         _demo_init(database)
+
+
+def test_local_plan_shows_payments_without_balance_then_accepts_balance(panel):
+    client, _, _, _, _ = panel
+    headers = login(client)
+    created = client.post("/api/accounts", json={"alias": "Påhittad räkningsplan"}, headers=headers)
+    assert created.status_code == 201
+    account_id = created.json()["id"]
+    payload = json.loads(files("household_finance").joinpath("demo/household-demo.json").read_text())
+    balances = [item for item in payload["collections"] if item["view_type"] == "balances"]
+    payload["collections"] = [item for item in payload["collections"] if item["view_type"] != "balances"]
+    payload["batch_id"] = "synthetic-plan-without-balance"
+    params = {"account_id": account_id, "confirm_account_mapping": "true"}
+
+    def import_payload():
+        preview = client.post("/api/import/preview", params=params, json=payload, headers=headers)
+        assert preview.status_code == 200
+        result = client.post("/api/import/commit", json={"preview_id": preview.json()["preview_id"]}, headers=headers)
+        assert result.status_code == 200
+
+    import_payload()
+    query = {"account_id": account_id, "as_of": "2030-11-21", "days": 30}
+    response = client.get("/api/overview", params=query)
+    assert response.status_code == 200
+    overview = response.json()
+    assert overview["view_mode"] == "payments_only"
+    assert overview["balance"]["amount_minor"] is None
+    assert overview["top_up"]["amount_minor"] is None
+    assert all(row["balance_minor"] is None for row in overview["daily_forecast"])
+    schedule = overview["payment_schedule"]
+    assert schedule["total_outgoing_minor"] == "1345000"
+    assert schedule["provisional"] is True
+    due = next(row for row in schedule["daily"] if row["date"] == "2030-11-24")
+    assert due["outgoing_minor"] == due["cumulative_outgoing_minor"] == "1345000"
+    assert any(item["status"] == "booked" for item in overview["invoices"])
+
+    payload["batch_id"] = "synthetic-plan-balance-added"
+    payload["collections"] = balances
+    import_payload()
+    overview = client.get("/api/overview", params=query).json()
+    assert overview["view_mode"] == "balance"
+    assert overview["payment_schedule"] is None
+    assert overview["balance"]["amount_minor"] == "1000000"
+    assert overview["top_up"]["amount_minor"] == "545000"

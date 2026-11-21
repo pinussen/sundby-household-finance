@@ -1,16 +1,22 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.4, 2026-11-21. **Panelens strukturerade JSON-import implementeras i denna repoetapp; bankavläsningen är ännu inte implementerad eller verifierad.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett SEB-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.6, 2026-11-21, för paket 0.3.0. **Panelens strukturerade JSON-import är implementerad; bankavläsning och bildtolkning är ännu inte implementerade eller verifierade.** JSON nedan är syntetisk testdata och visar projektets eget format, inte ett bank-API. Kontraktet är gemensamt för lokal SQLite och separat PostgreSQL. Samlad faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
-## 1. Beslut för första bankavläsningsprovet
+## 1. Beslut för nästa bankimportetapp
 
-Användaren loggar in som vanligt på sin dator. Ett tillägg läser en bestämd vy efter ett uttryckligt klick och visar resultatet i tilläggets egen förhandsgranskning. Resultatet sparas som JSON och importeras sedan i panelen. Då kan vi kontrollera avläsningen innan nätverkssynk och parning byggs. Verklig export sparas utanför Git och molnsynkade mappar, förs till appens privata importkatalog och rensas från klienten efter verifierad import enligt lokal rutin. Raderna sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
+**Både SEB och Nordea ingår. Mobil bildimport prioriteras:** användaren väljer skärmbilder i panelen, lokal OCR i VM:n ger bankspecifika förslag, och användaren granskar/redigerar dem före samma validerade preview och commit som JSON-importen. Om bankapparna tillåter användbara skärmbilder och vilka fält som syns behöver provas lokalt i båda bankerna. Flöde, lokal identitetsmatchning, täckning och gallring beskrivs i [MOBILE_IMPORT.md](MOBILE_IMPORT.md).
+
+Bildsteget är en kommande komponent; befintliga import-endpoints tar strukturerad JSON. Råbilder och OCR-text hålls i privat lagring utanför Git, och källperson/källkonto väljs uttryckligen. OCR får inte gissa bort ett okänt belopp, ändra datumets betydelse eller bekräfta en betalning på egen hand. Importerade rader sparas i installationens valda privata databas. Se [PRIVACY.md](PRIVACY.md).
+
+### Alternativ avläsning i desktopwebben
+
+Ett användarstartat tillägg kan senare läsa en bestämd vy efter vanlig bankinloggning, förhandsgranska fälten och exportera JSON till samma importkontrakt. Verkliga exportfiler stannar utanför Git och molnsynkade mappar och rensas enligt lokal rutin efter verifierad import.
 
 Chrome/Chromium är ett möjligt första testmål; faktisk desktopwebbläsare behöver fastställas. `activeTab` ger tillfällig åtkomst efter en användarhandling och kan kombineras med `scripting`. Ett isolerat content script kan läsa DOM. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts).
 
 Det finns ingen garanti om enbart läsning i dessa behörigheter: kod med åtkomst till DOM kan även ändra den. Kravet på skrivskydd mot banken måste uppfyllas av granskad kod och prov: inga klick, formulärändringar eller bankanrop.
 
-Första versionens tillägg ska:
+Om ett tillägg byggs ska det:
 
 - Kräva användarinitiering och exakt kontroll av observerad bankdomän/vy. Ingen bred `<all_urls>`-behörighet.
 - Läsa en bestämd tillåten fältlista från synlig DOM. Ingen hel HTML-export, `MAIN`-world-injektion, nätverksavlyssning, cookies, lagrings-/tokenavläsning eller sessionsbundna URL:er.
@@ -24,6 +30,8 @@ Serverbaserad Playwright används inte för bankinloggning i första versionen. 
 
 Det körbara schemat är [import_schema.py](../src/household_finance/import_schema.py). Okända fält, dubbla JSON-nycklar och felaktiga datatyper avvisas; bankens autentiseringsfält ingår inte. Gränserna är 2 MiB per paket, högst 64 samlingar och totalt 2 000 poster. `data_classification` är `synthetic` för helt påhittade testdata och `private` för verkligt underlag. Klassificeringen ger inga extra behörigheter.
 
+Nya bankadaptrar använder de stabila banknamnen `source="seb"` respektive `source="nordea"`, oberoende av bild-, DOM- eller annan transport. `parser_version` anger vilken tolkare/version som användes. Källnamnet ingår i postidentiteten; en övergång från äldre transportbaserade källnamn måste därför ha en granskad lokal mappning. En bildhash eller OCR-text får inte ensam bli bankens faktura-ID.
+
 Den kompletta, körbara [demofilen](../src/household_finance/demo/household-demo.json) innehåller alla huvudtyper utom aktiva reservationer. Exemplet nedan visar en enda fakturasamling.
 
 En batch kan innehålla flera samlingar, men **varje vy har egen observationstid och täckning**. Här visas bara en fakturasamling; paketet säger ingenting om konto, autogiron eller betalningar som inte lästs.
@@ -32,7 +40,7 @@ En batch kan innehålla flera samlingar, men **varje vy har egen observationstid
 {
   "schema_version": "1",
   "batch_id": "demo-batch-001",
-  "source": "seb_web",
+  "source": "seb",
   "source_user_alias": "member-a",
   "captured_at": "2026-11-21T16:10:00+01:00",
   "parser_version": "design-example",
@@ -141,7 +149,9 @@ Avsiktlig rensning anges separat, exempelvis:
 
 `clear_links` är normalt en tom lista. Den får bara nämna relationer som finns på posttypen, utan dubbletter, och kräver uttryckligt `match_state="unmatched"` samt utelämnad eller `null` relation för varje namngivet fält. Rensningen visas med `LINK_CLEARED` före sparning. Samma tidsregler gäller även kopplingsbeslut: äldre observationer rensar eller ersätter inte aktuella kopplingar; motstridiga uppgifter vid samma observationstid kräver granskning.
 
-Första importen riktas uttryckligen mot ett befintligt lokalt konto. Saknat källkonto, exempelvis en personlig fakturainkorg, eller ett källalias som skiljer sig från det valda kontots alias kräver en särskild kontobekräftelse. En batch med flera olika angivna källkonton avvisas. Källpersonens alias är fortfarande bara ursprungsinformation, aldrig autentisering.
+Importens mål väljs uttryckligen och har ett lokalt ID (`Account` i datamodellen). En lokal räkningsplan skapas med bara ett alias; ett gemensamt bankkonto och saldo behöver inte vara konfigurerade. En batch utan `balances` kan importeras normalt. Utan användbart saldo visar panelen dagliga och ackumulerade återstående utgifter, utan att kvitta inkomster eller räkna säkert bokförda betalningar igen. Okända och uppskattade delar framgår. Ett senare användbart saldo växlar planen till saldoprognos.
+
+Faktiska källkonton och personliga inkorgar behåller sina avgränsningar. Saknat källkonto eller ett källalias som skiljer sig från det valda målets alias kräver en särskild bekräftelse av kopplingen. En batch med flera olika angivna källkonton avvisas med `MULTIPLE_ACCOUNT_SCOPES`. **Olika faktiska konton ska ha separata lokala planer, även inom samma bank.** Har samma `source` redan observerats med ett annat icke-tomt `source_account_alias` i planen avvisas den nya avgränsningen med `SOURCE_ACCOUNT_SCOPE_CONFLICT`, även vid bekräftad mappning. Kontrollen använder observationshistoriken och kringgås inte av att ett äldre alias saknas i den senaste vyn. Källpersonens alias är fortfarande bara ursprungsinformation, aldrig autentisering.
 
 ## 4. Fullständighet, identitet och återförsök
 
@@ -150,7 +160,7 @@ Första importen riktas uttryckligen mot ett befintligt lokalt konto. Saknat kä
 - `(source, batch_id)` och en serverberäknad hash binder återförsök till samma payload. Samma ID/samma innehåll returnerar föregående kvitto. Samma ID/annat innehåll ger konflikt och ändrar inget.
 - En upprepad post i en ny batch matchas separat. Ny observation får uppdatera status/uppgifter och behåller föregående observation i historiken; identiteten byts inte bara för att belopp eller status ändrats.
 - Stabil fakturaidentitet omfattar rätt bank och personlig inkorg. Stabil betalnings-/transaktionsidentitet omfattar rätt bank och konto. Två personers observation av samma kontotransaktion ska inte skapa två kontoeffekter.
-- Om stabil identitet saknas föreslås koppling utifrån mottagare, referens, belopp och datum. Likhet är inte bevis. Användaren kan bekräfta/förkasta förslaget; en tvetydig post får inte tyst slås ihop.
+- Saknas stabil identitet använder den nuvarande JSON-importen en identitet inom batchen och markerar kontrollbehov. Den kommande bildimporten måste lägga till lokal kandidatmatchning utifrån exempelvis mottagare, referens, belopp och datum, med uttrycklig användarbekräftelse. Likhet är inte bevis; en ny skärmbild eller en tvetydig post får inte automatiskt bli samma faktura. Se [bildimportens identitetskrav](MOBILE_IMPORT.md#identitet-datum-och-täckning).
 - Koppling betyder inte full reglering: belopp och valuta måste stämmas av. En säker delbetalning lämnar ett restbelopp; annars visas beloppsavvikelse och granskningsbehov.
 - Frånvaro, även i en komplett lista, ändrar inte status till betald. En senare explicit bankuppgift kan däremot uppdatera status.
 - Äldre exporter får inte skriva över nyare status/saldo. De får sparas som äldre observationer. Tidskonflikter visas för granskning.
@@ -171,16 +181,18 @@ Första implementationen stoppar filen vid struktur-/schemafel i stället för a
 
 ## 6. Direkt synk senare
 
-När avläsning och filimport fungerar kan tillägget paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll.
+Om ett tillägg väljs efter verifierad avläsning kan det paras mot en fast HTTPS-adress i hemnätet. Använd en separat återkallelig importbehörighet med minsta rättighet. Den är en panelbehörighet, aldrig en banktoken. Serveradress sätts i tilläggets inställningar och får inte styras av bankens sidinnehåll. Mobil bildimport sker i panelens egen inloggade vy och behöver inte denna tilläggsparning.
 
 Anrop från tilläggets egen kontext med specifika host permissions är skilt från content-script-anrop; se [Chromes nätverksdokumentation](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Lokal TLS, faktisk webbläsare, VPN och eventuella nätverksrestriktioner måste provas. Serverkvitto och samma batch-ID krävs för säkra återförsök. Detta är ännu inte implementerat eller utlovat för någon viss mobilwebbläsare.
 
 ## 7. När första teknikprovet är klart
 
-- En befintlig e-faktura och en befintlig signerad framtida betalning kan avläsas var för sig med rätt belopp, datum, konto/källägare och status.
+- En befintlig e-faktura och en befintlig signerad framtida betalning i vardera SEB och Nordea kan avläsas var för sig med rätt belopp, datum, konto/källägare och status.
 - Originaldata jämförs visuellt med förhandsgranskningen. Parsern skiljer förberett uppdrag från signerat.
 - Paginering/otillgängliga delar markeras; okänd status ger kontrollbehov.
 - Exportens tillåtna fält granskas, och inga autentiseringsuppgifter eller sessionslänkar finns med.
 - Samma export kan importeras två gånger utan dubbla händelser.
+
+För mobil bildimport gäller även [kraven på ny bild av samma faktura, lokal matchning och gallring](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna).
 
 Det här provet kräver inte bankbetalning, publicering av tillägget eller att bankens interna API:er undersöks. Om avläsning enligt relevanta villkor inte fungerar används samma importkontrakt med manuell inmatning.

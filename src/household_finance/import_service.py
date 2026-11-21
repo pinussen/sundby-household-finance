@@ -168,6 +168,21 @@ def _plan(session, batch, account, confirmed_mapping):
     }
     if len(scoped_accounts) > 1:
         raise ImportError("MULTIPLE_ACCOUNT_SCOPES")
+    if scoped_accounts:
+        # Account-event identities share the local plan and source namespace.
+        # A later batch must not silently map a different source account there.
+        for previous in session.scalars(
+            select(CollectionObservation.data).where(
+                CollectionObservation.account_id == account.id
+            )
+        ):
+            previous_alias = previous.get("scope", {}).get("source_account_alias")
+            if (
+                previous.get("source") == batch["source"]
+                and previous_alias is not None
+                and previous_alias not in scoped_accounts
+            ):
+                raise ImportError("SOURCE_ACCOUNT_SCOPE_CONFLICT")
     mapping_needed = any(
         collection["scope"]["source_account_alias"] != account.alias
         for collection in batch["collections"]

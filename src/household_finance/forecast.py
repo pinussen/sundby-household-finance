@@ -138,6 +138,39 @@ def _scenario(events, start, as_of, end, buffer_minor, name):
     }
 
 
+def _payment_schedule(events, as_of, end, warnings, unknown):
+    """Sum remaining outgoings without treating an unknown balance as zero."""
+    grouped = defaultdict(list)
+    for event in sorted(events, key=_sort_event):
+        if (event["direction"] == "out" and "planned" in event["scenarios"]
+                and event["kind"] != "balance_adjustment"):
+            grouped[event["date"]].append(event)
+    cumulative = estimated_total = 0
+    daily = []
+    for offset in range((end - as_of).days + 1):
+        day = (as_of + timedelta(days=offset)).isoformat()
+        selected = grouped[day]
+        outgoing = sum(event["amount_minor"] for event in selected)
+        estimated = sum(event["amount_minor"] for event in selected if event["estimated"])
+        cumulative += outgoing
+        estimated_total += estimated
+        daily.append({
+            "date": day, "outgoing_minor": outgoing,
+            "cumulative_outgoing_minor": cumulative, "estimated_minor": estimated,
+            "event_ids": [event["event_id"] for event in selected],
+            "overdue_count": sum(event["overdue"] for event in selected),
+        })
+    relevant_warnings = [warning for warning in warnings
+                         if warning["code"] != "BOOKED_BALANCE_MISSING"
+                         and not (warning["code"] == "MISSING_COLLECTION"
+                                  and warning.get("view_type") == "balances")]
+    return {
+        "daily": daily, "total_outgoing_minor": cumulative,
+        "estimated_total_minor": estimated_total,
+        "provisional": bool(relevant_warnings or unknown or estimated_total),
+    }
+
+
 def build_overview(
     records: list[dict], collections: list[dict], *, as_of: date,
     days: int = 30, buffer_minor: int = 200_000, max_age_hours: int = 48,
@@ -374,6 +407,10 @@ def build_overview(
                 settled_by_payment[payment_id] += value
             if invoice_id:
                 settled_by_invoice[invoice_id] += value
+        if baseline is None and day is not None and _trusted(transaction):
+            # Dated execution evidence can settle a bill without a starting
+            # balance. There is no balance to reconcile or adjust in this mode.
+            continue
         if included is None:
             unresolved("BALANCE_RECONCILIATION_REQUIRED", transaction)
             if invoice_id:
@@ -393,6 +430,16 @@ def build_overview(
             unresolved("RESERVATION_AMOUNT_UNKNOWN", reservation)
             continue
         payment_id, invoice_id = reservation.get("linked_payment_id"), reservation.get("linked_invoice_id")
+        if baseline is None and _trusted(reservation):
+            target = payments.get(payment_id) if payment_id else by_id.get(invoice_id)
+            settled = settled_by_payment[payment_id] if payment_id else settled_by_invoice[invoice_id]
+            if target and _trusted(target) and _amount(target) is not None:
+                remaining = max(0, _amount(target) - settled)
+                if value > remaining:
+                    warn("RESERVATION_AMOUNT_MISMATCH", reservation)
+                    value = remaining
+            if value == 0:
+                continue
         if payment_id and _trusted(reservation):
             reserved_by_payment[payment_id] += value
         elif invoice_id and _trusted(reservation):
@@ -402,7 +449,7 @@ def build_overview(
             warn("RESERVATIONS_UNRECONCILED", reservation)
         if not included_in_available:
             when, at, _ = _when(reservation)
-            emit(reservation, event_day=when or as_of, event_at=at, estimated=when is None)
+            emit(reservation, value, event_day=when or as_of, event_at=at, estimated=when is None)
     if booked_balance and available_balance:
         difference = _amount(booked_balance) - _amount(available_balance)
         held = sum(_amount(r) or 0 for r in active_reservations if r.get("currency", "SEK") == "SEK")
@@ -549,6 +596,8 @@ def build_overview(
                  for name in ("registered", "planned", "cautious")}
     return {
         "as_of": as_of.isoformat(), "days": days, "end_date": end.isoformat(),
+        "view_mode": "payments_only" if start is None else "balance",
+        "payment_schedule": _payment_schedule(events, as_of, end, warnings, unknown) if start is None else None,
         "buffer_minor": buffer_minor,
         "balance": {
             "amount_minor": start, "balance_type": baseline.get("balance_type") if baseline else None,

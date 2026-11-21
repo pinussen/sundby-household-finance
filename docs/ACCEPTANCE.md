@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för panelen.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. I v0.6 kopplas de till automatiska import-/prognosprov och en körbar demofil; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
+2026-11-21. **Acceptansspecifikation för panelen, design v0.7 och paket 0.3.0.** Alla belopp och identiteter nedan är syntetiska. Fallen verifierar användbarhet och undviker felaktiga ekonomibesked. Automatiska import-/prognosprov och en körbar demofil ingår; faktisk körstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Bankavläsning och den verkliga driftmiljön är separata prov.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -64,16 +64,30 @@ Referens `00012345`, belopp `3 000,50` från syntetisk svensk vy, okänt datum o
 
 Förväntat: referensen behåller nollor, giltigt belopp normaliseras till 300050 öre utan flyttalsfel, okänt datum markeras, text körs aldrig som HTML. Båda behöriga ser samma sparade data. Obehörig åtkomst nekas. Exporten innehåller inga bankcookies, tokens, BankID-uppgifter eller sessionslänkar; inga verkliga fakturor/testexporter ligger i Git.
 
+## 11. Räkningsplan utan saldo
+
+Skapa en lokal plan med bara ett alias och importera den syntetiska demofilen utan `balances`. Välj visningsdatum 2030-11-21.
+
+Förväntat: dagens utgifter och ackumulerade utgifter visas, med **13 450 kr inför 24 november** och totalsummorna **13 450 / 14 250 / 15 050 kr** för 30/60/90 dagar. Inkomsten på 5 000 kr kvittas inte, och den säkert bokförda tidningsbetalningen på 500 kr räknas inte igen. Okända belopp, ofullständigt underlag och uppskattningar förblir synliga. Saknat saldo blir aldrig noll, påhittat negativt saldo eller ett exakt påfyllningsbehov.
+
+Importera därefter demots saldo till samma plan. Översikten ska automatiskt visa saldoprognosen och påfyllningen på 5 450 kr enligt [demofacit](DEMO.md), utan dubbla poster. CLI-varianten `demo-init --without-balance` ska kunna upprepas, men neka försök att ta bort ett redan importerat saldo med `DEMO_WITHOUT_BALANCE_REQUIRES_NEW_DATABASE`.
+
+## 12. Olika källkonton hålls i separata planer
+
+Importera en batch för ett påhittat `source_account_alias`, och försök därefter importera ett annat källkonto med samma `source` till samma lokala plan. Bekräfta även kontomappningen.
+
+Förväntat: den historiska kontoavgränsningen ger `SOURCE_ACCOUNT_SCOPE_CONFLICT`, utan att något sparas. Bekräftad mappning får inte kringgå kontrollen. En batch som redan innehåller flera källkonton ger `MULTIPLE_ACCOUNT_SCOPES`. Det andra faktiska kontot kan importeras till en separat lokal plan. Personliga inkorgar behåller sina egna identiteter.
+
 ## Automatiserad verifiering i repot
 
 | Område | Testunderlag |
 |---|---|
-| Status, kvarvarande betalningsbehov, reservationer, uppskattningar och prognos | `tests/test_forecast.py` |
-| Förhandsgranskning, kvitto, konflikt, ålder, identitet, kontobekräftelse och atomisk sparning | `tests/test_import.py` mot båda motorerna |
-| Bundlad fil genom import och 30/60/90-dagarsfacit | `tests/test_demo.py` mot båda motorerna, [DEMO.md](DEMO.md) |
+| Status, kvarvarande betalningsbehov, räkningsläge utan saldo, reservationer, uppskattningar och prognos | `tests/test_forecast.py` |
+| Förhandsgranskning, kvitto, konflikt, ålder, identitet, historisk kontoavgränsning och atomisk sparning | `tests/test_import.py` mot båda motorerna |
+| Bundlad fil, räkningsläge, övergång till saldo och 30/60/90-dagarsfacit | `tests/test_demo.py` mot båda motorerna, [DEMO.md](DEMO.md) |
 | Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Provresultat ersätter inte ett verkligt driftprov med HTTPS och återläsning.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 har **225 godkända tester utan överhoppade fall**, med SQLite och isolerad PostgreSQL. Provresultat ersätter inte ett verkligt driftprov med HTTPS och återläsning.
 
 ## Verifieringsordning under implementation
 
@@ -87,4 +101,4 @@ Använd helt syntetiska uppgifter för att prova en installation med privat data
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 
-Prova först prognos- och importfallen med syntetiska fixtures. Därefter jämförs en faktisk användarinitierad avläsning visuellt med originalet utan att ändra något i banken. Ett lyckat syntetiskt test får inte räknas som verifierat SEB-stöd. Acceptansstatus och eventuella blockerare hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Nästa bankimportetapp omfattar både SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Mobil bildväljare, lokal OCR och redigerbar granskning före preview/commit är ännu endast dokumenterade. Tillgång till användbara skärmbilder och korrekt avläsning jämförs lokalt med originalet i båda bankerna; inga verkliga bilder hör hemma i repot. Ett lyckat syntetiskt test får inte räknas som verifierat bankstöd eller ett visuellt mobilprov. Acceptansstatus och eventuella blockerare hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

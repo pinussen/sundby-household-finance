@@ -34,6 +34,8 @@ Kommandot använder paketets [household-demo.json](../src/household_finance/demo
 
 Alla värden är påhittade och testens visningsdatum är **2030-11-21**. Se [demofacit](DEMO.md) för vad du ska se. Importen gör inga bankanrop.
 
+För att börja med **räkningsläget utan saldo**, kör i stället `household-finance demo-init --without-balance` i en ny demodatabas. Kommandot härleder underlaget från samma fil men utelämnar samlingen `balances`; ingen extra testfil behövs. Vanlig `demo-init` kan därefter lägga till saldot till samma demo. Flaggan tar inte bort ett redan importerat saldo: det försöket stoppas med `DEMO_WITHOUT_BALANCE_REQUIRES_NEW_DATABASE`, och provet behöver då en ny demodatabas.
+
 ## 4. Skapa personliga panelinloggningar
 
 Följande namn är bara exempel:
@@ -55,7 +57,7 @@ household-finance serve --host 127.0.0.1 --port 8000
 
 Visningsdatumet är viktigt för testfilens fasta datum. Den vanliga översikten använder dagens datum om inget annat valts. Ett gammalt underlag ska då ge varning, inte framstå som nyhämtat.
 
-Webbpanelen visar konto, fakturastatus, kommande händelser, 30/60/90-dagarsprognos, påfyllningsbehov och kända brister i underlaget. Filimporten sker i två steg: välj konto och granska resultatet, bekräfta sedan samma granskning. En ändrad databasrevision kan kräva en ny granskning.
+Webbpanelen visar vald räkningsplan eller konto, fakturastatus, kommande händelser och kända brister i underlaget. Utan saldo visas återstående utgifter per dag och ackumulerat för 30/60/90 dagar. Inkomster kvittas inte, säkert bokförda betalningar räknas inte igen och okända belopp eller uppskattningar framgår. Saldo och påfyllningsbelopp lämnas okända tills ett användbart saldo importeras; då visas saldoprognosen. Filimporten sker i två steg: välj plan och granska resultatet, bekräfta sedan samma granskning. En ändrad databasrevision kan kräva en ny granskning.
 
 ## Privat serverdrift
 
@@ -79,7 +81,9 @@ Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med 
 
 ## Egen strukturerad import
 
-Förbered ett konto med `household-finance account-add --alias Eget-konto`. Lagra faktiska importfiler utanför checkouten och följ det validerade [importkontraktet](IMPORT_CONTRACT.md). En verklig fil ska märkas `private`; ett ändrat klassificeringsfält gör inte ett verkligt underlag lämpligt för Git.
+Skapa en lokal räkningsplan med **Ny räkningsplan** i panelen eller `household-finance account-add --alias Räkningar`. Bara ett alias behövs; ett gemensamt bankkonto eller saldo behöver inte finnas. Lagra faktiska importfiler utanför checkouten och följ det validerade [importkontraktet](IMPORT_CONTRACT.md). En verklig fil ska märkas `private`; ett ändrat klassificeringsfält gör inte ett verkligt underlag lämpligt för Git.
+
+Olika faktiska konton ska ha separata lokala planer, även i samma bank. En batch med flera källkonton avvisas. Har samma `source` redan observerats med ett annat `source_account_alias` i planen stoppas importen med `SOURCE_ACCOUNT_SCOPE_CONFLICT`, även om kontomappningen bekräftats. En bekräftelse ersätter inte kontoavgränsningen.
 
 Det går också att granska och bekräfta via CLI:
 
@@ -109,4 +113,4 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 Det lokala driftprovet ska kontrollera att båda användarna når rätt privata HTTPS-adress, kan logga in var för sig och ser samma testkonto. Prova också backup och återläsning till en isolerad miljö innan verkliga ekonomidata importeras. Testdata och riktig hushållsdata ska hållas i separata installationer/databaser.
 
-SEB-avläsning, webbläsartillägg och automatiserad bankhämtning ingår ännu inte. Testfilen demonstrerar panelens eget importformat och säger inget om vilka fält en bank faktiskt lämnar ut.
+Bankavläsning och bildimport ingår ännu inte. Nästa etapp omfattar både SEB och Nordea: mobil bildväljare, lokal OCR och redigerbar granskning före befintlig import enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Skärmbildernas tillgänglighet och innehåll behöver provas lokalt. Testfilen demonstrerar panelens eget importformat och säger inget om vilka fält en bank faktiskt lämnar ut.

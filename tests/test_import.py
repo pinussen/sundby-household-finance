@@ -130,6 +130,115 @@ def test_confirmation_cannot_mix_multiple_account_scopes(storage):
     assert _count(database, CurrentRecord) == 0
 
 
+def _scoped_payment_batch(scope, *, batch_id="synthetic-scope-first", source="synthetic_bank",
+                          amount_minor=250000, observed="2030-11-21T10:00:00+01:00"):
+    payment = {
+        "record_type": "payment", "source_record_id": "synthetic-reused-payment-id",
+        "observed_at": observed, "evidence_kind": "bank_ui",
+        "amount_minor": amount_minor, "payment_state": "scheduled",
+        "counterparty": "Invented scoped supplier", "expected_debit_date": "2030-11-25",
+    }
+    batch = _batch([payment], view="payments", batch_id=batch_id, observed=observed)
+    batch["source"] = source
+    batch["collections"][0]["scope"]["source_account_alias"] = scope
+    return batch
+
+
+def _confirmed_import(database, account, batch):
+    preview = preview_import(database, batch, account, "member-a", confirm_account_mapping=True)
+    return commit_import(database, preview["preview_id"], "member-a")
+
+
+def test_later_source_account_cannot_overwrite_same_payment_id(storage):
+    database, _ = storage
+    account = _account(database, "Synthetic local bills plan")
+    _confirmed_import(database, account, _scoped_payment_batch("Synthetic source account A"))
+    conflicting = _scoped_payment_batch(
+        "Synthetic source account B", batch_id="synthetic-scope-conflict",
+        amount_minor=990000, observed="2030-11-22T10:00:00+01:00",
+    )
+    conflicting["source_user_alias"] = "member-b"
+    with pytest.raises(ImportError, match="^SOURCE_ACCOUNT_SCOPE_CONFLICT$"):
+        preview_import(database, conflicting, account, "member-b", confirm_account_mapping=True)
+    loaded = load_account_data(database, account)
+    assert loaded["revision"] == 1
+    assert len(loaded["records"]) == 1
+    assert loaded["records"][0]["amount_minor"] == 250000
+    assert _count(database, ImportReceipt) == _count(database, ImportPreview) == 1
+    assert _count(database, CollectionObservation) == _count(database, RecordObservation) == 1
+
+
+def test_same_source_account_can_replay_and_update(storage):
+    database, _ = storage
+    account = _account(database, "Synthetic local bills plan")
+    first = _scoped_payment_batch("Synthetic source account A")
+    with pytest.raises(ImportError, match="^ACCOUNT_MAPPING_CONFIRMATION_REQUIRED$"):
+        preview_import(database, first, account, "member-a")
+    receipt = _confirmed_import(database, account, first)
+    replay = _confirmed_import(database, account, first)
+    assert replay["replayed"] is True
+    assert replay["receipt_id"] == receipt["receipt_id"]
+    updated = _scoped_payment_batch(
+        "Synthetic source account A", batch_id="synthetic-scope-update",
+        amount_minor=260000, observed="2030-11-22T10:00:00+01:00",
+    )
+    changed = _confirmed_import(database, account, updated)
+    rows = load_account_data(database, account)["records"]
+    assert changed["counts"]["updated"] == 1
+    assert len(rows) == 1 and rows[0]["amount_minor"] == 260000
+
+
+def test_null_personal_inbox_does_not_claim_or_conflict_with_source_account(storage):
+    database, _ = storage
+    account = _account(database, "Synthetic local bills plan")
+    inbox = _batch(batch_id="synthetic-null-inbox")
+    inbox["collections"][0]["scope"]["source_account_alias"] = None
+    _confirmed_import(database, account, inbox)
+    _confirmed_import(database, account, _scoped_payment_batch("Synthetic source account A"))
+    other_inbox = _batch(batch_id="synthetic-other-null-inbox", owner="member-b")
+    other_inbox["collections"][0]["scope"]["source_account_alias"] = None
+    _confirmed_import(database, account, other_inbox)
+    loaded = load_account_data(database, account)
+    assert len(loaded["records"]) == 3
+    assert sum(row["record_type"] == "invoice" for row in loaded["records"]) == 2
+    assert loaded["revision"] == 3
+
+
+def test_source_account_scope_is_separate_for_other_sources(storage):
+    database, _ = storage
+    account = _account(database, "Synthetic local bills plan")
+    _confirmed_import(database, account, _scoped_payment_batch(
+        "Synthetic source account A", source="synthetic_bank_a",
+    ))
+    _confirmed_import(database, account, _scoped_payment_batch(
+        "Synthetic source account B", source="synthetic_bank_b", amount_minor=450000,
+    ))
+    rows = load_account_data(database, account)["records"]
+    assert len(rows) == 2
+    assert len({row["record_id"] for row in rows}) == 2
+    assert {row["source"]: row["amount_minor"] for row in rows} == {
+        "synthetic_bank_a": 250000, "synthetic_bank_b": 450000,
+    }
+
+
+def test_competing_initial_scope_preview_cannot_bypass_scope_lock(storage):
+    database, _ = storage
+    account = _account(database, "Synthetic local bills plan")
+    first = _scoped_payment_batch("Synthetic source account A")
+    conflicting = _scoped_payment_batch(
+        "Synthetic source account B", batch_id="synthetic-competing-scope", amount_minor=990000,
+    )
+    previews = [preview_import(database, batch, account, "member-a", confirm_account_mapping=True)
+                for batch in (first, conflicting)]
+    commit_import(database, previews[0]["preview_id"], "member-a")
+    with pytest.raises(ImportError, match="^PREVIEW_STALE$"):
+        commit_import(database, previews[1]["preview_id"], "member-a")
+    with pytest.raises(ImportError, match="^SOURCE_ACCOUNT_SCOPE_CONFLICT$"):
+        preview_import(database, conflicting, account, "member-a", confirm_account_mapping=True)
+    assert _count(database, CurrentRecord) == _count(database, ImportReceipt) == 1
+    assert load_account_data(database, account)["records"][0]["amount_minor"] == 250000
+
+
 def test_preview_is_bound_to_actor_and_expires(storage):
     database, _ = storage
     account = _account(database)

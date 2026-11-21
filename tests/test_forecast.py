@@ -242,6 +242,102 @@ def test_unknown_balance_definition_is_not_a_booked_starting_point():
     assert result["daily_forecast"] == []
 
 
+@pytest.mark.parametrize("days,estimated", [(30, 80_000), (60, 160_000), (90, 240_000)])
+def test_payment_schedule_without_balance_keeps_gross_costs_and_estimates(days, estimated):
+    rule = record(
+        "recurring_rule", "estimated-cost", amount_minor=80_000,
+        direction="out", frequency="monthly", day_of_month=24,
+        start_date="2030-11-01", end_date="2031-01-31", evidence_kind="estimate",
+    )
+    income = payment("income", 900_000, linked_invoice_id=None, direction="in")
+    result = overview([invoice(), payment(), rule, income], days=days)
+    schedule = result["payment_schedule"]
+    assert result["view_mode"] == "payments_only"
+    assert result["balance"]["amount_minor"] is None
+    assert result["lowest_balance_minor"] is result["end_balance_minor"] is None
+    assert result["top_up"]["amount_minor"] is None
+    assert result["daily_forecast"] == []
+    assert all(scenario["top_up"]["amount_minor"] is None for scenario in result["scenarios"].values())
+    assert len(schedule["daily"]) == days + 1
+    assert schedule["total_outgoing_minor"] == 300_000 + estimated
+    assert schedule["estimated_total_minor"] == estimated
+    assert schedule["daily"][-1]["cumulative_outgoing_minor"] == 300_000 + estimated
+    first_payment_day = next(row for row in schedule["daily"] if row["date"] == "2030-11-24")
+    assert first_payment_day["outgoing_minor"] == 380_000
+    assert first_payment_day["cumulative_outgoing_minor"] == 380_000
+    assert first_payment_day["estimated_minor"] == 80_000
+    assert "income" not in first_payment_day["event_ids"]
+    assert schedule["provisional"] is True
+
+
+def test_missing_balance_alone_is_an_intentional_payment_mode():
+    views = [view for view in collections() if view["view_type"] != "balances"]
+    result = build_overview([invoice()], views, as_of=DAY)
+    assert "BOOKED_BALANCE_MISSING" in codes(result)
+    assert result["payment_schedule"]["total_outgoing_minor"] == 300_000
+    assert result["payment_schedule"]["provisional"] is False
+    with_balance = overview([balance(), invoice()])
+    assert with_balance["view_mode"] == "balance"
+    assert with_balance["payment_schedule"] is None
+    assert with_balance["end_balance_minor"] == 700_000
+
+
+@pytest.mark.parametrize("paid,remaining,status", [
+    (300_000, 0, "booked"), (250_000, 50_000, "action_required"),
+])
+def test_dated_bookings_settle_bills_without_needing_a_balance(paid, remaining, status):
+    bill = invoice()
+    if not remaining:
+        bill["invoice_state"] = "handled"
+    result = overview([bill, payment(amount=paid), transaction(paid)])
+    assert result["invoices"][0]["status"] == status
+    assert result["invoices"][0]["remaining_minor"] == remaining
+    assert result["payment_schedule"]["total_outgoing_minor"] == remaining
+    assert "BALANCE_RECONCILIATION_REQUIRED" not in codes(result)
+    assert all(event["kind"] != "uncertain_booking" for event in result["events"])
+
+
+def test_undated_or_disputed_booking_still_requires_review_without_balance():
+    for booked in (
+        transaction(booked_date=None, effective_at=None),
+        transaction(needs_review=True),
+    ):
+        result = overview([invoice(), payment(), booked])
+        assert result["invoices"][0]["status"] == "needs_review"
+        assert result["payment_schedule"]["provisional"] is True
+        assert result["unknown_items"]
+
+
+def test_payment_schedule_does_not_count_a_linked_reservation_twice():
+    reserve = record(
+        "reservation", "held-1", amount_minor=100_000,
+        reservation_state="active", direction="out", linked_payment_id="payment-1",
+        funds_required_by="2030-11-24",
+    )
+    result = overview([invoice(), payment(amount=250_000), reserve])
+    assert result["payment_schedule"]["total_outgoing_minor"] == 300_000
+    # An old hold cannot resurrect the part that dated execution evidence paid.
+    settled = overview([invoice(), payment(amount=250_000), reserve, transaction(250_000)])
+    assert settled["payment_schedule"]["total_outgoing_minor"] == 50_000
+    assert "RESERVATION_AMOUNT_MISMATCH" in codes(settled)
+
+
+def test_payment_schedule_keeps_overdue_and_unknown_costs_visible():
+    overdue = invoice("overdue", 100_000)
+    overdue["funds_required_by"] = "2030-11-18"
+    unknown_amount = invoice("unknown-amount", None)
+    unknown_date = invoice("unknown-date", 250_000)
+    unknown_date["funds_required_by"] = unknown_date["invoice_due_date"] = None
+    result = overview([overdue, unknown_amount, unknown_date])
+    schedule = result["payment_schedule"]
+    assert schedule["total_outgoing_minor"] == 100_000
+    assert schedule["daily"][0]["outgoing_minor"] == 100_000
+    assert schedule["daily"][0]["overdue_count"] == 1
+    assert {"OVERDUE_EVENT", "AMOUNT_UNKNOWN", "DATE_UNKNOWN"} <= codes(result)
+    assert {item["record_id"] for item in result["unknown_items"]} == {"unknown-amount", "unknown-date"}
+    assert schedule["provisional"] is True
+
+
 def test_prefunding_deadline_precedes_next_day_income():
     expense = payment(amount=700_000, linked_invoice_id=None,
                       funds_required_by="2030-11-24T23:45:00+01:00")

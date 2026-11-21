@@ -3,7 +3,11 @@
 from datetime import date
 from importlib.resources import files
 
+import pytest
+
+from household_finance.cli import _demo_init
 from household_finance.forecast import build_overview
+from household_finance.import_schema import ImportError as ImportFailure
 from household_finance.import_service import (
     commit_import, load_account_data, preview_import,
 )
@@ -65,3 +69,39 @@ def test_bundled_demo_preview_commit_replay_and_forecast(storage):
         assert by_reference["000123453"]["status"] == "scheduled"
         assert by_reference["000123454"]["status"] == "booked"
         assert by_reference["000123455"]["status"] == "needs_review"
+
+
+def test_demo_without_balance_can_later_add_balance(storage):
+    database, _ = storage
+    created = _demo_init(database, without_balance=True)
+    assert created["view_mode"] == "payments_only"
+    assert created["replayed"] is False
+    repeated = _demo_init(database, without_balance=True)
+    assert repeated["replayed"] is True
+    assert repeated["account_id"] == created["account_id"]
+
+    loaded = load_account_data(database, created["account_id"])
+    for days, expected_total in [(30, 1_345_000), (60, 1_425_000), (90, 1_505_000)]:
+        overview = build_overview(
+            loaded["records"], loaded["collections"],
+            as_of=date(2030, 11, 21), days=days, buffer_minor=200_000,
+        )
+        assert overview["view_mode"] == "payments_only"
+        assert overview["balance"]["amount_minor"] is None
+        assert overview["top_up"]["amount_minor"] is None
+        assert overview["payment_schedule"]["total_outgoing_minor"] == expected_total
+        assert overview["payment_schedule"]["provisional"] is True
+
+    with_balance = _demo_init(database)
+    assert with_balance["account_id"] == created["account_id"]
+    loaded = load_account_data(database, created["account_id"])
+    overview = build_overview(
+        loaded["records"], loaded["collections"],
+        as_of=date(2030, 11, 21), days=30, buffer_minor=200_000,
+    )
+    assert overview["view_mode"] == "balance"
+    assert overview["payment_schedule"] is None
+    assert overview["top_up"]["amount_minor"] == 545_000
+
+    with pytest.raises(ImportFailure, match="DEMO_WITHOUT_BALANCE_REQUIRES_NEW_DATABASE"):
+        _demo_init(database, without_balance=True)

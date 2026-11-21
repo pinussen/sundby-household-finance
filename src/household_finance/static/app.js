@@ -10,11 +10,14 @@ const money = value => {
 const recordMoney = item => (!item.currency || item.currency === "SEK") ? money(item.amount_minor) : `Ej omräknat (${item.currency})`;
 const day = value => value ? String(value).slice(0, 10) : "Okänt datum";
 const instant = value => value ? new Date(value).toLocaleString("sv-SE", {timeZone: "Europe/Stockholm"}) : "Okänd tid";
+const bankName = value => ({seb:"SEB", nordea:"Nordea"})[value] || value || "Okänd källa";
 const labels = {
   AUTH_INVALID_CREDENTIALS: "Fel användarnamn eller lösenord.", AUTH_REQUIRED: "Logga in för att fortsätta.",
   AUTH_TRY_LATER: "För många inloggningsförsök. Vänta en minut.", PREVIEW_STALE: "Underlaget har ändrats. Gör en ny förhandsgranskning.",
   PREVIEW_EXPIRED: "Förhandsgranskningen har gått ut. Granska filen igen.", BATCH_CONFLICT: "Importens ID har redan använts för ett annat innehåll.",
   ACCOUNT_NOT_MAPPED: "Kontokopplingen behöver bekräftas.", DATABASE_OPERATION_FAILED: "Databasen kunde inte användas. Försök igen när anslutningen fungerar.",
+  SOURCE_ACCOUNT_SCOPE_CONFLICT: "Den här planen innehåller redan ett annat konto från samma källa. Använd en separat räkningsplan för det andra kontot.",
+  MULTIPLE_ACCOUNT_SCOPES: "Filen innehåller flera källkonton. Läs in dem separat i var sin räkningsplan.",
   INVALID_REQUEST: "Kontrollera uppgifterna och försök igen.", INVALID_SCHEMA: "Filen följer inte importformatet.", IMPORT_TOO_LARGE: "Filen är för stor. Högst 2 MiB tillåts.",
   PARTIAL_COLLECTION: "En vy är bara delvis inläst.", UNKNOWN_AMOUNT: "En kostnad saknar känt belopp.", UNKNOWN_DATE: "En kostnad saknar känt datum.",
   STALE_BALANCE: "Saldot är gammalt och behöver uppdateras.", STALE_COLLECTION: "En del av underlaget är gammalt.",
@@ -43,7 +46,7 @@ const viewNames = {balances:"Saldo",invoices:"Fakturor",payments:"Betalningar",b
 const typeNames = {balance:"Saldo",invoice:"Faktura",payment:"Betalning",booked_transaction:"Bokförd händelse",direct_debit:"Autogiro",direct_debit_mandate:"Medgivande",recurring_rule:"Återkommande post",reservation:"Reservation"};
 function message(text, error=false) { $("message").textContent=text; $("message").className=error?"error":""; $("message").hidden=false; }
 function clearPreview() { previewEpoch+=1; previewId=null; $("preview").hidden=true; $("preview-json").textContent=""; $("preview-rows").replaceChildren(); }
-function signedOut() { overviewEpoch+=1; csrf=""; overview=null; clearPreview(); $("dashboard").hidden=true; $("identity").hidden=true; $("login-panel").hidden=false; for(const id of ["invoice-rows","event-rows","daily-rows","unknown-rows","observations","chart"]) $(id).replaceChildren(); }
+function signedOut() { overviewEpoch+=1; csrf=""; overview=null; clearPreview(); $("dashboard").hidden=true; $("identity").hidden=true; $("login-panel").hidden=false; for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart"]) $(id).replaceChildren(); }
 async function api(path, options={}) {
   const method=options.method || "GET";
   const headers={...(options.headers || {})};
@@ -74,12 +77,12 @@ function renderInvoices() {
     if(filter==="action"&&!item.action_required)continue;
     if(filter==="waiting"&&!/scheduled|waiting|scheduled_waiting/.test(item.status))continue;
     if(filter==="booked"&&!/booked|paid|completed/.test(item.status))continue;
-    const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=item.reference?`Referens ${item.reference}`:"Ingen referens";name.append(ref);
+    const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=`${bankName(item.source)} · ${item.reference?`Referens ${item.reference}`:"Ingen referens"}`;name.append(ref);
     cell(tr,recordMoney(item),"number");cell(tr,day(item.invoice_due_date));const status=cell(tr,"");const badge=document.createElement("span");badge.className=`badge ${item.action_required?"action":/booked|paid|completed/.test(item.status)?"done":"waiting"}`;badge.textContent=item.label || item.status;status.append(badge);body.append(tr);
   } noRows(body,4,"Inga fakturor i det här urvalet.");
 }
 function renderScenario() {
-  if(!overview)return;
+  if(!overview || overview.view_mode==="payments_only")return;
   const selected=$("scenario").value, scenario=overview.scenarios[selected];
   const body=$("daily-rows");body.replaceChildren();
   for(const item of scenario.daily_forecast || []) {const tr=document.createElement("tr");cell(tr,day(item.date));cell(tr,money(item.minimum_minor),"number");cell(tr,money(item.balance_minor),"number");body.append(tr);}
@@ -92,19 +95,46 @@ function renderScenario() {
   const path=document.createElementNS(ns,"path");path.setAttribute("class","line");path.setAttribute("d",values.map((v,i)=>`${i?"L":"M"}${i*1000/Math.max(1,values.length-1)},${yOf(v)}`).join(" "));svg.append(path);chart.append(svg);
   const ends=document.createElement("div");ends.className="chart-labels";for(const point of [points[0],points.at(-1)]){const label=document.createElement("span");label.textContent=`${day(point.date)} · ${money(point.balance_minor)}`;ends.append(label);}chart.append(ends);
 }
+function paymentWarnings() {
+  return (overview.warnings || []).filter(w => w.code!=="BOOKED_BALANCE_MISSING" && !(w.code==="MISSING_COLLECTION" && w.view_type==="balances"));
+}
+function renderPaymentSchedule() {
+  const schedule=overview.payment_schedule;
+  const days=(schedule?.daily || []).filter(item=>(item.event_ids || []).length);
+  $("payment-total-value").textContent=money(schedule?.total_outgoing_minor);
+  $("payment-estimate-value").textContent=money(schedule?.estimated_total_minor);
+  $("payment-next-value").textContent=days.length?day(days[0].date):"Inget känt datum";
+  $("payment-next-info").textContent=days.length?`${money(days[0].outgoing_minor)}${days[0].overdue_count?" · inkluderar tidigare förfallet":""}`:"Kontrollera eventuella okända poster nedan";
+  const body=$("payment-rows");body.replaceChildren();
+  for(const item of days){
+    const tr=document.createElement("tr"),dateCell=cell(tr,day(item.date));
+    if(item.overdue_count){const overdue=document.createElement("small");overdue.textContent=`${item.overdue_count} tidigare förfallna händelser`;dateCell.append(overdue);}
+    cell(tr,money(item.outgoing_minor),"number");cell(tr,money(item.estimated_minor),"number");cell(tr,money(item.cumulative_outgoing_minor),"number");body.append(tr);
+  }
+  noRows(body,4,"Inga kända daterade betalningar i perioden.");
+  $("payment-summary").textContent=schedule?.provisional?"Summan är preliminär. Poster med okänt belopp eller datum behöver klarläggas och kan öka betalningsbehovet.":"Summan omfattar de planerade utbetalningarna i det importerade underlaget. Insättningar är inte avdragna.";
+}
 function renderOverview() {
+  const paymentsOnly=overview.view_mode==="payments_only";
+  for(const id of ["balance-card","minimum-card","topup-card","balance-panel","buffer-control"]) $(id).hidden=paymentsOnly;
+  for(const id of ["payment-total-card","payment-next-card","payment-estimate-card","payments-panel","payments-notice"]) $(id).hidden=!paymentsOnly;
+  $("buffer").disabled=paymentsOnly;
   $("results").hidden=false;$("balance-title").textContent=overview.balance.balance_type==="booked"?"BOKFÖRT SALDO":"SALDO · PRELIMINÄRT";
   $("balance-value").textContent=money(overview.balance.amount_minor);$("balance-info").textContent=`Observerat ${instant(overview.balance.observed_at)}`;
   $("minimum-value").textContent=money(overview.lowest_balance_minor);$("minimum-value").className=overview.lowest_balance_minor!==null&&BigInt(overview.lowest_balance_minor)<0n?"negative":"";
   $("topup-value").textContent=money(overview.top_up?.amount_minor);$("topup-info").textContent=overview.top_up?.required_by?`Behövs före ${String(overview.top_up.required_by).replace("T"," ")}${overview.provisional?" · minst enligt känt underlag":""}`:overview.provisional?"Underlaget är ofullständigt":"Inget känt underskott mot bufferten";
   $("action-value").textContent=String((overview.invoices || []).filter(i=>i.action_required).length);
-  $("warnings-panel").hidden=!overview.provisional && !(overview.warnings || []).length;warningsInto($("warnings"),overview.warnings);
+  const shownWarnings=paymentsOnly?paymentWarnings():overview.warnings;
+  const provisional=paymentsOnly?overview.payment_schedule?.provisional:overview.provisional;
+  $("warnings-panel").hidden=!provisional && !(shownWarnings || []).length;warningsInto($("warnings"),shownWarnings);
   $("scenario-notice").hidden=$("as-of").value===today&&!overview.synthetic_only;$("scenario-notice").textContent=`${overview.synthetic_only?"Påhittad testekonomi. ":""}Beräkningen utgår från visningsdatum ${$("as-of").value}.`;
-  renderInvoices();renderScenario();const events=$("event-rows");events.replaceChildren();
-  for(const event of overview.events || []){const tr=document.createElement("tr");cell(tr,event.label || typeNames[event.kind] || event.kind);cell(tr,event.at?instant(event.at):day(event.date));cell(tr,`${event.direction==="in"?"+":"−"}${money(event.amount_minor)}`,"number");cell(tr,event.estimated?"Uppskattning":"Observerad uppgift");events.append(tr);}noRows(events,4,"Inga kända kommande kontohändelser i perioden.");
+  renderInvoices();if(paymentsOnly)renderPaymentSchedule();else renderScenario();const events=$("event-rows");events.replaceChildren();
+  const paymentIds=new Set((overview.payment_schedule?.daily || []).flatMap(item=>item.event_ids || []));
+  $("events-title").textContent=paymentsOnly?"Planerade betalningar":"Kommande kontohändelser";
+  for(const event of overview.events || []){if(paymentsOnly&&!paymentIds.has(event.event_id))continue;const tr=document.createElement("tr");cell(tr,event.label || typeNames[event.kind] || event.kind);cell(tr,event.at?instant(event.at):day(event.date));cell(tr,`${paymentsOnly?"":event.direction==="in"?"+":"−"}${money(event.amount_minor)}`,"number");cell(tr,event.estimated?"Uppskattning":"Observerad uppgift");events.append(tr);}noRows(events,4,"Inga kända kommande betalningar eller kontohändelser i perioden.");
   const unknown=$("unknown-rows");unknown.replaceChildren();$("unknown-panel").hidden=!(overview.unknown_items || []).length;for(const item of overview.unknown_items || []){const tr=document.createElement("tr");cell(tr,item.counterparty || typeNames[item.record_type] || "Okänd post");cell(tr,recordMoney(item),"number");cell(tr,warningText(item));unknown.append(tr);}
   const observations=$("observations");observations.replaceChildren();const entries=Array.isArray(overview.last_observations)?overview.last_observations:Object.entries(overview.last_observations || {}).map(([view_type,value])=>typeof value==="object"?{view_type,...value}:{view_type,observed_at:value});
-  for(const observation of entries){const item=document.createElement("div");item.className="observation";item.textContent=viewNames[observation.view_type] || observation.view_type || "Underlag";const time=document.createElement("small");time.textContent=instant(observation.observed_at);item.append(time);const coverage=document.createElement("small");coverage.textContent=({complete:"Fullständigt inom urvalet",partial:"Delvis inläst",failed:"Inläsning misslyckades",unknown:"Okänd täckning"})[observation.coverage] || "Okänd täckning";item.append(coverage);if(observation.source_user_alias){const owner=document.createElement("small");owner.textContent=`Källa: ${observation.source_user_alias}`;item.append(owner);}observations.append(item);}
+  for(const observation of entries){const item=document.createElement("div");item.className="observation";item.textContent=viewNames[observation.view_type] || observation.view_type || "Underlag";const time=document.createElement("small");time.textContent=instant(observation.observed_at);item.append(time);const coverage=document.createElement("small");coverage.textContent=({complete:"Fullständigt inom urvalet",partial:"Delvis inläst",failed:"Inläsning misslyckades",unknown:"Okänd täckning"})[observation.coverage] || "Okänd täckning";item.append(coverage);const owner=document.createElement("small");owner.textContent=`${bankName(observation.source)}${observation.source_user_alias?` · ${observation.source_user_alias}`:""}`;item.append(owner);observations.append(item);}
 }
 async function signedIn() { const session=await api("/api/session");csrf=session.csrf;today=session.today;$("username").textContent=session.username;$("identity").hidden=false;$("login-panel").hidden=true;$("dashboard").hidden=false;if(!$("as-of").value)$("as-of").value=new URLSearchParams(location.search).get("as_of") || today;if(await loadAccounts())await refresh(); }
 async function safely(action) { try {$("message").hidden=true;await action();}catch(error){message(error.message,true);} }
@@ -112,9 +142,11 @@ $("login-form").addEventListener("submit",event=>{event.preventDefault();safely(
 $("logout").addEventListener("click",()=>safely(async()=>{await api("/api/logout",{method:"POST",body:"{}"});signedOut();}));
 $("controls").addEventListener("submit",event=>{event.preventDefault();safely(refresh);});$("account").addEventListener("change",()=>safely(refresh));
 $("scenario").addEventListener("change",renderScenario);$("invoice-filter").addEventListener("change",()=>overview&&renderInvoices());
-$("account-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{await api("/api/accounts",{method:"POST",body:JSON.stringify({alias:$("new-alias").value})});$("new-alias").value="";await loadAccounts();await refresh();});});
+$("account-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{const created=await api("/api/accounts",{method:"POST",body:JSON.stringify({alias:$("new-alias").value})});$("new-alias").value="";await loadAccounts();$("account").value=created.id;await refresh();});});
 $("import-file").addEventListener("change",clearPreview);$("confirm-mapping").addEventListener("change",clearPreview);
 $("cancel-import").addEventListener("click",clearPreview);
-$("import-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{clearPreview();const requestEpoch=previewEpoch;const selectedAccount=$("account").value;const selectedName=$("account").selectedOptions[0]?.textContent;const file=$("import-file").files[0];if(!file||!$("account").value)throw new Error("Välj konto och en fil först.");if(file.size>2*1024*1024)throw new Error(labels.IMPORT_TOO_LARGE);const q=new URLSearchParams({account_id:selectedAccount,confirm_account_mapping:String($("confirm-mapping").checked)});const result=await api(`/api/import/preview?${q}`,{method:"POST",body:await file.text()});if(requestEpoch!==previewEpoch)return;previewId=result.preview_id;$("preview").hidden=false;$("preview-summary").textContent=`${result.counts.records} poster i ${result.counts.collections} vyer. ${result.counts.new} nya, ${result.counts.updated} uppdaterade, ${result.counts.older} äldre observationer. Valt konto: ${selectedName}.`;warningsInto($("preview-warnings"),result.warnings);const rows=$("preview-rows");rows.replaceChildren();for(const item of result.records){const tr=document.createElement("tr");cell(tr,`${typeNames[item.record_type] || item.record_type} · ${item.counterparty || ""}`);cell(tr,recordMoney(item),"number");cell(tr,item.status_original || item.payment_state || item.invoice_state || "—");cell(tr,({new:"Ny",updated:"Uppdaterad",unchanged:"Oförändrad",older:"Äldre",conflict:"Konflikt"})[item.import_action] || item.import_action || "—");rows.append(tr);}$("preview-json").textContent=JSON.stringify(result,null,2);});});
+$("import-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{clearPreview();const requestEpoch=previewEpoch;const selectedAccount=$("account").value;const selectedName=$("account").selectedOptions[0]?.textContent;const file=$("import-file").files[0];if(!file||!$("account").value)throw new Error("Välj räkningsplan och en fil först.");if(file.size>2*1024*1024)throw new Error(labels.IMPORT_TOO_LARGE);const q=new URLSearchParams({account_id:selectedAccount,confirm_account_mapping:String($("confirm-mapping").checked)});const result=await api(`/api/import/preview?${q}`,{method:"POST",body:await file.text()});if(requestEpoch!==previewEpoch)return;previewId=result.preview_id;$("preview").hidden=false;$("preview-summary").textContent=`${result.counts.records} poster i ${result.counts.collections} vyer. ${result.counts.new} nya, ${result.counts.updated} uppdaterade, ${result.counts.older} äldre observationer. Vald räkningsplan / konto: ${selectedName}.`;warningsInto($("preview-warnings"),result.warnings);const rows=$("preview-rows");rows.replaceChildren();for(const item of result.records){const tr=document.createElement("tr");cell(tr,`${typeNames[item.record_type] || item.record_type} · ${item.counterparty || ""}`);cell(tr,recordMoney(item),"number");cell(tr,item.status_original || item.payment_state || item.invoice_state || "—");cell(tr,({new:"Ny",updated:"Uppdaterad",unchanged:"Oförändrad",older:"Äldre",conflict:"Konflikt"})[item.import_action] || item.import_action || "—");rows.append(tr);}$("preview-json").textContent=JSON.stringify(result,null,2);});});
 $("commit-import").addEventListener("click",()=>safely(async()=>{if(!previewId)return;$("commit-import").disabled=true;try{const receipt=await api("/api/import/commit",{method:"POST",body:JSON.stringify({preview_id:previewId})});clearPreview();await refresh();message(receipt.replayed?"Filen hade redan importerats. Inga dubbletter skapades.":"Importen är sparad och översikten uppdaterad.");}finally{$("commit-import").disabled=false;}}));
 safely(async()=>{try{await signedIn();}catch(error){signedOut();if(!error.message.includes("Logga in"))throw error;}});
+
+$("add-plan").addEventListener("click",()=>{$("empty-account").hidden=false;$("new-alias").focus();});

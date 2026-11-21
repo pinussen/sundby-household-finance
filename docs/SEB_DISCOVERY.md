@@ -2,6 +2,8 @@
 
 Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåståenden. Ingen inloggad bankvy har undersökts i arbetet. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
 
+**Uppdaterad inriktning:** nästa bankimportetapp omfattar både SEB och Nordea, med mobil bildimport som prioriterat spår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Om bankapparna medger användbara skärmbilder är ännu inte kontrollerat. Det befintliga SEB-underlaget nedan ger inte motsvarande belägg för Nordea.
+
 ## Vad som är belagt
 
 | Område | Källbelägg | Konsekvens för panelen |
@@ -9,7 +11,7 @@ Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåstå
 | Ny e-faktura | SEB beskriver förifyllda uppgifter, avisering och PDF-sparande [S1] | Individuell PDF är en reservkälla; bulkexport är inte verifierad |
 | Signering | E-fakturor läggs i uppdragslistan och signeras därefter [S2] | Förberedd/osignerad och signerad måste vara skilda tillstånd |
 | Behandlad faktura | Även en borttagen faktura hamnar bland behandlade [S2] | Arkivering/listplacering får inte räcka som betalningsbevis |
-| Kontoöverblick | Appen beskriver tillgängligt belopp, transaktioner och kommande händelser [S3] | Exakt saldotyp och samma fält i desktopwebben måste observeras |
+| Kontoöverblick | Appen beskriver tillgängligt belopp, transaktioner och kommande händelser [S3] | Exakt saldotyp och synliga fält i vald mobil-/webbvy måste observeras |
 | Autogiro | Gemensamt disponibelt konto stöds; medgivanden och täckningskrav beskrivs [S4, S5] | Medgivande och viss dragning får egna posttyper |
 | Internetfullmakt | E-fakturor och mottagarregister ingår uttryckligen inte [S6] | Anta inte att en person kan synka den andres fakturor via fullmakten |
 | Girobetalning | SEB beskriver dragning före mottagardagen samt undantag för samma dag/helg [S7] | Skilj förfallo-, mottagar-, debiterings- och täckningstid |
@@ -27,7 +29,8 @@ Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåstå
 
 | Fråga | Varför det behövs | Minsta möjliga verifiering |
 |---|---|---|
-| Exakt desktopvy och webbläsare | Avgör adapter/paketering | Observera den dator/webbläsare som används för bankärenden |
+| Exakt mobilvy och möjlig skärmbild | Avgör bildimportens underlag | Prova på den faktiska mobilen i båda bankerna; dokumentera endast generell struktur i repot |
+| Alternativ desktopvy och webbläsare | Avgör eventuell DOM-adapter | Observera vald desktopwebbläsare om den vägen behövs |
 | Saldorubriker och reservationer | Förhindrar dubbelräkning | Läs kontoöversikt/detalj med fältnamn; skriv inte ut kontonummer |
 | Faktura-ID, referens och status | Möjliggör säker matchning | En befintlig ny faktura och dess detaljvy |
 | Signerad framtida betalning | Skiljer planerat från förberett | En redan signerad post; läs etikett och datum utan ändring |
@@ -41,15 +44,17 @@ Varken privatkunders strukturerade fakturaexport, fullständig lista över framt
 
 ## Närmaste praktiska observation
 
-Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betalning**. Notera rubriker och synliga fält, vilket konto som visas, statusetiketten och om datum uttryckligen betyder förfallodag eller betalningsdag. Detta förändrar inget i banken.
+Börja med **en befintlig ny e-faktura och en befintlig signerad framtida betalning i vardera banken**, i den mobilvy som ska användas. Prova om en skärmbild går att ta och om relevanta fält är läsbara. Notera rubriker och synliga fält, vilket konto/källperson som visas, eventuellt stabilt ID, statusetiketten och om datum uttryckligen betyder förfallodag eller betalningsdag. Detta förändrar inget i banken.
 
 Dokumentera fältnamn och allmän struktur med helt syntetiska exempelvärden. Verkliga skärmbilder och exporter stannar lokalt även när de maskeras; de får inte användas som fixtures eller skickas till GitHub/externa kodassistenter. Kontonummer, personnummer, verklig OCR och sessionslänkar ska inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från den allmänna strukturen enligt [PRIVACY.md](PRIVACY.md).
 
 Efter denna observation kan parsern avgränsas. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
 
-## Nordea senare
+## Nordea i nästa bankimportetapp
 
-Nordeas officiella kontoutdragssida anger export av kontoutdrag som PDF eller CSV. [N1] Det är användbart för transaktionsimport men bevisar inte åtkomst till inkomna e-fakturor eller framtida uppdrag. Ingen Nordea-adapter eller annan API-leverantör behöver väljas för första SEB-provet.
+Nordeas officiella kontoutdragssida anger export av kontoutdrag som PDF eller CSV. [N1] Det är användbart för transaktionsimport men bevisar inte åtkomst till inkomna e-fakturor, framtida uppdrag eller användbara skärmbilder i appen.
+
+Nordea ingår nu tillsammans med SEB i nästa bankimportetapp. Nordeas faktura-/betalningsstatusar, datum, synliga referenser/ID:n och listtäckning måste observeras separat innan en bildtolkare eller annan adapter kan beskrivas som fungerande. SEB:s etiketter eller tidsregler får inte återanvändas som om de gällde Nordea. Båda adaptrarna ska lämna samma validerade importformat med separata bankidentiteter; inga bankadaptrar är implementerade ännu.
 
 ## Källor
 
