@@ -5,13 +5,15 @@ const MINOR_AMOUNT = /^-?\d+$/;
 
 const ERROR_MESSAGES = Object.freeze({
   UNSUPPORTED_PAGE: 'Öppna SEB:s internetbank i den aktiva fliken och försök igen.',
-  UNSUPPORTED_VIEW: 'Den här SEB-vyn stöds inte av läsprovet. Öppna listan med betalningar och försök igen.',
+  UNSUPPORTED_VIEW: 'Den här SEB-vyn stöds inte. Öppna fakturalistan eller Kommande transaktioner med Inrikes valt och försök igen.',
   UNSUPPORTED_FRAME: 'Listan ligger i en inbäddad ram som läsprovet inte kan läsa.',
   LIST_NOT_RECOGNIZED: 'Ingen betalningslista kunde kännas igen säkert. Kontrollera att listan är öppen och färdigladdad.',
   READ_FAILED: 'Listan kunde inte läsas. Kontrollera att SEB-fliken är öppen och försök igen.',
   PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna SEB-fliken och försök igen.',
   NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna SEB:s internetbank och försök igen.',
   INVALID_RESULT: 'Läsresultatet kunde inte verifieras och visas därför inte.',
+  MULTIPLE_ACCOUNT_LISTS: 'Flera kontolistor är öppna. Visa bara det konto som kopplingsnyckeln gäller och läs igen.',
+  NO_OUTGOING_PAYMENTS: 'Inga läsbara utbetalningar hittades i den öppna kontolistan. Det betyder inte att alla räkningar är betalda.',
 });
 
 // The probe schema represents displayed decimal amounts in hundredths.
@@ -60,7 +62,7 @@ function element(document, tag, className, text) {
   return node;
 }
 
-function renderRecord(document, record) {
+function renderRecord(document, record, upcoming = false) {
   const row = element(document, 'tr');
   const counterparty = record.counterparty?.trim() || null;
   row.append(element(document, 'td', counterparty ? '' : 'unknown', counterparty ?? 'Okänd mottagare'));
@@ -82,7 +84,8 @@ function renderRecord(document, record) {
   row.append(amountCell);
 
   const status = record.status_original?.trim() || null;
-  const statusCell = element(document, 'td', status ? '' : 'unknown', status ?? 'Okänd');
+  const statusCell = element(document, 'td', status || upcoming ? '' : 'unknown',
+    upcoming ? 'Inlagd för betalning' : status ?? 'Okänd');
   const state = {
     not_scheduled: 'Inte upplagd för betalning',
     draft: 'Utkast / ej signerat',
@@ -91,7 +94,8 @@ function renderRecord(document, record) {
     failed: 'Misslyckat',
     cancelled: 'Makulerat',
   }[record.payment_state];
-  if (state) statusCell.append(element(document, 'span', 'cell-detail', state));
+  if (upcoming) statusCell.append(element(document, 'span', 'cell-detail', 'Kommande transaktioner'));
+  else if (state) statusCell.append(element(document, 'span', 'cell-detail', state));
   row.append(statusCell);
   return row;
 }
@@ -127,11 +131,14 @@ function coverageNotes(observation) {
   if (warnings.has('UNSUPPORTED_CURRENCY')) {
     notes.push('En valuta stöds inte av läsprovet. Sådana belopp är inte bekräftade.');
   }
+  if (warnings.has('INCOMING_OR_ZERO_IGNORED')) {
+    notes.push('Insättningar och nollbelopp ingår inte. Endast utbetalningar från den öppna kontolistan läses.');
+  }
   return notes;
 }
 
 export function createPopup({ document, capture = captureActiveSebTab, syncClient, randomUUID }) {
-  const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count',
+  const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
     'failure-diagnostics', 'failure-diagnostics-counts'];
@@ -168,6 +175,8 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
     ui['failure-diagnostics-counts'].replaceChildren();
     ui.results.hidden = true;
     ui['record-count'].textContent = '';
+    ui['read-context'].textContent = '';
+    ui['read-context'].hidden = true;
     ui['records-body'].replaceChildren();
     ui['totals-list'].replaceChildren();
     ui['coverage-notes'].replaceChildren();
@@ -204,8 +213,11 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
 
   function showObservation(observation) {
     const records = observation.records;
+    const upcoming = observation.schema_version === 'sundby-seb-read-v3';
+    ui['read-context'].textContent = upcoming ? 'Kommande transaktioner · Inrikes · Utbetalningar från ett konto' : '';
+    ui['read-context'].hidden = !upcoming;
     const rows = document.createDocumentFragment();
-    for (const record of records) rows.append(renderRecord(document, record));
+    for (const record of records) rows.append(renderRecord(document, record, upcoming));
     ui['records-body'].replaceChildren(rows);
 
     const totals = document.createDocumentFragment();

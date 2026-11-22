@@ -26,6 +26,14 @@ function sampleV2(status = null, state = "unknown") {
   return value;
 }
 
+function sampleV3() {
+  const value = sampleV2();
+  Object.assign(value.observation, { schema_version: "sundby-seb-read-v3", parser_version: "seb-dom-probe-v3",
+    view_type: "payments", evidence_scope: "seb_upcoming_domestic" });
+  Object.assign(value.observation.records[0], { date_kind: "bank_payment_date", payment_state: "scheduled" });
+  return value;
+}
+
 function domCounts(overrides = {}) {
   return { schema_version: "sundby-dom-counts-v1", tables: 0, rows: 12, cells: 48,
     action_controls: 7, open_shadow_roots: 2, iframes: 1, scan_limited: false, ...overrides };
@@ -49,16 +57,30 @@ test("action access injects only the isolated main frame reader", async () => {
   ]);
 });
 
-test("unrelated origins and views never receive injected code", async () => {
+test("unrelated origins never receive injected code", async () => {
   for (const url of ["https://apps.seb.se.example.test/cps/payments/payment-initiation/",
     "http://apps.seb.se/cps/payments/payment-initiation/", "https://apps.seb.se:8443/cps/payments/payment-initiation/",
-    "https://user:secret@apps.seb.se/cps/payments/payment-initiation/", "https://apps.seb.se/login",
-    "https://apps.seb.se/cps/payments/payment-initiation/other", "https://bank.example.test/", "edge://extensions", undefined]) {
+    "https://user:secret@apps.seb.se/cps/payments/payment-initiation/",
+    "https://bank.example.test/", "edge://extensions", undefined]) {
     const api = browser();
     api.tabs.query = async () => [{ id: 42, url }];
     assert.equal((await captureActiveSebTab(api)).ok, false);
     assert.equal(api.calls.length, 0);
   }
+});
+
+test("other SEB routes defer to the strict upcoming reader and cannot return legacy observations", async () => {
+  const url = "https://apps.seb.se/synthetic-upcoming-route?synthetic-private#hidden";
+  const api = browser(url, sampleV3());
+  assert.deepEqual(await captureActiveSebTab(api), sampleV3());
+  assert.equal(api.calls.length, 2);
+  assert.doesNotMatch(JSON.stringify(api.calls), /synthetic-private/);
+  for (const value of [sample(), sampleV2()]) {
+    assert.deepEqual(await captureActiveSebTab(browser(url, value)), { ok: false, error: "INVALID_RESULT" });
+  }
+  const unknown = browser("https://apps.seb.se/synthetic-unsupported", { ok: false, error: "UNSUPPORTED_VIEW" });
+  assert.deepEqual(await captureActiveSebTab(unknown), { ok: false, error: "UNSUPPORTED_VIEW" });
+  assert.equal(unknown.calls.length, 2);
 });
 
 test("URL query is neither forwarded to reader nor returned", async () => {
@@ -132,6 +154,49 @@ test("v2 rejects unsupported evidence, mixed versions and expanded references", 
   const legacy = sample();
   legacy.observation.records[0].reference = null;
   assert.deepEqual(validateReadResult(legacy), { ok: false, error: "INVALID_RESULT" });
+});
+
+test("v3 requires domestic-upcoming provenance and exact outgoing payment records", () => {
+  const value = sampleV3();
+  assert.deepEqual(validateReadResult(value), value);
+  value.observation.records[0].reference = null;
+  assert.deepEqual(validateReadResult(value), value);
+  for (const mutate of [
+    input => { delete input.observation.evidence_scope; },
+    input => { input.observation.evidence_scope = "synthetic-account-number"; },
+    input => { input.observation.view_type = "unclassified"; },
+    input => { input.observation.view_type = "invoices"; },
+    input => { input.observation.parser_version = "seb-dom-probe-v2"; },
+    input => { input.observation.schema_version = "sundby-seb-read-v2"; },
+    input => { input.observation.records[0].counterparty = null; },
+    input => { input.observation.records[0].amount_minor = null; },
+    input => { input.observation.records[0].amount_minor = "0"; },
+    input => { input.observation.records[0].amount_minor = "-246875"; },
+    input => { input.observation.records[0].displayed_date = null; },
+    input => { input.observation.records[0].displayed_date = "2031-02-29"; },
+    input => { input.observation.records[0].date_kind = "unknown"; },
+    input => { input.observation.records[0].date_kind = "invoice_due_date"; },
+    input => { input.observation.records[0].payment_state = "unknown"; },
+    input => { input.observation.records[0].payment_state = "booked"; },
+    input => { input.observation.records[0].status_original = "Signerad"; },
+    input => { input.observation.records[0].direction = "out"; },
+    input => { input.observation.records[0].balance = "99999"; },
+    input => { input.observation.account_number = "synthetic-private"; },
+  ]) {
+    const invalid = sampleV3(); mutate(invalid);
+    assert.deepEqual(validateReadResult(invalid), { ok: false, error: "INVALID_RESULT" });
+  }
+  for (const legacy of [sample(), sampleV2()]) {
+    legacy.observation.evidence_scope = "seb_upcoming_domestic";
+    assert.deepEqual(validateReadResult(legacy), { ok: false, error: "INVALID_RESULT" });
+  }
+});
+
+test("upcoming view failures expose fixed codes without account or balance diagnostics", () => {
+  for (const error of ["MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS"]) {
+    assert.deepEqual(validateReadResult({ ok: false, error, diagnostics: { account: "synthetic-private" },
+      balance: "99999", html: "synthetic-private" }), { ok: false, error });
+  }
 });
 
 test("empty, overclaiming or expanded captures do not reach the popup", () => {

@@ -19,6 +19,15 @@ from .import_schema import ImportError, _check_json_strings, _unique_object, can
 MAX_SYNC_BYTES = 256 * 1024
 MAX_SYNC_ROWS = 200
 
+UPCOMING_SCOPE = "seb_upcoming_domestic"
+UPCOMING_PROVENANCE = (
+    "Status evidence: SEB Kommande transaktioner / Inrikes showed a pending outgoing account transaction."
+)
+UPCOMING_REASON = (
+    "SEB Kommande transaktioner / Inrikes: visible pending outgoing rows only; "
+    "other rows may be missing and absence never proves settlement."
+)
+
 STATUS_LABELS = {
     "not_scheduled": {"ej inlagd för betalning"},
     "draft": {"ej signerad", "osignerad", "väntar på signering", "att signera"},
@@ -133,11 +142,12 @@ class ObservationDiagnostics(_Strict):
 
 
 class Observation(_Strict):
-    schema_version: Literal["sundby-seb-read-v1", "sundby-seb-read-v2"]
+    schema_version: Literal["sundby-seb-read-v1", "sundby-seb-read-v2", "sundby-seb-read-v3"]
     source: Literal["seb"]
-    parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2"]
+    parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2", "seb-dom-probe-v3"]
     observed_at: str
-    view_type: Literal["unclassified"]
+    view_type: Literal["unclassified", "payments"]
+    evidence_scope: Literal["seb_upcoming_domestic"] | None = None
     coverage: ObservationCoverage
     records: list[ObservationRow] = Field(min_length=1, max_length=MAX_SYNC_ROWS)
     warnings: list[WarningCode] = Field(max_length=30)
@@ -161,11 +171,22 @@ class Observation(_Strict):
             or any(row.row_index != index for index, row in enumerate(self.records, 1))
         ):
             raise ValueError("INVALID_ROW_COUNTS")
-        v2 = self.schema_version == "sundby-seb-read-v2"
-        if self.parser_version != ("seb-dom-probe-v2" if v2 else "seb-dom-probe-v1"):
+        version = self.schema_version[-2:]
+        if self.parser_version != "seb-dom-probe-" + version:
             raise ValueError("INVALID_PARSER_VERSION")
+        if version == "v3":
+            if self.view_type != "payments" or self.evidence_scope != UPCOMING_SCOPE:
+                raise ValueError("INVALID_VIEW_EVIDENCE")
+        elif self.view_type != "unclassified" or "evidence_scope" in self.model_fields_set:
+            raise ValueError("INVALID_LEGACY_VIEW")
         for row in self.records:
-            if v2:
+            if version == "v3":
+                if ("reference" not in row.model_fields_set or row.counterparty is None
+                        or row.amount_minor is None or int(row.amount_minor) <= 0
+                        or row.displayed_date is None or row.date_kind != "bank_payment_date"
+                        or row.payment_state != "scheduled" or row.status_original is not None):
+                    raise ValueError("INVALID_UPCOMING_ROW")
+            elif version == "v2":
                 if "reference" not in row.model_fields_set or row.payment_state != status_from_label(row.status_original):
                     raise ValueError("INVALID_STATUS_EVIDENCE")
             elif "reference" in row.model_fields_set or row.payment_state != "unknown":

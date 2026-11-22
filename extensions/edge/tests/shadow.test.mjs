@@ -247,12 +247,11 @@ test("open-root reads leave both trees untouched and never enter closed roots or
   }
 });
 
-test("shadow support retains exact origin, view and main-frame gates before traversal", () => {
+test("shadow support retains exact origin and main-frame gates before traversal", () => {
   for (const [url, error] of [
     ["http://apps.seb.se/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
     ["https://apps.seb.se:8443/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
     ["https://apps.seb.se.example.invalid/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
-    ["https://apps.seb.se/cps/payments/payment-initiation/extra", "UNSUPPORTED_VIEW"],
   ]) {
     const result = fixture((document) => {
       const host = document.querySelector("demo-shell");

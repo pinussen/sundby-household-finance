@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.11**, panelpaket **0.6.0**, Edge-tillägg **0.3.0**, 2026-11-21. Aktuell etapp automatiserar import och igenkänning efter att användaren skickat SEB-listan. Användaren har godkänt panelprovet, SEB-bildavläsningen, Edge-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. De proven är avslutade. Den nya etappen omfattar automatisk import, lokala matchningar och uttryckliga statusetiketter; ingen ny bankinloggning, bakgrundsläsning eller betalning ingår. Nordea-DOM och SEB:s separata kommande-/historikvyer återstår. Tidigare godkännanden verifierar inte bank-ID:n eller alla statusar.
+Designversion **0.12**, panelpaket **0.7.0**, Edge-tillägg **0.4.0**, 2026-11-22. Aktuell etapp lägger till avläsning av SEB:s **Kommande transaktioner · Inrikes**. Användaren har godkänt panelprovet, SEB-bildavläsningen, Edge-läsningen, VM-kopplingen och därefter fakturaimport i en installation utan demodata. De proven är avslutade. Nytt är kopplingen från ett kommande kontouttag till en redan importerad faktura. Historik, saldo, Nordea-DOM och bankinloggning har egna kvarvarande behov. En skärmbild visar den nya vyns allmänna struktur men verifierar inte dess DOM eller adress.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -15,6 +15,26 @@ Den gemensamma överblicken är skild från personlig bankbehörighet. En delad 
 ## 2. Leveranskontrakt och projektstatus
 
 Design, användargodkänd sanering av historiska författaruppgifter, databasgrund och en sammanhängande körbar testversion är genomförda. Användaren ansvarar för den verkliga körningen. Utvecklingsproven använder endast syntetiska data och isolerade databaser; ingen bank eller befintlig hushållsdatabas kontaktas. Driftunderlag finns i [RUNNING.md](RUNNING.md) och [DEPLOYMENT.md](DEPLOYMENT.md).
+
+### Kommande utbetalningar i paket 0.7.0 och tillägg 0.4.0
+
+Det fasta målet är att användaren kan läsa samma kontos kommande utbetalningar och få entydigt matchade fakturor markerade **Inlagd för betalning**, utan att samma utgift räknas två gånger. Denna etapp omfattar:
+
+1. **En avgränsad läsare.** En manuellt öppnad sida på den redan kända SEB-origin identifieras genom synlig rubrik, uttryckligen aktiv Inrikes-flik och kolumnerna Datum, Text/mottagare, Belopp, Saldo och Mer. Ingen intern sökväg gissas. En enda avgränsad lista får läsas; flera kontolistor eller otillräcklig struktur ger ett tydligt fel. Öppna komponenter och slotar omfattas av samma läsgränser som tidigare.
+2. **Rätt kontohändelser och proveniens.** Endast tydligt negativa belopp blir kommande utbetalningar. Positiva och nollbelopp blir inte kostnader. Datum, mottagartext och exakt belopp tas från respektive kolumn; saldofält och kontoblockets nummer/innehavare ingår inte i observationen. Betalningsläget stöds av den identifierade kommandevyn och blir aldrig genomförd betalning.
+3. **Automatisk men försiktig matchning.** En entydigt matchad betalning kopplas till befintlig faktura. Avgifter och lån utan fakturakoppling räknas som egna utgifter. Tvetydigheter, inklusive samma belopp/datum med olika mottagarnamn mellan vyerna, kräver granskning. En ny avläsning ger inga nya kopior och en försvunnen rad raderar inget.
+4. **Kompatibel och privat överföring.** V3-underlaget kräver nyckel för Betalningsuppdrag och ett lokalt källkontoalias. Fakturanyckel avvisas före import. Tidigare v1/v2-fakturor och nycklar fungerar fortsatt; ingen ny databasmigration behövs efter 0004. Samma beteende verifieras i SQLite och isolerad PostgreSQL. Testdata är helt påhittade.
+5. **En levererbar uppdatering.** Versionsmärkt tillägg, paket och körguide levereras i det fortsatt privata repot. Syntetiska DOM-, HTTP- och prognosprov skiljs från det lokala bankprovet. Användaren/OpenClaw sköter installationen och provar just den nya vyn.
+
+**Status: kodleveransen är verifierad och klar för det nya lokala bankprovet.** Serversviten gav **500 passerade tester, inga överhoppade**, mot SQLite och verklig isolerad PostgreSQL på 43,03 sekunder. Efter läsarens sista gränskontroll passerade det sammanhängande JS/HTTP/prognosprovet igen på båda motorerna (**2 fall**, 3,64 sekunder). Hela tilläggets `npm test` gav **148 passerade tester** på 7,54 sekunder; panelens DOM-prov gav **13 passerade tester** på 1,29 sekunder, utan överhoppade fall. Befintlig Starlette/httpx-varning kvarstår.
+
+Oberoende granskning rättade en konkret gräns: överflöde vid läsning av en andra listas rubrik måste stoppa hela kommandeläsningen. Tester med textgetters som kastar verifierar att saldo och kontoöverskrifter inte läses. Tester omfattar även samma SPA-sökväg, dolda flikar, öppna komponenter/slotar, flera kontolistor, ogiltiga minusbelopp och att en historiavy inte ger kommandestatus.
+
+Wheel **0.7.0** byggdes offline, installerades separat och alla **32 paketfiler** jämfördes byte för byte mot källa och installation. Det installerade paketet provades med ny syntetisk SQLite, migration, personlig inloggning, v2-faktura, avvisad felnyckel, v3-betalning, upprepad avläsning och status/prognos utan dubbelkostnad. Temporära driftdata togs bort. Edge-ZIP innehåller enbart åtta runtimefiler.
+
+**Kvar i användarens miljö:** installera uppdateringen och prova just den nya kommandevyn. Vanliga tabeller och explicita ARIA-roller stöds även i öppna komponenter; helt omärkta div-rader ger strukturfel. Bankens faktiska DOM, origin och synliga namnformat är inte verifierade av syntetiska prov. Tidigare fakturaimport/HTTPS-prov är avslutade och begärs inte om.
+
+**Senare etapper:** bokförd historik, saldoläsning, inkomster, flera samtidigt synliga kontolistor, fler sparade nyckelprofiler och Nordea-DOM. Ingen av dessa funktioner läggs till i denna etapp.
 
 | Kriterium för denna analys | Status och belägg |
 |---|---|
@@ -58,7 +78,7 @@ Wheel-paketet 0.3.0 installerades separat från källträdet; dess 20 paketfiler
 
 Den ursprungliga repoetappen omfattade en syntetisk JSON-fil med fast facit, samma import- och prognoslogik för båda motorerna, en autentiserad enkel webbpanel samt körguide och generiska driftmallar. Webbläsartilläggets nya läsprov har ett eget avgränsat kontrakt nedan. Betalningsinitiering, faktisk VM-installation, verklig TLS-/VPN-åtkomst och verifiering av installationens backup ingår inte i utvecklingsproven. De två senare driftkraven ska vara uppfyllda innan verkliga data används.
 
-Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov är genomförda. Även kopplingen till panelen i 0.5.0/0.2.0 har därefter godkänts. Den aktuella etappen automatiserar importen enligt sitt separata kontrakt nedan.
+Automatiska tester ersätter inte installationens egna driftkontroller. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov är genomförda. Även kopplingen till panelen i 0.5.0/0.2.0 har därefter godkänts. Fakturaimporten har också bekräftats i en installation utan demodata. Aktuell etapp gäller den separata kommandevyn enligt kontraktet ovan.
 
 ### Grundleverans: lokal bildimport i paket 0.4.0
 
@@ -74,7 +94,7 @@ Den ursprungliga kodleveransen är avgränsad till ett fungerande lokalt bildfl�
 
 **Historiskt paketprov för 0.4.0:** wheel 0.4.0 byggdes och installerades separat. Alla **25 paketfiler** matchade källträdet byte för byte, både i wheel och installation. Det installerade DOM/HTTP-provet körde appens HTML/JS mot riktig Uvicorn, en ny temporär SQLite-databas och lokal Tesseract. De två syntetiska PNG-exemplen gav 3 000 kr respektive 2 000 kr; efter användargranskade datum och statusar visades totalt **5 000 kr inför 2030-11-24** med visningsdatum 2030-11-21. Provet omfattade rättning efter preview, ny preview och commit, exakt återuppladdning, ändrade bildbytes med explicit befintlig matchning utan dubbelfaktura, bildgallring efter commit/avbryt och rensad bild/OCR-vy vid utloggning. Filvalet anpassades till JSDOM:s FileList-begränsning; övrig formulärvalidering behölls. Detta är ett funktionellt DOM-prov, inte visuell mobilrendering. Testserver och temporär databas avvecklades efter provet.
 
-### Aktuell rättning: SEB-tabellrader i paket 0.4.1
+### Avslutad rättning: SEB-tabellrader i paket 0.4.1
 
 **Lokalt fynd 2026-11-21:** användaren har bekräftat att skärmbild fungerar i SEB:s internetbank i mobilens webbläsare och provat import. Den generella etikettolkningen i 0.4.0 delade inte upp betalningstabellen. Det tidigare hindret i mobilappen är därmed inte blockerande för denna SEB-vy. Bekräftelsen gäller den provade insamlingsvägen; den fastställer varken andra vyers insamling, datumens betydelse eller betalningsstatus. Se [insamling och belägg](MOBILE_IMPORT.md#insamling-verifiera-webbläsarvägen-först).
 
@@ -164,7 +184,7 @@ Tilläggets hela `npm test` gav **123 passerade tester** på 8,85 sekunder; pane
 
 Wheel **0.6.0** byggdes offline och installerades separat. Paketets filer jämfördes byte för byte med källträdet och installationen. Installerad app provades med ny syntetisk SQLite, migration, personlig inloggning, nyckel, automatisk import och ny avläsning utan dubblett. Inga verkliga bankdata eller befintliga driftdata användes. Runtime-ZIP för Edge innehåller enbart de åtta tilläggsfilerna.
 
-Den accepterade överföringen behöver inget nytt grundprov. **Kvar i användarens miljö:** uppdatera panel och tillägg enligt körguiden och prova den automatiska importen. Ingen VM-ändring har utförts genom repoarbetet. SEB:s separata kommande-/historikvyer är ännu inte implementerade eller verifierade; kodprov av statusceller innebär inte automatisk avläsning av hela betalningsförloppet.
+Den accepterade överföringen behöver inget nytt grundprov. **Återrapporterat 2026-11-22:** användaren har en färsk installation utan demodata och har lyckats importera fakturor. Denna avgränsade användning är godkänd. Ingen VM-ändring utfördes genom repoarbetet. I 0.6.0/0.3.0 ingick ännu ingen läsare för separata kommande-/historikvyer; den nya kommandeläsaren har därför ett eget kontrakt ovan.
 
 Den praktiska gränsen utan bank-ID kvarstår: två olika fakturor med helt identiska synliga fält som aldrig syns samtidigt kan inte säkert skiljas åt. Detta är lokal igenkänning av det avlästa underlaget, inte ett påstående om unik bankidentitet. En ny eller ändrad datum-/beloppskombination som kan avse en befintlig faktura går till granskning. Kommande- och historikvyer måste få egna observerade strukturregler innan automatisk betalningsavstämning kan beskrivas som komplett.
 
@@ -306,16 +326,26 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 1a: databasgrund | Gemensamma modeller, migrationer och privat konfiguration för SQLite/PostgreSQL | Klar: 62 tester passerade; se [DATABASE.md](DATABASE.md) |
 | 1b: panel | Syntetisk fil, granskad import, status, räkningsläge utan saldo, 30/60/90-dagarsprognos och personlig inloggning | Klar: 225 tester och installerat 0.3.0-paket provat. Användaren har bekräftat godkänt VM-prov av 0.3.0 |
 | 2: bankimport | SEB och Nordea: bildväljare, lokal OCR och redigerbar granskning före befintlig import | Generiskt flöde verifierat i 0.4.0; SEB-tabellrader och datumhjälp verifierade i 0.4.1. Användaren har bekräftat att SEB-avläsningen nu fungerar |
-| 2b: tillägg | Första lokala SEB-läsprov i Edge | Godkänt av användaren med 0.1.2; läsaren behålls oförändrad |
-| 2c: panelkoppling | Lokal HTTPS-parning, avgränsad nyckel, beständiga utkast och explicit granskad import | Kod och syntetisk verifiering klara i panel 0.5.0/Edge 0.2.0. Uppdatering och transportprov i verklig VM återstår till användaren |
+| 2b: tillägg | Första lokala SEB-läsprov i Edge | Godkänt av användaren med 0.1.2; den vägen har fortsatt bakåtkompatibelt stöd |
+| 2c: panelkoppling | Lokal HTTPS-parning, avgränsad nyckel, beständiga utkast och explicit granskad import | Godkänd av användaren i panel 0.5.0/Edge 0.2.0 |
+| 2d: automatisk import | Igenkänning, beständiga matchningar och granskning bara av avvikelser | Kodprov i 0.6.0/0.3.0 klara; användaren har bekräftat fakturaimport i färsk installation |
+| 2e: kommande utbetalningar | Kommandevy, separat betalningsnyckel, fakturalänk samt fristående avgifter/lån | Kodprov i 0.7.0/0.4.0 klara enligt avsnitt 2; faktisk avläsning av denna nya vy återstår |
 | 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Panelen i 0.3.0, SEB-bildavläsningen efter rättningen och det avgränsade **Edge-läsprovet 0.1.2** är återrapporterade som lyckade av användaren. De godkända proven behöver inte göras om. Kopplingen till panelen är nu implementerad enligt [importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen). Nästa praktiska steg är uppdatering och prov av överföringen i den egna installationen; Nordea-DOM-läsaren är senare arbete.
+Panelen i 0.3.0, SEB-bildavläsningen efter rättningen och det avgränsade **Edge-läsprovet 0.1.2** är återrapporterade som lyckade av användaren. De godkända proven behöver inte göras om. Även panelkoppling och fakturaimport är därefter bekräftade enligt [importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen). Nästa praktiska steg är uppdatering och avläsning av den nya kommandevyn; Nordea-DOM-läsaren är senare arbete.
 
 De bredare bankproven kvarstår: en ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea, med status, datum, identiteter och listtäckning enligt [insamling och prov](MOBILE_IMPORT.md). De utvidgar inte den avgränsade rättningen i 0.4.1. Dokumentera bara fältnamn, allmän struktur och generell provstatus; incheckade exempel ska vara helt oberoende syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+
+## Ändrat i v0.12
+
+- Kommande inrikes utbetalningar i panel 0.7.0/Edge 0.4.0, med ett strikt v3-underlag och betalningsnyckel.
+- Status **Inlagd för betalning**, automatisk fakturalänk och separata avgifts-/låneutgifter utan påhittade fakturor.
+- Samma belopp/datum med olika namn ger granskning; saldo och inkomster importeras inte av denna läsare.
+- Fakturaimporten är bekräftad. Den nya kommandevyn behöver lokalt bankprov; syntetiska tester och separat paketprov är klara.
+- Ingen ny migration, kontoprofilhantering, historik- eller saldoläsare ingår.
 
 ## Ändrat i v0.11
 

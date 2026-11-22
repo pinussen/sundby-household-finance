@@ -1,8 +1,8 @@
 # SEB: verifierat underlag och kvarvarande observationer
 
-Kontrollerat **2026-11-21**. Endast officiella källor används för bankpåståenden. Ingen inloggad bankvy har undersökts i arbetet. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
+Källmatris kontrollerad **2026-11-21**; SEB:s guide om kommande transaktioner kontrollerades även **2026-11-22**. Endast officiella källor används för bankpåståenden. Ingen inloggad banksession har använts av utvecklingsmiljön. Användarens bild av den nya kommandevyn visar allmänna rubriker/kolumner, men verifierar inte dess DOM. En beskriven bankfunktion är inte bevis att vi kan extrahera den automatiskt.
 
-**Aktuell implementation:** bildimport finns för SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Användaren har godkänt SEB-bildläsningen, SEB-listans Edge-läsning och kopplingen till panelen i 0.5.0/0.2.0. Panel 0.6.0 automatiserar lokal igenkänning och import. Edge 0.3.0 kan dessutom läsa uttryckliga referens-/statusceller med syntetiskt provade regler. Bekräftelserna gäller den provade SEB-listan, inte nya statusvyer eller Nordea.
+**Aktuell implementation:** bildimport finns för SEB och Nordea enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). Användaren har godkänt SEB-bildläsningen, SEB-listans Edge-läsning och kopplingen till panelen i 0.5.0/0.2.0. Fakturaimporten i en färsk installation utan demodata är därefter bekräftad. Panel 0.7.0 och Edge 0.4.0 lägger till ett avgränsat v3-underlag för kommande inrikes utbetalningar. Bekräftelserna gäller fakturalistan; faktisk avläsning av den nya vyn och Nordea behöver egna prov.
 
 ## Vad som är belagt
 
@@ -48,17 +48,21 @@ Varken privatkunders strukturerade fakturaexport, fullständig lista över framt
 
 Den redan provade listan behöver inte ett nytt grundprov. För automatisk avstämning är nästa separata underlag **Kommande transaktioner** och därefter kontots historik. SEB:s guide visar att osignerade uppdrag ligger på sidan för ny betalning, medan signerade finns bland kommande transaktioner. [S9] Dokumentationen säger vad vyn betyder; den fastställer inte dess aktuella DOM, interna sökväg eller vilka identifierare läsaren kan hämta.
 
-Tillägg 0.3.0 tillåter fortfarande bara den redan provade `payment-initiation`-sidan. Exakta etiketter i en märkt statuskolumn kan normaliseras och originaltexten visas i panelen. **Behandlad**, **Kommande**, knappar och listans frånvaro normaliseras inte till betald. Särskilt är behandlade e-fakturor otillräckligt underlag: även borttagna fakturor hamnar där. [S2]
+Fakturaläsaren behåller den redan provade `payment-initiation`-sidan. Exakta etiketter i en märkt statuskolumn kan normaliseras och originaltexten visas i panelen. **Behandlad**, **Kommande**, knappar och listans frånvaro normaliseras inte till betald. Särskilt är behandlade e-fakturor otillräckligt underlag: även borttagna fakturor hamnar där. [S2]
 
 En faktiskt avläst betalningspost kan länkas till en entydigt matchad faktura med rätt referens eller full fältkombination. Fakturaetikett och bokförd kontohändelse förblir separata observationer. Appen skapar inte ett fiktivt uppdrag från texten på en faktura.
 
 ## Närmaste praktiska observation för nya vyer
 
-För SEB återstår en redan signerad framtida betalning och en genomförd betalning i respektive vy. Notera generella rubriker, kolumner, eventuell referens och datumets betydelse lokalt utan att ändra något i banken. Nordea behöver egna observationer av både faktura- och betalningsvyer. Godkänd SEB-fakturaläsning ska inte återöppnas.
+Användaren har visat rubriken **Kommande transaktioner**, flikarna **Inrikes/Utrikes** och kolumnerna **Datum, Text/mottagare, Belopp, Saldo, Mer**. Vyn innehåller tydligt negativa utflöden och kan även innehålla avgifter/lån. Dessa fältnamn och den allmänna strukturen används som underlag; inga verkliga radvärden, bilder eller kontouppgifter har förts in i repo/tester.
+
+Läsaren i 0.4.0 söker denna specifika vy på den sedan tidigare kända origin `https://apps.seb.se`. En exakt ny intern sökväg är inte observerad och gissas inte. Vyn måste ha en synlig primärrubrik, en uttryckligen aktiv Inrikes-flik och en avgränsad femkolumnerslista. Den läser negativa belopp som kommande utbetalningar, aldrig saldo eller kontoblockets identiteter. Flera kvalificerade listor ger fel. För att slippa falsk signeringsinformation används etiketten **Inlagd för betalning**, även för automatiska kontoavgifter.
+
+Nästa lokala prov är att tillägget verkligen identifierar denna vy och kan koppla en redan signerad framtida betalning till en tidigare faktura. Skärmbilden kan inte fastställa DOM-roller, komponentstruktur, origin eller namnlikhet mellan vyerna. Historikläsning för genomförda betalningar är en senare etapp. Nordea behöver egna observationer av både faktura- och betalningsvyer. Godkänd SEB-fakturaläsning ska inte återöppnas.
 
 Dokumentera fältnamn och allmän struktur med helt syntetiska exempelvärden. Verkliga skärmbilder och exporter stannar lokalt även när de maskeras; de får inte användas som fixtures eller skickas till GitHub/externa kodassistenter. Kontonummer, personnummer, verklig OCR och sessionslänkar ska inte delas eller läggas i repot. Full sid-HTML, HAR-filer och nätverksloggar behövs inte för denna observation. Syntetiska HTML-/JSON-fixtures kan senare konstrueras från den allmänna strukturen enligt [PRIVACY.md](PRIVACY.md).
 
-Efter denna observation kan bildtolkarens generella etikettregler anpassas till verifierade bankvyer. Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
+Det nya läsprovet följer [Edge-guiden](EDGE_EXTENSION.md#inlagd-och-betald). Saldo, autogiro och bolånefält kontrolleras därefter som separata källor med egen aktualitet. Det är ingen förutsättning att alla fakturor ska öppnas eller betalas under provet.
 
 ## Nordea i bildimporten
 
@@ -68,7 +72,7 @@ Nordea ingår tillsammans med SEB i den implementerade bildimporten. Nordeas fak
 
 ## Källor
 
-Samtliga hämtade 2026-11-21. Inga lanseringsdatum härleds från sökmotorns indexdatum.
+Källmatrisen hämtades 2026-11-21; S9 öppnades även 2026-11-22. Inga lanseringsdatum härleds från sökmotorns indexdatum.
 
 - **S1:** [SEB – E-faktura](https://seb.se/privat/betalningar-konton-och-kort/betala-rakningar/e-faktura)
 - **S2:** [SEB – Hur betalar eller ändrar jag mina e-fakturor?](https://seb.se/var-kundservice/60970-hur-betalar-eller-aendrar-jag-mina-e-fakturor)

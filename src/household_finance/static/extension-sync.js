@@ -3,7 +3,7 @@
   const base="/api/extension-sync", uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const currencies=[["","Välj valuta"],...["SEK","EUR","USD","GBP","NOK","DKK"].map(value=>[value,value])];
   const invoiceStates=[["unknown","Okänd"],["open","Öppen"],["handled","Hanterad"],["cancelled","Makulerad"]];
-  const paymentStates=[["unknown","Okänd"],["not_scheduled","Inte upplagd"],["draft","Utkast / ej signerat"],["scheduled","Signerat / väntar"],["booked","Bokfört"],["failed","Misslyckat"],["cancelled","Makulerat"]];
+  const paymentStates=[["unknown","Okänd"],["not_scheduled","Inte upplagd"],["draft","Utkast / ej signerat"],["scheduled","Inlagd för betalning"],["booked","Bokfört"],["failed","Misslyckat"],["cancelled","Makulerat"]];
   const reviewReasons={
     AMBIGUOUS_MATCH:"Flera tidigare poster kan stämma med den här raden.",
     CHANGED_FIELDS:"Raden liknar en tidigare post men belopp eller datum har ändrats.",

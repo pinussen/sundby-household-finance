@@ -4,7 +4,7 @@
 // confirmed, structured preview is allowed to write financial observations.
 (() => {
   const types = {invoices:"invoice", payments:"payment", direct_debits:"direct_debit", booked_transactions:"booked_transaction", balances:"balance"};
-  const paymentStates = [["unknown","Okänd"],["not_scheduled","Inte upplagd"],["draft","Förberedd, inte signerad"],["scheduled","Signerad, väntar"],["booked","Bokförd"],["failed","Misslyckad"],["cancelled","Makulerad"]];
+  const paymentStates = [["unknown","Okänd"],["not_scheduled","Inte upplagd"],["draft","Förberedd, inte signerad"],["scheduled","Inlagd för betalning"],["booked","Bokförd"],["failed","Misslyckad"],["cancelled","Makulerad"]];
   const invoiceStates = [["unknown","Okänd"],["open","Ny / öppen"],["handled","Hanterad, inte betalningsbevis"],["cancelled","Makulerad"]];
   let epoch = 0, revision = 0, job = null, imagePreviewId = null, nextRow = 0;
   let rows = [], candidatesByType = {}, matchesReady = false, expiryTimer = null, pendingAccount = null;
@@ -253,7 +253,7 @@
       addField(row,fields,"payment_state","Betalningens status",suggestion.payment_state || "unknown",{choices:paymentStates});
     }
     addField(row,fields,"status_original","Status som står i bilden",suggestion.status_original,{max:300,wide:true});
-    if(type!=="balance")box.append(element("p","Signerad betyder att betalningen väntar. En hanterad faktura är inte i sig bevis på betalning.","small muted"));
+    if(type!=="balance")box.append(element("p","Inlagd för betalning betyder att ett kommande uppdrag finns. En hanterad faktura är inte i sig bevis på genomförd betalning.","small muted"));
     const extra=element("details"), extraFields=element("div",undefined,"image-field-grid");extra.append(element("summary","Fler datum och uppgifter"),extraFields);box.append(extra);
     if(type!=="balance" && type!=="booked_transaction") {
       const deadlineType=String(suggestion.funds_required_by || "").includes("T")?"datetime-local":"date";

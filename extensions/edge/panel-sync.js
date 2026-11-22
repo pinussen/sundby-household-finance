@@ -59,7 +59,7 @@ export function prepareUpload(observation, uploadId) {
   return body;
 }
 
-async function readReply(response, expectedRows) {
+async function readBoundedJson(response) {
   const type = response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (type !== 'application/json' || !response.body?.getReader) throw new Error('INVALID_REPLY');
   const length = response.headers.get('content-length');
@@ -84,7 +84,11 @@ async function readReply(response, expectedRows) {
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+async function readReply(response, expectedRows) {
+  const value = await readBoundedJson(response);
   const hasSummary = value !== null && typeof value === 'object' && Object.hasOwn(value, 'summary');
   if (!exactKeys(value, ['draft_id', 'status', 'replayed', ...(hasSummary ? ['summary'] : [])])
     || typeof value.draft_id !== 'string' || !UUID.test(value.draft_id)
@@ -254,6 +258,16 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
       if (version !== uploadGeneration || connectionVersion !== connectionGeneration) return { ok: false, error: 'CANCELLED' };
       if (response.redirected || (response.url && response.url !== endpoint)) return { ok: false, error: 'INVALID_REPLY' };
       if (![200, 201].includes(response.status)) {
+        if (response.status === 400) {
+          let mismatch = false;
+          try {
+            const value = await readBoundedJson(response);
+            mismatch = exactKeys(value, ['error']) && value.error === 'SYNC_VIEW_MISMATCH';
+          } catch { /* Arbitrary errors and bodies never become UI text. */ }
+          if (version !== uploadGeneration || connectionVersion !== connectionGeneration) return { ok: false, error: 'CANCELLED' };
+          if (timedOut) return { ok: false, error: 'UPLOAD_TIMEOUT' };
+          if (mismatch) return { ok: false, error: 'SYNC_VIEW_MISMATCH' };
+        }
         const error = ({ 401: 'IMPORT_KEY_REJECTED', 403: 'IMPORT_KEY_REJECTED', 409: 'UPLOAD_CONFLICT',
           413: 'UPLOAD_TOO_LARGE', 400: 'UPLOAD_REJECTED', 422: 'UPLOAD_REJECTED', 429: 'TRY_LATER' })[response.status];
         return { ok: false, error: error ?? 'SERVER_FAILED' };

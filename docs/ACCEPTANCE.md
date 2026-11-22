@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-21. **Acceptansspecifikation för design v0.11, panel 0.6.0 och Edge 0.3.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Automatisk import och statusläsning har nya avgränsade fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
+2026-11-22. **Acceptansspecifikation för design v0.12, panel 0.7.0 och Edge 0.4.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Fakturaimporten har därefter bekräftats; kommande utbetalningar har ett nytt avgränsat fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -130,7 +130,17 @@ Uppgradera en syntetisk databas med faktiska tidigare tabeller, användbara nyck
 
 Förväntat: migration `0004_automatic_sync` bevarar befintliga uppgifter och nycklar. Samtidig igenkänning skapar inga extra poster. Vid fel rullas ekonomiposter, matchningsminne och kvitto tillbaka tillsammans. Inga verkliga anslutningar används. Fallen ska köras mot SQLite och isolerad PostgreSQL; ingen reservdatabas får skapas.
 
-Dessa syntetiska prov verifierar kod och kontrakt. Det nya lokala provet gäller just automatisk import i 0.6.0/0.3.0. Det avslutade läs-/HTTPS-provet i föregående version behöver inte ett nytt grundgodkännande. Nya SEB-vyer och Nordea har egna kvarvarande observationsbehov.
+Dessa syntetiska prov verifierar kod och kontrakt. Fakturaimporten och läs-/HTTPS-provet är bekräftade av användaren. Det nya lokala provet gäller just kommande utbetalningar i 0.7.0/0.4.0 enligt följande fall. Historik och Nordea har egna kvarvarande observationsbehov.
+
+## 21. Kommande inrikes utbetalningar och befintliga fakturor
+
+Läs en helt påhittad sida med primärrubriken Kommande transaktioner, uttryckligen aktiv Inrikes-flik och exakt kolumnerna Datum, Text/mottagare, Belopp, Saldo, Mer. Lägg en negativ betalning som motsvarar en tidigare faktura, en fristående kontoavgift, en lånedebitering och en positiv insättning i samma avgränsade lista. Kör faktisk JS-läsare/validator/serializer genom HTTP-import med en betalningsnyckel och visa prognosen.
+
+Förväntat: v3-underlaget innehåller bara absoluta utbetalningsbelopp, datum, mottagartext och fast vyproveniens. Konto-/saldo-/innehavarmarkörer ska inte finnas i resultatet. Den kopplade fakturan visas som Inlagd för betalning och räknas en gång; avgiften och lånet räknas som egna utgifter. Ingen inkomst blir en utgift och inga rader blir bokförda. Ny avläsning och exakt återförsök ger inga kopior. Samma belopp/datum men ett annat namn mellan vyerna kräver granskning; en uttryckligen granskad koppling känns igen nästa gång.
+
+Fel fakturanyckel ger HTTP 400 SYNC_VIEW_MISMATCH utan ekonomisk import. V3 med falskt status-/saldo-/kontofält, nollbelopp, saknat datum eller fel proveniens avvisas. V1/v2 följer sina tidigare kontrakt. Flera synliga kvalificerade kontolistor, upprepade listheaders och ofullständigt strukturindex måste ge fel. En historiavy, Utrikes-flik eller fristående text med ordet Kommande får inte räcka som underlag. Öppna skuggrötter, slotordning och dold DOM har samma gränser som tidigare.
+
+Faktiskt bankprov: användaren provar just den nya vyn. Ett syntetiskt DOM-test eller en skärmbild är inte bevis att bankens aktuella roller, struktur eller origin stämmer med läsaren.
 
 ## Automatiserad verifiering i repot
 
@@ -149,7 +159,7 @@ Dessa syntetiska prov verifierar kod och kontrakt. Det nya lokala provet gäller
 | Tilläggets läsning, nätgräns, lokal konfiguration och återförsök | `extensions/edge/tests/`, körs med `npm test` |
 | Panelens explicita granskningsval, nyckelrensning och sena svar | `tests/browser/*.test.mjs`, körs med Node efter tilläggets testberoenden installerats |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.6.0/0.3.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.7.0/0.4.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
 
 ## Verifieringsordning under implementation
 
@@ -163,4 +173,4 @@ Använd helt syntetiska uppgifter för att prova en installation med privat data
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 
-Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: korrekt belopp, datum, identitet, status och listtäckning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett syntetiskt test räknas inte som verifierat bankstöd eller visuellt mobilprov. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov återöppnas inte. Den nya 0.5.0/0.2.0-etappen gäller kopplingen till panelen. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: korrekt belopp, datum, identitet, status och listtäckning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett syntetiskt test räknas inte som verifierat bankstöd eller visuellt mobilprov. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov återöppnas inte. Även panelkopplingen och efterföljande fakturaimport är bekräftade. Det nya lokala provet i 0.7.0/0.4.0 gäller kommande inrikes utbetalningar enligt fall 21. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).

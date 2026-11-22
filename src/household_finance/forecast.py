@@ -17,7 +17,7 @@ STOCKHOLM = ZoneInfo("Europe/Stockholm")
 LABELS = {
     "action_required": "Åtgärd krävs",
     "draft": "Förberedd – ej signerad",
-    "scheduled": "Signerad – väntar",
+    "scheduled": "Inlagd för betalning",
     "booked": "Genomförd",
     "failed": "Misslyckad",
     "needs_review": "Behöver kontrolleras",

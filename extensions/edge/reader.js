@@ -61,9 +61,7 @@
   try {
     if (window.top !== window) return fail("UNSUPPORTED_FRAME");
     if (window.location.origin !== "https://apps.seb.se") return fail("UNSUPPORTED_PAGE");
-    if (!/^\/cps\/payments\/payment-initiation\/?$/u.test(window.location.pathname)) {
-      return fail("UNSUPPORTED_VIEW");
-    }
+    const legacyView = /^\/cps\/payments\/payment-initiation\/?$/u.test(window.location.pathname);
 
     // Build one bounded composed-tree index, without reading field text, URLs,
     // frame documents or closed roots. Every later lookup uses the same tree.
@@ -369,6 +367,192 @@
       }
       return found;
     }
+
+    function outermostNodes(nodes) {
+      const set = new Set(nodes);
+      return nodes.filter(node => {
+        for (let parent = parentOf(node); parent; parent = parentOf(parent)) if (set.has(parent)) return false;
+        return true;
+      });
+    }
+
+    function primaryHeadings() {
+      return outermostNodes(elements.filter(node => node.matches('h1,[role="heading"][aria-level="1"]')
+        && isVisible(node) && !closestInTree(node, 'nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]')));
+    }
+
+    function readUpcomingDomestic() {
+      // Other bank routes are recognized by explicit page semantics, never by
+      // a guessed URL. An incomplete index cannot establish a single account
+      // list: the undiscovered part might contain a second account block.
+      if (structure.scan_limited || !isComplete(document.documentElement)) return fail("LIST_NOT_RECOGNIZED");
+      const outermost = outermostNodes;
+      const pageHeadings = primaryHeadings();
+      if (pageHeadings.length !== 1) return fail("LIST_NOT_RECOGNIZED");
+      const title = pageHeadings[0];
+      if (normalize(readField(title, 100)).toLowerCase() !== "kommande transaktioner") return fail("LIST_NOT_RECOGNIZED");
+      const selected = outermost(elements.filter(node => node.matches('[role="tab"]') && isVisible(node)
+        && node.getAttribute("aria-selected")?.trim().toLowerCase() === "true"
+        && closestInTree(node, '[role="tablist"]')));
+      const domesticTabs = selected.filter(node => normalize(readField(node, 60, true)).toLowerCase() === "inrikes");
+      if (domesticTabs.length !== 1) return fail("LIST_NOT_RECOGNIZED");
+      const tab = domesticTabs[0];
+      const tablist = closestInTree(tab, '[role="tablist"]');
+      if (selected.filter(node => closestInTree(node, '[role="tablist"]') === tablist).length !== 1
+        || tree.get(title).order >= tree.get(tablist).order) return fail("LIST_NOT_RECOGNIZED");
+
+      // Prefer an explicitly associated tabpanel. For a plain tab strip, its
+      // nearest shared page region with the title must contain the list too.
+      // IDs are used only to follow the local ARIA relationship, never returned.
+      let region = parentOf(tablist);
+      while (region && !containsInTree(region, title)) region = parentOf(region);
+      if (!region) return fail("LIST_NOT_RECOGNIZED");
+      const controls = tab.getAttribute("aria-controls");
+      const tabId = tab.getAttribute("id");
+      let panel = null;
+      if (controls !== null) {
+        if (!controls.trim() || /\s/u.test(controls.trim()) || controls.length > 200) return fail("LIST_NOT_RECOGNIZED");
+        const targets = elements.filter(node => node.getAttribute("id") === controls.trim()
+          && node.matches('[role="tabpanel"]') && isVisible(node) && containsInTree(region, node));
+        if (targets.length !== 1) return fail("LIST_NOT_RECOGNIZED");
+        panel = targets[0];
+      } else if (tabId) {
+        const targets = elements.filter(node => node.matches('[role="tabpanel"]') && isVisible(node)
+          && containsInTree(region, node) && (node.getAttribute("aria-labelledby") || "").split(/\s/u).includes(tabId));
+        if (targets.length > 1) return fail("LIST_NOT_RECOGNIZED");
+        panel = targets[0] || null;
+      }
+      const scope = panel || region;
+      const withinView = node => containsInTree(scope, node) && isVisible(node)
+        && tree.get(node).order > tree.get(tablist).order;
+      const expectedHeaders = ["datum", "text/mottagare", "belopp", "saldo", "mer"];
+      const isColumnHeader = node => node.tagName === "TH" || node.getAttribute("role") === "columnheader";
+      function matchesHeader(cells) {
+        if (cells.length !== 5 || hasSpans(cells) || !cells.every(isColumnHeader)) return false;
+        return cells.every((cell, index) => normalize(readField(cell, 80, true)).toLowerCase()
+          .replace(/\s*\/\s*/gu, "/") === expectedHeaders[index]);
+      }
+      const lists = [];
+      let scanned = 0;
+      const layouts = elements.filter(node => node.matches(TABLES) && withinView(node));
+      if (layouts.length > MAX_LAYOUTS) { noteLimit(); return fail("LIST_NOT_RECOGNIZED"); }
+      for (const layout of layouts) {
+        const rows = descendantsMatching(layout, ROWS).filter(row => closestInTree(row, TABLES) === layout && isVisible(row));
+        for (const row of rows) {
+          if (++scanned > MAX_SCANNED_ROWS) { noteLimit(); return fail("LIST_NOT_RECOGNIZED"); }
+          const cells = outermost(cellsForRow(row, layout));
+          // Only semantic column headings are inspected here. Balance cells
+          // and account-group headings are never sampled while locating lists.
+          if (matchesHeader(cells)) lists.push({ header: row, rows, layout,
+            kind: layout.tagName === "TABLE" ? "table" : "roles", cells: item => outermost(cellsForRow(item, layout)) });
+        }
+      }
+
+      // Some components expose columnheader semantics but no table/row role.
+      // A bounded sibling layout is safe only when all five header branches
+      // are explicitly marked. Completely unmarked divs require a local
+      // structure probe: guessing by text would also read balance cells.
+      const visibleChildren = node => childrenOf(node).filter(child => child.nodeType === 1 && isVisible(child)
+        && !IGNORED_TAGS.has(child.tagName));
+      function branches(node) {
+        let value = node;
+        for (let depth = 0; depth < 8; depth += 1) {
+          const children = visibleChildren(value);
+          if (children.length !== 1) return children;
+          value = children[0];
+        }
+        return [];
+      }
+      const groupedHeaders = new Set();
+      const looseHeaders = elements.filter(node => isColumnHeader(node) && withinView(node) && !closestInTree(node, TABLES));
+      for (const cell of looseHeaders) {
+        let row = parentOf(cell);
+        for (let depth = 0; row && depth < 8 && row !== scope; depth += 1, row = parentOf(row)) {
+          const fields = branches(row);
+          if (fields.length !== 5) continue;
+          const headerCells = fields.map(field => {
+            if (isColumnHeader(field)) return field;
+            const headers = outermost(descendantsMatching(field, 'th,[role="columnheader"]').filter(isVisible));
+            return headers.length === 1 ? headers[0] : null;
+          });
+          if (headerCells.some(value => value === null) || !headerCells.includes(cell)) continue;
+          const headerKey = headerCells[0];
+          if (groupedHeaders.has(headerKey)) break;
+          groupedHeaders.add(headerKey);
+          if (!matchesHeader(headerCells)) break;
+          let headerBranch = row;
+          let holder = parentOf(headerBranch);
+          for (let nesting = 0; holder && nesting < 8 && holder !== scope; nesting += 1) {
+            const siblings = visibleChildren(holder);
+            if (siblings.length > 1) break;
+            headerBranch = holder;
+            holder = parentOf(holder);
+          }
+          const siblings = holder ? visibleChildren(holder) : [];
+          if (siblings[0] !== headerBranch || siblings.length < 2) return fail("LIST_NOT_RECOGNIZED");
+          const dataRows = outermost(descendantsMatching(holder, ROWS).filter(item => isVisible(item)
+            && !containsInTree(headerBranch, item) && !closestInTree(item, TABLES)));
+          const rowCells = item => outermost(descendantsMatching(item, CELLS).filter(field =>
+            closestInTree(field, ROWS) === item && !closestInTree(field, TABLES)));
+          if (!dataRows.length || dataRows.some(item => rowCells(item).length !== 5)) return fail("LIST_NOT_RECOGNIZED");
+          lists.push({ header: headerBranch, rows: dataRows, layout: holder, kind: "roles", cells: rowCells });
+          break;
+        }
+      }
+      // Bounded header reads can fail even when the structural index was
+      // complete. Such a failure may hide another account list, so do not
+      // accept the one header that happened to fit within the read budget.
+      if (truncated || warnings.has("FIELD_TOO_LONG")) return fail("LIST_NOT_RECOGNIZED");
+      if (lists.length > 1) return fail("MULTIPLE_ACCOUNT_LISTS");
+      if (lists.length !== 1) return fail("LIST_NOT_RECOGNIZED");
+      const list = lists[0];
+      const records = [];
+      let rejectedRows = 0;
+      let incomingOrZero = false;
+      let dataCount = 0;
+      for (const row of list.rows) {
+        if (row === list.header || tree.get(row).order <= tree.get(list.header).order) continue;
+        if (++dataCount > MAX_SCANNED_ROWS) { noteLimit(); return fail("LIST_NOT_RECOGNIZED"); }
+        const cells = list.cells(row);
+        if (cells.some(isColumnHeader) || hasSpans(cells)) return fail("LIST_NOT_RECOGNIZED");
+        if (cells.length !== 5) { rejectedRows += 1; continue; }
+        // Indices 3 (Saldo) and 4 (Mer) are intentionally never read. In
+        // particular, the displayed balance is not another transaction amount.
+        const amountText = normalize(readField(cells[2], 100)).replace(/\u2212/gu, "-");
+        const signed = amountText.match(/^(?:([A-Z]{3}|kr|€|\$|£)\s*)?([+-]?)(.*)$/u);
+        if (!signed || /[+-]/u.test(signed[3])) { rejectedRows += 1; continue; }
+        const parsed = parseAmount((signed[1] ? signed[1] + " " : "") + signed[3]);
+        if (parsed.amount_minor === null) { rejectedRows += 1; continue; }
+        if (signed[2] !== "-" || BigInt(parsed.amount_minor) === 0n) {
+          incomingOrZero = true;
+          continue;
+        }
+        const counterparty = readField(cells[1], 200);
+        const displayedDate = parseDate(readField(cells[0], 100));
+        if (!counterparty || !displayedDate) { rejectedRows += 1; continue; }
+        if (records.length >= MAX_ROWS) { noteLimit(); continue; }
+        records.push({ row_index: records.length + 1, counterparty,
+          amount_minor: parsed.amount_minor, currency: parsed.currency,
+          displayed_date: displayedDate, date_kind: "bank_payment_date",
+          status_original: null, payment_state: "scheduled", reference: null, source_record_id: null });
+      }
+      if (!records.length) return fail(!rejectedRows ? "NO_OUTGOING_PAYMENTS" : "LIST_NOT_RECOGNIZED");
+      if (incomingOrZero) warnings.add("INCOMING_OR_ZERO_IGNORED");
+      if (rejectedRows) warnings.add("ROWS_REJECTED");
+      return { ok: true, observation: {
+        schema_version: "sundby-seb-read-v3", source: "seb", parser_version: "seb-dom-probe-v3",
+        observed_at: new Date().toISOString(), view_type: "payments", evidence_scope: "seb_upcoming_domestic",
+        coverage: { state: "partial", rows_observed: records.length, displayed_total: null, pagination_state: "unknown" },
+        records, warnings: [...warnings], diagnostics: { layout: list.kind, recognized_rows: records.length,
+          rejected_rows: rejectedRows, has_iframes: hasIframes, truncated },
+      } };
+    }
+
+    const upcomingHeading = primaryHeadings().some(node => normalize(readField(node, 100)).toLowerCase() === "kommande transaktioner");
+    // SPA navigation can leave the legacy path unchanged. An explicit upcoming
+    // title chooses the stricter detector even there, with no invoice fallback
+    // if its active tab, account boundary or column evidence is incomplete.
+    if (!legacyView || upcomingHeading) return readUpcomingDomestic();
 
     function record(fields) {
       if (!fields.counterparty || fields.amount_minor === null || !fields.displayed_date) {

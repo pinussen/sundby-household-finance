@@ -81,6 +81,16 @@ Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med 
 
 <a id="panelöverföring-i-050-och-edge-020"></a>
 
+## Kommande utbetalningar i 0.7.0 och Edge 0.4.0
+
+Uppdatera panelens paket till **0.7.0** i tjänstens befintliga Pythonmiljö med samma privata konfiguration och databas, och starta om tjänsten. **Ingen ny migration tillkommer efter 0.6.0.** Om installationen är äldre måste `household-finance db-upgrade` först ha fört schemat till `0004_automatic_sync`. Kör inte demo-init i en riktig installation. Användarna loggar in igen efter tjänsteomstart.
+
+Byt tilläggets filer till **0.4.0** och välj Reload/Uppdatera i Edge. Den befintliga fakturanyckeln fungerar fortsatt för fakturor. För den separata vyn **Kommande transaktioner · Inrikes** skapas en ny nyckel av typen **Betalningsuppdrag** i panelen, för samma plan och källperson samt kontots lokala alias. Den sparas under tilläggets Koppla panelen. Tillägget har en aktiv nyckel i taget; fakturanyckeln ska behållas privat för senare fakturaläsning. Fel nyckeltyp ger ett tydligt fel och ingen betalningsimport.
+
+Läs den nya vyn med en enda synlig kontolista och välj Skicka till panelen. Entydigt matchade fakturor ska visa **Inlagd för betalning** utan extra kostnad. Avgifter och lånedebiteringar utan matchande faktura räknas som egna kommande utgifter. En ny avläsning ska känna igen samma poster. Om namn/datum eller identitet inte stämmer entydigt finns bara dessa rader kvar att granska. Inkomster, saldo och bokförd historik ingår inte i den nya läsningen.
+
+Kodproven använder påhittade DOM-strukturer och isolerade databaser. Bilden av den nya vyn bevisar inte dess roller, komponentstruktur eller origin; detta återstår i användarens lokala prov. **Ingen VM-ändring eller bankåtkomst har utförts genom repoarbetet.** Den redan godkända fakturaimporten och HTTPS-kopplingen behöver inget nytt grundprov.
+
 ## Automatisk import i 0.6.0 och Edge 0.3.0
 
 Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.6.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
@@ -97,7 +107,7 @@ Tillägget behöver panelens **exakta HTTPS-origin**, till exempel `https://fina
 
 Efter **Skicka till panelen** importeras entydiga nya rader direkt och kända rader känns igen. Kvittot visar nya, uppdaterade, redan kända och kvar att granska. Saknad bankvaluta använder räkningsplanens valuta, för närvarande SEK. Bara tvetydiga rader kräver personlig panelinloggning, preview och sparning. En överföringsnyckel har därmed begränsad skrivrätt inom sin plan/källomfattning; den ger fortfarande ingen läsrätt eller bankbetalningsrätt. Återkallning stoppar framtida uppladdningar och automatisk import.
 
-Det närmaste lokala provet är att läsa och skicka samma lista två gånger: andra avläsningen ska visa redan kända poster utan extra kostnader. Nästa verkligt nya faktura ska läggas till. Redan godkänd avläsning och HTTPS-koppling är avslutade prov. Avlästa statusceller kan användas, men SEB:s separata kommande-/historikvyer har ännu inga verifierade läsare. [Integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050) beskriver privat lagring och gallring.
+För 0.6.0/0.3.0 var provet automatisk import och igenkänning: samma lista igen ska visa redan kända poster och en ny faktura ska läggas till. Fakturaimporten och HTTPS-kopplingen är därefter bekräftade av användaren. I 0.7.0/0.4.0 gäller det nya lokala provet den separata kommandevyn enligt avsnittet ovan; historikläsning återstår. [Integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050) beskriver privat lagring och gallring.
 
 <a id="bildimport-i-paket-040"></a>
 
@@ -153,6 +163,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. Dessa prov är avslutade. Det nya lokala provet gäller automatisk import i 0.6.0/0.3.0 efter migrationen: samma lista igen utan dubbla ekonomiposter och nya poster utan radvis granskning. Utvecklingsproven har inte uppdaterat den verkliga VM:n. Generella krav på privat HTTPS och provad backup gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
+Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen och därefter fakturaimport i en färsk installation. Dessa avgränsade prov är avslutade. Nästa lokala prov gäller Kommande transaktioner · Inrikes i 0.7.0/0.4.0: en avläst utbetalning ska kopplas till en befintlig faktura utan dubbelkostnad, och avgifter/lån ska bli egna utgifter. Ingen ny migration tillkommer efter 0.6.0. Utvecklingsproven har inte uppdaterat den verkliga VM:n. Generella krav på privat HTTPS och provad backup gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.

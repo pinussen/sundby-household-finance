@@ -60,6 +60,8 @@ Från panel 0.5.0 innehåller databasen även privata granskningsutkast, uppladd
 
 ## Automatisk import i 0.6.0
 
+**Aktuell uppdatering:** panel 0.7.0 och Edge 0.4.0 lägger till avgränsad läsning av kommande inrikes utbetalningar. Ingen ny migration tillkommer efter `0004_automatic_sync`. Använd samma databas, privata konfiguration och HTTPS-origin. Kommandevyn använder en separat Betalningsuppdrag-nyckel; befintlig fakturanyckel fortsätter fungera för fakturor. Se [körguidens nya etapp](RUNNING.md#kommande-utbetalningar-i-070-och-edge-040). Faktisk uppdatering och bankprov utförs av driftansvarig/användaren.
+
 Panel 0.6.0 och Edge 0.3.0 automatiserar import efter användarens överföring. Driftansvarig uppdaterar paketet i tjänstens befintliga Pythonmiljö, kör **`household-finance db-upgrade`** med samma privata konfiguration och vald databas och startar om tjänsten. Migration `0004_automatic_sync` behövs i båda databasmotorerna. Befintlig kopplingsnyckel och HTTPS-adress behålls. Uppdatera även tilläggets filer och välj Reload. [Körguiden](RUNNING.md#automatisk-import-i-060-och-edge-030) beskriver uppdateringen; repoarbetet har inte ändrat den verkliga VM:n.
 
 Edge-datorn behöver kunna slå upp och nå den privata HTTPS-adressen och lita på dess certifikatkedja. Tilläggets adress, panelens adress och `HOUSEHOLD_FINANCE_PUBLIC_ORIGIN` ska använda samma origin, exempelvis `https://finance.example.invalid`. Adressen avser domänens rot; installation under en undersökväg stöds inte. Exempeladressen är en platshållare för privat konfiguration.
@@ -68,7 +70,7 @@ Reverse proxyn ska föra vidare `Authorization` till uppladdningsrouten och korr
 
 Nyckeln skapas i den autentiserade panelen och binds till en användare, plan, bankkälla, källperson och vy. Servern sparar bara dess hash. Den gäller i 90 dagar och kan återkallas separat; panelutloggning, lösenordsbyte och tjänsteomstart återkallar inte nyckeln. Från 0.6.0 kan den lämna validerade observationer som importeras automatiskt inom samma plan/källomfattning. Den ger ingen läsrätt eller rätt att manuellt avgöra kvarvarande tvetydiga rader. Sådan granskning kräver vanlig panelinloggning, origin- och CSRF-kontroll. Återkallning hindrar fler uppladdningar men lämnar ägarens befintliga utkast granskningsbara.
 
-Den återrapporterat fungerande kopplingen i 0.5.0/0.2.0 är ett avslutat prov. Det nya lokala provet gäller **automatisk import och igenkänning**: läs och skicka samma lista igen utan fler ekonomiposter; nya rader ska läggas till och bara tvetydigheter hamna i granskningskön. Verkliga uppgifter stannar i installationen. Nya SEB-vyer, Nordea-DOM och bakgrundssynk ingår inte.
+Kopplingen i 0.5.0/0.2.0 och efterföljande fakturaimport i en färsk installation är bekräftade. I 0.6.0/0.3.0 var det nya kodsteget automatisk import och igenkänning. Nu gäller det avgränsade lokala provet **Kommande transaktioner · Inrikes i 0.7.0/0.4.0**: korrekt fakturalänk utan dubbelkostnad samt fristående avgifter/lån. Verkliga uppgifter stannar i installationen. Bokförd historik, Nordea-DOM och bakgrundssynk ingår inte.
 
 ## För en ny installation
 

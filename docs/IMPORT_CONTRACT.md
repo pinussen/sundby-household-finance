@@ -1,6 +1,6 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.10, 2026-11-21, för panelpaket 0.6.0 och Edge-tillägg 0.3.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** SEB-läsningen och VM-kopplingen i 0.5.0/0.2.0 är godkända av användaren. Nytt är lokal igenkänning av återkommande avläsningar och läsning av uttryckliga status-/referensceller. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.11, 2026-11-22, för panelpaket 0.7.0 och Edge-tillägg 0.4.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** SEB-läsningen och VM-kopplingen i 0.5.0/0.2.0 är godkända av användaren. Nytt är v3-underlag för SEB:s identifierade kommande inrikes utbetalningar; tidigare fakturaimport och igenkänning behålls. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
@@ -30,7 +30,7 @@ Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldr
 
 ### Alternativ avläsning i desktopwebben
 
-[Edge-tillägget 0.3.0](EDGE_EXTENSION.md) läser den redan provade SEB-vyn efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor. **Skicka till panelen** startar automatisk import och igenkänning enligt avsnitt 6. Formatet `sundby-seb-read-v2` är inte en giltig fil för vanlig JSON-import; v1-observationer stöds också. Plan och källkontext binds till nyckeln. Lokala matchningar ersätter det tidigare kravet att välja ny eller befintlig post för varje rad.
+[Edge-tillägget 0.4.0](EDGE_EXTENSION.md) läser den redan provade SEB-vyn efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor. **Skicka till panelen** startar automatisk import och igenkänning enligt avsnitt 6. Observationsformaten `sundby-seb-read-v1`/`v2`/`v3` är inte giltiga filer för vanlig JSON-import. Plan och källkontext binds till nyckeln. Lokala matchningar ersätter det tidigare kravet att välja ny eller befintlig post för varje rad.
 
 Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM, inklusive öppna skugg-DOM-rötter och deras tilldelade slot-innehåll. Inbäddade ramars dokument och stängda skugg-DOM-rötter läses inte. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Användaren har återrapporterat att det avgränsade lokala SEB-läsprovet med 0.1.2 lyckas. Detta avslutar det provet, men fastställer inte fullständig listtäckning, alla fälts betydelse, betalningsstatus eller bankidentitet.
 
@@ -203,7 +203,7 @@ Första implementationen stoppar filen vid struktur-/schemafel i stället för a
 
 ## 6. Direktöverföring från Edge till panelen
 
-Implementerat i panel 0.6.0 och tillägg 0.3.0. Flödet är **avläsning → användarstartad överföring → automatisk igenkänning/import → granskning endast av tvetydiga rader**. Nyckeln har begränsad skrivrätt för validerade observationer inom sin plan och källomfattning. Den kan inte läsa planer, ekonomiposter, utkast eller kandidater och kan inte granska kvarvarande rader. Ingen bankbetalning eller banksession ingår. Den redan återrapporterat fungerande VM-transporten är ett avslutat prov.
+Automatiken infördes i panel 0.6.0 och tillägg 0.3.0. Panel 0.7.0 och tillägg 0.4.0 lägger till v3 för kommandevyn. Flödet är **avläsning → användarstartad överföring → automatisk igenkänning/import → granskning endast av tvetydiga rader**. Nyckeln har begränsad skrivrätt för validerade observationer inom sin plan och källomfattning. Den kan inte läsa planer, ekonomiposter, utkast eller kandidater och kan inte granska kvarvarande rader. Ingen bankbetalning eller banksession ingår. Den redan återrapporterat fungerande VM-transporten är ett avslutat prov.
 
 ### Parning och behörighet
 
@@ -229,9 +229,13 @@ Anropet går från popupens egen kontext, aldrig från bankens content script. D
 
 Observationen valideras mot `sundby-seb-read-v1`/`seb-dom-probe-v1` eller v2-paret `sundby-seb-read-v2`/`seb-dom-probe-v2`. Båda har `source="seb"`, `view_type="unclassified"`, exakt UTC-tid, 1–200 ordnade rader och partiell täckning. Mottagare, exakt öressträng/null, uttrycklig valuta/null, ISO-datum/null, datumtyp och originalstatustext ingår. `source_record_id` är alltid null. V1 kräver okänd betalningsstatus och saknar referensfält; v2 kräver nullable textfält `reference` och godtar endast betalningsstatus som stämmer med serverns exakta etikettlista. Knappar, rubriker och textfragment normaliseras inte till status.
 
+V3-paret `sundby-seb-read-v3`/`seb-dom-probe-v3` använder i stället exakt `view_type="payments"` och det obligatoriska extra rotfältet `evidence_scope="seb_upcoming_domestic"`. Radfält är samma som v2. Varje v3-rad kräver mottagartext, positiv absolut öressträng, giltigt visat datum, `date_kind="bank_payment_date"`, `payment_state="scheduled"` och `status_original=null`. Referens får vara null eller uttrycklig text; den nya läsaren öppnar inga detaljer och lämnar den null. Inga riktnings-, konto- eller saldofält tillåts i raden. Endast uttryckligt negativa bankbelopp kan bli v3-utbetalningar; inkomster/nollbelopp utelämnas med varning. Den specifikt identifierade vyn ger statusunderlaget, inte en påhittad radetikett. Proveniensen bevaras som fast antagandetext och samlingsbeskrivning, inte som en uppskattningsregel.
+
+V3 kräver en nyckel med `view_type="payments"` och lokalt källkontoalias. Annan nyckel ger `SYNC_VIEW_MISMATCH` (HTTP 400) före ekonomisk import. V1/v2 får inte innehålla `evidence_scope` och behåller exakt tidigare regler. V3 kan inte hävda bokförd, misslyckad eller annan radstatus. Klient och server validerar samma kontrakt; det är inte kryptografiskt bevis från banken.
+
 Extra fält, dubbla JSON-nycklar, felaktiga datatyper och påhittade bank-ID:n avvisas. Godkända textfält renderas som text. Hela uppladdningen är högst 256 KiB; framtida observationer utöver fem minuters klockmarginal avvisas. Inga råa siddata eller autentiseringsfält ingår.
 
-För v2 returneras `{draft_id, status, replayed, summary}` där `summary` innehåller heltalsräknarna `new`, `updated`, `unchanged`, `needs_review`. Summan motsvarar inskickat radantal. V1 får de tre ursprungliga svarsfälten för kompatibilitet. Ny överföring ger HTTP 201 och identiskt återförsök 200. UUID och statusvalidering finns i både klient och server. Endast `needs_review` öppnar granskningsflödet; helt hanterad överföring leder till panelens rot. Samma nyckel/uppladdnings-ID med annat innehåll ger konflikt.
+För v2 och v3 returneras `{draft_id, status, replayed, summary}` där `summary` innehåller heltalsräknarna `new`, `updated`, `unchanged`, `needs_review`. Summan motsvarar inskickat radantal. V1 får de tre ursprungliga svarsfälten för kompatibilitet. Ny överföring ger HTTP 201 och identiskt återförsök 200. UUID och statusvalidering finns i både klient och server. Endast `needs_review` öppnar granskningsflödet; helt hanterad överföring leder till panelens rot. Samma nyckel/uppladdnings-ID med annat innehåll ger konflikt.
 
 Popupen använder `credentials="omit"`, `redirect="error"`, `referrerPolicy="no-referrer"`, storleksgräns och tidsgräns. Den gör inga automatiska återförsök. Samma öppna popup återanvänder ID vid manuellt återförsök. Ny läsning eller ny popup ger nytt ID, medan postmatchningen i databasen fortfarande känner igen tidigare importerade rader. Länkar byggs lokalt av sparad origin och eventuellt `/#extension-draft={UUID}`; inga nycklar eller servervalda adresser används i länkarna.
 
@@ -245,7 +249,7 @@ Matchningar lagras privat med omfattningen plan, bank, källperson, källkonto o
 - En exakt känd rad återanvänder befintlig identitet. Ändrad radordning och nytt uppladdnings-ID skapar ingen kopia. Även tidigare manuellt importerade poster kan kännas igen när deras sparade uppgifter räcker.
 - Identiska syskonrader hanteras som flera förekomster. Två rader i samma avläsning blir inte en kostnad. Om lika rader har olika status och identiteten inte går att avgöra krävs granskning.
 - Ändrat belopp, datum inom sju dagar eller annan möjlig identitetskonflikt går till granskning när samma faktura kan avses. Nästa månads faktura blir inte föregående månads faktura bara för att OCR återanvänds. OCR är inte ensamt ett stabilt faktura-ID; [Unionen beskriver exempelvis samma OCR varje månad](https://www.unionen.se/medlemskapet/fragor-och-svar-om-medlemsavgiften).
-- En avläst betalningspost kan länkas till en entydig faktura i rätt omfattning. Likhet mellan enbart mottagare och belopp räcker inte. En fakturaetikett skapar aldrig ett påhittat betalningsuppdrag.
+- En avläst betalningspost kan länkas till en entydig faktura i rätt omfattning. Likhet mellan enbart mottagare och belopp räcker inte. Samma belopp/valuta/datum men olika mottagarnamn ger granskning i stället för tyst ny dubbelkostnad; inga namn slås ihop med ungefärlig matchning. En fakturaetikett skapar aldrig ett påhittat betalningsuppdrag.
 - Äldre observationer får inte ersätta nyare. En okänd status skriver inte över tidigare explicit status. Ekonomiska ändringar samtidigt med okänd ny status kan därför behöva granskas.
 - Frånvaro raderar inget och betyder aldrig betald. Utan bank-ID går två helt identiska fakturor som aldrig observeras samtidigt inte säkert att skilja åt; detta är en uttrycklig begränsning.
 

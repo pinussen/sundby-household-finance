@@ -22,7 +22,8 @@ from .models import Account
 from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, remember_review
 from .sync_models import SyncDraft, SyncState, UploadCapability
 from .sync_schema import (
-    MAX_SYNC_BYTES, MAX_SYNC_ROWS, CapabilityInput, SyncError, UploadInput, parse_input,
+    MAX_SYNC_BYTES, MAX_SYNC_ROWS, UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE,
+    CapabilityInput, SyncError, UploadInput, parse_input,
 )
 
 
@@ -234,6 +235,10 @@ def receive_observation(database, token, payload):
             with session.begin_nested():
                 parsed = parse_input(payload, UploadInput)
                 observation = parsed.observation.model_dump(mode="json", exclude_unset=True)
+                if observation.get("evidence_scope") == UPCOMING_SCOPE and (
+                    capability.view_type != "payments" or capability.source_account_alias is None
+                ):
+                    raise SyncError("SYNC_VIEW_MISMATCH")
                 observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
                 if observed_at > now + timedelta(minutes=5):
                     raise SyncError("SYNC_OBSERVATION_IN_FUTURE")
@@ -379,6 +384,13 @@ def preview_draft(database, draft_id, payload, actor):
                 session, _draft_summary(draft, capability), payload,
                 batch_id=_batch_id(draft), captured_at=draft.observed_at, profile=SYNC_PROFILE,
             )
+            if draft.observation.get("evidence_scope") == UPCOMING_SCOPE:
+                for collection in batch["collections"]:
+                    collection["coverage"]["reason"] = UPCOMING_REASON
+                    for record in collection["records"]:
+                        assumptions = record.setdefault("assumptions", [])
+                        if UPCOMING_PROVENANCE not in assumptions:
+                            assumptions.append(UPCOMING_PROVENANCE)
             result = _preview_in_session(
                 session, batch, capability.account_id, actor, confirm_account_mapping=True,
             )

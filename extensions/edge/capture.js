@@ -3,7 +3,7 @@
 const ERRORS = new Set([
   "UNSUPPORTED_PAGE", "UNSUPPORTED_VIEW", "UNSUPPORTED_FRAME",
   "LIST_NOT_RECOGNIZED", "READ_FAILED", "PERMISSION_DENIED",
-  "NO_ACTIVE_TAB", "INVALID_RESULT",
+  "NO_ACTIVE_TAB", "INVALID_RESULT", "MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS",
 ]);
 const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
 const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"]);
@@ -89,11 +89,14 @@ export function validateReadResult(result) {
   }
   if (!keysAre(result, ["ok", "observation"]) || result.ok !== true) return invalid;
   const value = result.observation;
+  const upcoming = value?.schema_version === "sundby-seb-read-v3";
   if (!keysAre(value, ["schema_version", "source", "parser_version", "observed_at",
-    "view_type", "coverage", "records", "warnings", "diagnostics"])) return invalid;
+    "view_type", "coverage", "records", "warnings", "diagnostics", ...(upcoming ? ["evidence_scope"] : [])])) return invalid;
   const legacy = value.schema_version === "sundby-seb-read-v1";
-  if ((!legacy && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
-    || value.parser_version !== (legacy ? "seb-dom-probe-v1" : "seb-dom-probe-v2") || value.view_type !== "unclassified"
+  if ((!legacy && !upcoming && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
+    || value.parser_version !== (legacy ? "seb-dom-probe-v1" : upcoming ? "seb-dom-probe-v3" : "seb-dom-probe-v2")
+    || value.view_type !== (upcoming ? "payments" : "unclassified")
+    || (upcoming && value.evidence_scope !== "seb_upcoming_domestic")
     || typeof value.observed_at !== "string"
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.observed_at)
     || !Number.isFinite(Date.parse(value.observed_at))
@@ -117,9 +120,14 @@ export function validateReadResult(result) {
       || !validDate(row.displayed_date) || !DATE_KINDS.has(row.date_kind)
       || (row.displayed_date === null && row.date_kind !== "unknown")
       || !textOrNull(row.status_original, 300)
-      || row.payment_state !== (legacy ? "unknown" : stateFromStatus(row.status_original))
+      || row.payment_state !== (legacy ? "unknown" : upcoming ? "scheduled" : stateFromStatus(row.status_original))
       || (!legacy && !textOrNull(row.reference, 160))
       || row.source_record_id !== null) return invalid;
+    // Upcoming payments derive their scheduled state from the explicitly
+    // identified domestic view, never from a fabricated status-cell label.
+    if (upcoming && (row.counterparty === null || row.amount_minor === null || row.amount_minor === "0"
+      || row.displayed_date === null || row.date_kind !== "bank_payment_date"
+      || row.status_original !== null)) return invalid;
   }
   return result;
 }
@@ -128,7 +136,6 @@ function checkPage(rawUrl) {
   try {
     const url = new URL(rawUrl);
     if (url.origin !== "https://apps.seb.se" || url.username || url.password) return "UNSUPPORTED_PAGE";
-    if (!/^\/cps\/payments\/payment-initiation\/?$/u.test(url.pathname)) return "UNSUPPORTED_VIEW";
     return null;
   } catch {
     return "UNSUPPORTED_PAGE";
@@ -151,12 +158,18 @@ export async function captureActiveSebTab(api = globalThis.chrome) {
       world: "ISOLATED",
       files: ["reader.js"],
     });
-    // The reader repeats the URL check in the destination document so a
-    // navigation between query and injection cannot widen the bank allowlist.
+    // The reader repeats the origin check in the destination document. The
+    // legacy parser stays on its exact route; other routes require the strict
+    // upcoming-domestic DOM identity and its distinct v3 contract.
     if (!Array.isArray(results) || results.length !== 1 || results[0].frameId !== 0) {
       return { ok: false, error: "INVALID_RESULT" };
     }
-    return validateReadResult(results[0].result);
+    const result = validateReadResult(results[0].result);
+    if (result.ok && result.observation.schema_version !== "sundby-seb-read-v3"
+      && !/^\/cps\/payments\/payment-initiation\/?$/u.test(new URL(tab.url).pathname)) {
+      return { ok: false, error: "INVALID_RESULT" };
+    }
+    return result;
   } catch {
     return { ok: false, error: "READ_FAILED" };
   }

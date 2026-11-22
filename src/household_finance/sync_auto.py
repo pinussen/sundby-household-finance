@@ -18,6 +18,7 @@ from .import_schema import InvoiceRecord, PaymentRecord, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, record_identity
 from .models import Account
 from .sync_models import SyncMatch
+from .sync_schema import UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE
 
 
 AUTO_PARSER_VERSION = "extension-auto-v1"
@@ -70,6 +71,13 @@ def _matching_data(row, memory_by_record):
 
 def _same_party(identity, record):
     return identity["payee"] == _normal(record.get("counterparty")) and identity["currency"] == record.get("currency")
+
+
+def _same_cash_date(identity, record):
+    """Different names can describe the same cost; this is only a review cue."""
+    return bool(identity["date"] and identity["date"] in _dates(record)
+                and identity["currency"] == record.get("currency")
+                and identity["amount"] == str(record.get("amount_minor")))
 
 
 def _strong(identity, record):
@@ -180,7 +188,10 @@ def _link_payment(value, identity, invoices, payments, used_links, match_data):
                and (_strong(identity, match_data[invoice.record_id]) or _exact(identity, match_data[invoice.record_id]))]
     if not matches:
         # Do not combine a payment with a vaguely similar invoice automatically.
-        return "CROSS_VIEW_AMBIGUOUS" if any(_near(identity, match_data[item.record_id]) for item in invoices) else None
+        return "CROSS_VIEW_AMBIGUOUS" if any(
+            _near(identity, match_data[item.record_id]) or _same_cash_date(identity, match_data[item.record_id])
+            for item in invoices
+        ) else None
     if len(matches) != 1:
         return "CROSS_VIEW_AMBIGUOUS"
     target = matches[0]
@@ -224,7 +235,8 @@ def _batch(capability, draft, records, *, fallback_currency):
                 "scope": {"source_account_alias": capability.source_account_alias},
                 "coverage": {"state": "partial", "rows_observed": len(records),
                              "displayed_total": None, "pagination_state": "unknown",
-                             "reason": "Visible rows only; absence never proves payment or deletion."},
+                             "reason": UPCOMING_REASON if draft.observation.get("evidence_scope") == UPCOMING_SCOPE
+                             else "Visible rows only; absence never proves payment or deletion."},
                 "records": records, "warnings": warnings}]}
 
 
@@ -323,7 +335,8 @@ def automatically_import(session, capability, draft):
             continue
         if not pool and any(_strong(identity, match_data[item.record_id])
                             or _exact(identity, match_data[item.record_id])
-                            or _near(identity, match_data[item.record_id]) for item in earlier_payments):
+                            or _near(identity, match_data[item.record_id])
+                            or _same_cash_date(identity, match_data[item.record_id]) for item in earlier_payments):
             # Reverse association needs an explicit choice. Keep the existing
             # payment as the cost rather than adding an unlinked second cost.
             review(rows, "CROSS_VIEW_AMBIGUOUS")
@@ -357,6 +370,13 @@ def automatically_import(session, capability, draft):
                         break
                     action = "updated"
                     value["observed_at"] = draft.observed_at.isoformat()
+            if draft.observation.get("evidence_scope") == UPCOMING_SCOPE and action != "unchanged":
+                assumptions = value.setdefault("assumptions", [])
+                if UPCOMING_PROVENANCE not in assumptions:
+                    if len(assumptions) >= 10:
+                        failure = "IMPORT_CONFLICT"
+                        break
+                    assumptions.append(UPCOMING_PROVENANCE)
             if previous is None or draft.observed_at >= previous.observed_at:
                 group_records.append(value)
             group_memory.append((identity, occurrence, record_id))
@@ -383,7 +403,7 @@ def automatically_import(session, capability, draft):
         draft.receipt_id = receipt["receipt_id"]
         for identity, occurrence, record_id in remembered:
             _remember(session, scope, identity, occurrence, record_id, draft.observed_at)
-    draft.summary = {**summary, "reply_version": 2 if draft.observation["schema_version"].endswith("v2") else 1}
+    draft.summary = {**summary, "reply_version": 1 if draft.observation["schema_version"].endswith("v1") else 2}
     draft.review_reasons = reasons or None
     if remaining:
         observation = deepcopy(draft.observation)

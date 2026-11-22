@@ -1,12 +1,12 @@
 # Koppla Edge-tillägget till panelen
 
-Tillägg **0.3.0** och panel **0.6.0**, 2026-11-21. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → se resultatet**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
+Tillägg **0.4.0** och panel **0.7.0**, 2026-11-22. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → se resultatet**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
 
-Användaren har bekräftat både SEB-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. Nytt är automatisk import och igenkänning, samt läsning av uttryckliga referens- och statusceller. Bara tvetydiga rader behöver granskas. Denna uppdatering har inte installerats på den verkliga VM:n genom repoarbetet. [Designen](DESIGN.md#automatisk-import-paket-060-och-tillägg-030) skiljer kodprov från återrapporterade driftprov.
+Användaren har bekräftat både SEB-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. Även fakturaimporten i en installation utan demodata har därefter bekräftats. Nytt är läsning av **Kommande transaktioner · Inrikes** och koppling av utbetalningar till befintliga fakturor. Bara tvetydiga rader behöver granskas. Denna uppdatering har inte installerats på den verkliga VM:n genom repoarbetet. [Designen](DESIGN.md#automatisk-import-paket-060-och-tillägg-030) skiljer kodprov från återrapporterade driftprov.
 
 ## Förbered panelen
 
-Driftansvarig uppdaterar panelen till 0.6.0, kör **`household-finance db-upgrade` med installationens befintliga privata konfiguration** och startar om tjänsten. Migration `0004_automatic_sync` behövs i både SQLite och PostgreSQL. Se [körguiden](RUNNING.md) för uppdateringen.
+Driftansvarig uppdaterar panelen till 0.7.0 och startar om tjänsten med installationens befintliga privata konfiguration. Databasen ska redan ha migration `0004_automatic_sync` från 0.6.0; uppgradering från äldre version behöver **`household-finance db-upgrade`**. Ingen ny migration tillkommer i 0.7.0. Se [körguiden](RUNNING.md) för uppdateringen.
 
 Edge-datorn ska kunna öppna panelens privata HTTPS-adress med ett certifikat som webbläsaren litar på. `https://panel.example.test` är bara en dokumentationsplatshållare. Ange installationens faktiska adress lokalt. Adressen ska vara en origin, eventuellt med port, utan undersökväg, frågeparametrar eller fragment. Privat DNS, VPN, reverse proxy och eventuell nätverksbehörighet i Edge hör till installationen.
 
@@ -42,28 +42,28 @@ Vid nätverksfel kan importen ha lyckats utan att svaret kom tillbaka. Samma öp
 
 Lägg de uppackade filerna på datorn där Edge körs. På `edge://extensions` slår du på **Utvecklarläge**, väljer **Läs in okomprimerat / Load unpacked** och pekar ut katalogen med `manifest.json`, enligt [Microsofts anvisning](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading). Node och Python behövs inte för tillägget.
 
-Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.3.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
+Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.4.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
 
-Uppdatera panelen till 0.6.0 och därefter tillägget till 0.3.0. Enbart byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Panelen accepterar äldre v1-avläsningar, men den nya resultatsummeringen och v2-fälten kräver 0.3.0 i Edge.
+Uppdatera panelen till 0.7.0 och därefter tillägget till 0.4.0. Enbart byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Tidigare v1/v2-avläsningar och nycklar stöds fortsatt. Kommandevyn använder ett nytt v3-underlag som kräver panel 0.7.0.
 
 ## Vad läsaren faktiskt vet
 
-Tillåten bankvy är exakt HTTPS-värden `apps.seb.se` och sökvägen `/cps/payments/payment-initiation/`, med eller utan avslutande snedstreck. Kontroll sker före injektion och inne i målsidan. URL, fragment och frågeparametrar förs aldrig vidare till observationen.
+Tillåten bankorigin är exakt `https://apps.seb.se`; den kontrolleras före injektion och inne i målsidan. Den tidigare fakturaläsaren får fortfarande bara användas på `/cps/payments/payment-initiation/`, med eller utan avslutande snedstreck. För kommandevyn prövas sidans synliga struktur på samma origin: rubriken **Kommande transaktioner**, en uttryckligen aktiv **Inrikes**-flik och en avgränsad lista med **Datum, Text/mottagare, Belopp, Saldo, Mer**. Ingen ny intern sökväg antas. Andra sidor ger inget läsresultat. URL, fragment och frågeparametrar förs aldrig vidare till observationen.
 
 Läsaren söker i huvudramens vanliga DOM och öppna skugg-DOM-rötter, med tilldelat slot-innehåll i komponentordning. Den känner igen synliga tabell-/ARIA-rader med märkta kolumner eller avgränsade rader med Visa, Ändra och Ta bort. Det är generella strukturregler; användarens bekräftelse gäller den provade SEB-sidan.
 
 | Uppgift | Läsarens regel |
 |---|---|
 | Belopp | Exakta hundradelar som heltalssträng och `BigInt`; okänt belopp förblir okänt. |
-| Datum | Giltigt ISO-datum. Betydelsen sätts bara från känd kolumnrubrik. **Betaldatum** betyder bankens betalningsdatum, utan slutsats om signering eller bokföring. |
+| Datum | Giltigt ISO-datum. Fakturavyn använder känd kolumnrubrik; **Betaldatum** är bankens betalningsdatum utan slutsats om signering. Den specifikt identifierade kommandevyns Datum blir bankens planerade betalningsdatum. Ingen exakt täckningstid eller bokföring härleds. |
 | Valuta | Läsaren anger bara uttrycklig SEK, EUR, USD, GBP, NOK eller DKK. Panelen använder planens valuta när bankfältet saknas. |
-| Status | En exakt igenkänd etikett i en märkt statuskolumn kan normaliseras. Originaltexten bevaras. Generella rubriker, knappar och kryssrutor ger ingen betalningsstatus. |
+| Status | Fakturavyn kräver exakt igenkänd etikett i märkt statuskolumn och bevarar originaltexten. V3 använder den fullständigt identifierade kommandevyn som separat underlag för inlagd betalning. Generella rubriker, knappar eller kryssrutor räcker inte. |
 | Referens | Synlig OCR-/referens-/fakturanummerkolumn kan läsas som text med bevarade nollor. Ingen detalj öppnas och ingen referens gissas. |
 | Identitet | Ingen bankidentitet konstrueras. Radnumret gäller bara denna avläsning. Separata rader med samma värden behålls. |
 | Summor | Kontrollsummor per visat datum och valuta. Prognosen beräknas senare av panelen. |
 | Täckning | Alltid partiell. Högst 200 rader; gränser, avvisade rader och ignorerade ramar ger varningar. Ingen automatisk paginering eller scrollning. |
 
-Inlästa rader nedanför skärmkanten kan ingå. Dolda element, stängda detaljer, ännu inte inlästa sidor, iframedokument och stängda skugg-DOM-rötter läses inte. Okänd struktur ger fel, aldrig ett lyckat besked om noll räkningar. En saknad rad betyder inte att den är betald.
+Inlästa rader nedanför skärmkanten kan ingå. Dolda element, stängda detaljer, ännu inte inlästa sidor, iframedokument och stängda skugg-DOM-rötter läses inte. Vanliga tabeller och explicita ARIA-roller stöds i kommandevyn, även i öppna komponenter. Helt omärkta div-rader känns inte igen. Okänd struktur ger fel; en identifierad lista utan utbetalningsrader ger ett särskilt besked och skickar ingen import. En saknad rad betyder inte att den är betald.
 
 ## Behörigheter och dataplacering
 
@@ -83,12 +83,18 @@ Kör `npm ci` och `npm test` i `extensions/edge` med Node 24. `jsdom` är bara t
 
 Vid ett nytt avläsningsfel kan **Teknisk lässtatus** visa sex begränsade strukturantal och en gränsflagga utan banktext eller HTML. Räknarna omfattar huvuddokumentet och öppna komponenter, inte iframedokument. De är strukturantal, inte antal fakturor. Diagnostiken rensas med läsresultatet.
 
-Det nya lokala provet gäller att samma lista kan läsas och skickas igen utan fler ekonomiposter, och att endast verkliga avvikelser kräver granskning. Den redan fungerande HTTPS-kopplingen behöver inget nytt grundprov.
+Det nya lokala provet gäller just kommandevyn: en entydig betalning ska kopplas till befintlig faktura och nästa läsning ska inte ge fler utgifter. Avgift/lån utan faktura ska finnas kvar som egna utbetalningar. Fakturaimporten och den fungerande HTTPS-kopplingen behöver inget nytt grundprov.
 
 ### Inlagd och betald
 
 SEB:s dokumentation skiljer osignerade uppdrag från signerade kommande betalningar och genomförda kontohändelser. Även en borttagen e-faktura kan ligga bland behandlade. Därför markerar panelen aldrig en försvunnen faktura som betald. [SEB-underlaget](SEB_DISCOVERY.md#betalningsstatus-efter-den-fungerande-fakturaläsningen) anger källor och begränsningar.
 
-Tillägg 0.3.0 läser fortfarande enbart den redan stödda betalningssidan. Det kan föra över uttryckliga statusceller om sidan har sådana, men **SEB:s separata kommande-/historikvyer har ännu inga verifierade läsare**. En avläst fakturaetikett visas som underlag och skapar inget påhittat betalningsuppdrag. Verkliga betalningsrader i en betalningsavläsning kan länkas till entydigt matchade fakturor. Endast korrekt belagt och matchat utförande tar bort ett betalningsbehov ur prognosen.
+Tillägg 0.4.0 har en separat läsare för **Kommande transaktioner · Inrikes**. Kombinationen av identifierad vy och exakt kolumnstruktur ger underlag för **Inlagd för betalning**. Det betyder en kommande kontohändelse, inte att varje rad har signerats manuellt eller redan bokförts. En entydig utbetalning kopplas till fakturan, medan avgifter och lån utan motsvarande faktura ligger kvar som egna utgifter. Ingen faktura skapas från dessa fristående rader. Olika mottagarnamn men samma belopp/datum kräver granskning; namn gissas inte ihop.
 
-Nordea-DOM, autogiro-/saldoläsare och installation på mobil ingår inte i 0.3.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.
+Den nya vyn använder en **Betalningsuppdrag**-nyckel för rätt plan, källperson och lokalt källkontoalias. En fakturanyckel avvisas före import. Tillägget sparar fortfarande bara en aktiv koppling. **Behandlade e-fakturor ska inte skickas med en betalningsnyckel.**
+
+Läsaren tar bara negativa belopp, omvandlar dem till exakt utbetalningsbelopp och märker partiell täckning. Positiva och nollbelopp ignoreras med varning. Kolumnen Saldo och kontoblockets kontonummer/saldorubriker läses inte som ekonomiposter. Flera kvalificerade synliga kontolistor eller ofullständigt strukturindex ger fel. Okänd DOM ger inget lyckat tomt resultat.
+
+Syntetiska tester verifierar kodens regler; användarens skärmbild visar endast allmän struktur. Faktisk avläsning av den nya vyn återstår hos användaren. **Kontots historik har ännu ingen läsare.** Bokförd och matchad betalning krävs fortsatt för status Genomförd; försvunna rader är inget sådant bevis.
+
+Nordea-DOM, särskild autogiro-/saldoläsare och installation på mobil ingår inte i 0.4.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.

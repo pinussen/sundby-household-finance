@@ -264,16 +264,20 @@ test("offscreen loaded nodes count, closed details and opacity-zero rows do not"
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/u);
 });
 
-test("rejects other origins, paths and non-https pages without returning URL data", () => {
+test("rejects other origins and requires upcoming evidence on nonlegacy paths", () => {
   for (const [url, error] of [
     ["https://example.invalid/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
     ["http://apps.seb.se/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
     ["https://apps.seb.se.evil.invalid/cps/payments/payment-initiation/", "UNSUPPORTED_PAGE"],
-    ["https://apps.seb.se/cps/payments/payment-initiation/extra", "UNSUPPORTED_VIEW"],
-    ["https://apps.seb.se/cps/payments/other/", "UNSUPPORTED_VIEW"],
   ]) {
     const result = probe(table([row()]), url);
     assert.deepEqual(result, { ok: false, error });
+  }
+  for (const url of ["https://apps.seb.se/cps/payments/payment-initiation/extra", "https://apps.seb.se/cps/payments/other/"]) {
+    const result = probe(table([row("PRIVATE_UNSUPPORTED_ROW")]), url);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "LIST_NOT_RECOGNIZED");
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_|https:\/\//u);
   }
   assert.equal(probe(table([row()]), page.slice(0, -1)).ok, true);
 });

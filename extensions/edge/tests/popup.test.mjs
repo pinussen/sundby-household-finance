@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.3.0');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.4.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -115,6 +115,35 @@ test('v2 shows an explicit bank status and its interpretation without inferring 
   assert.equal(rows[1].cells[3].querySelector('.cell-detail').textContent, 'Bokfört');
   assert.equal(rows[2].cells[3].textContent, 'Behandlad');
   assert.equal(rows[2].cells[3].querySelector('.cell-detail'), null);
+});
+
+test('upcoming domestic payments show their source and scheduled meaning without a fabricated status cell', async t => {
+  const upcoming = observation([record({ reference: null, status_original: null,
+    payment_state: 'scheduled', date_kind: 'bank_payment_date' })], {
+    schema_version: 'sundby-seb-read-v3', parser_version: 'seb-dom-probe-v3',
+    view_type: 'payments', evidence_scope: 'seb_upcoming_domestic',
+    warnings: ['PARTIAL_DOM_VIEW', 'INCOMING_OR_ZERO_IGNORED'],
+  });
+  let calls = 0;
+  const { document, popup } = setup(t, async () => ({ ok: true, observation: ++calls === 1 ? upcoming : observation() }));
+  await popup.read();
+  const context = document.getElementById('read-context');
+  assert.equal(context.hidden, false);
+  assert.match(context.textContent, /Kommande transaktioner · Inrikes/);
+  const row = document.getElementById('records-body').querySelector('tr');
+  assert.equal(row.cells[3].firstChild.textContent, 'Inlagd för betalning');
+  assert.equal(row.cells[3].querySelector('.cell-detail').textContent, 'Kommande transaktioner');
+  assert.doesNotMatch(row.cells[3].textContent, /Bokfört|Genomförd|Okänd/);
+  assert.equal(row.cells[1].querySelector('.cell-detail').textContent, 'Betalningsdatum');
+  assert.equal(row.cells[2].firstChild.textContent, '1\u00a0234,56');
+  assert.match(document.getElementById('coverage-notes').textContent, /Insättningar och nollbelopp ingår inte/);
+  assert.match(document.getElementById('send-status').textContent, /nyckel för Betalningsuppdrag/);
+  assert.equal(document.getElementById('send-section').hidden, false);
+  await popup.read();
+  assert.equal(context.hidden, true);
+  assert.equal(context.textContent, '');
+  popup.clear();
+  assert.equal(context.hidden, true);
 });
 
 test('captured values are literal text and original status is never inferred', async t => {
@@ -221,7 +250,7 @@ test('clear removes all captured text and a late response cannot restore it', as
 });
 
 test('fixed errors are helpful and arbitrary error contents never appear', async t => {
-  for (const code of ['UNSUPPORTED_PAGE', 'UNSUPPORTED_VIEW', 'UNSUPPORTED_FRAME',
+  for (const code of ['UNSUPPORTED_PAGE', 'UNSUPPORTED_VIEW', 'UNSUPPORTED_FRAME', 'MULTIPLE_ACCOUNT_LISTS', 'NO_OUTGOING_PAYMENTS',
     'LIST_NOT_RECOGNIZED', 'READ_FAILED', 'PERMISSION_DENIED', 'NO_ACTIVE_TAB', 'INVALID_RESULT']) {
     await t.test(code, async t => {
       const { document, popup } = setup(t, async () => ({ ok: false, error: code }));

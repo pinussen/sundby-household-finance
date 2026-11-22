@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Ekonomikontroll – SEB till panelen",
   "short_name": "Ekonomikontroll",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Läs den öppna SEB-listan och skicka till din panel. Nya poster importeras och tidigare avlästa känns igen automatiskt.",
   "permissions": ["activeTab", "scripting", "storage"],
   "optional_host_permissions": ["https://*/*"],

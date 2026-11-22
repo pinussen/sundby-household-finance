@@ -34,6 +34,14 @@ function observationRows(count) {
   return value;
 }
 
+function upcomingObservation() {
+  const value = observation();
+  Object.assign(value, { schema_version: 'sundby-seb-read-v3', parser_version: 'seb-dom-probe-v3',
+    view_type: 'payments', evidence_scope: 'seb_upcoming_domestic' });
+  Object.assign(value.records[0], { date_kind: 'bank_payment_date', payment_state: 'scheduled', reference: null });
+  return value;
+}
+
 function reply(overrides = {}, options = {}) {
   return new Response(JSON.stringify({ draft_id: DRAFT_ID, status: 'needs_review', replayed: false, ...overrides }),
     { status: 201, headers: { 'Content-Type': 'application/json' }, ...options });
@@ -110,6 +118,17 @@ test('only a strict unchanged observation and UUID fit the upload envelope and b
     counterparty: '界'.repeat(200), status_original: '界'.repeat(300) }));
   large.coverage.rows_observed = large.diagnostics.recognized_rows = 200;
   assert.throws(() => prepareUpload(large, UPLOAD_ID), /UPLOAD_TOO_LARGE/);
+});
+
+test('v3 upload keeps only payment provenance and approved positive outflow fields', () => {
+  const value = upcomingObservation();
+  assert.deepEqual(JSON.parse(prepareUpload(value, UPLOAD_ID)), { upload_id: UPLOAD_ID, observation: value });
+  for (const mutate of [v => { v.account_number = 'synthetic-private'; },
+    v => { v.records[0].balance_minor = '50000'; }, v => { v.records[0].direction = 'out'; },
+    v => { v.records[0].amount_minor = '-15'; }, v => { v.records[0].amount_minor = '0'; }]) {
+    const invalid = upcomingObservation(); mutate(invalid);
+    assert.throws(() => prepareUpload(invalid, UPLOAD_ID), /INVALID_UPLOAD/);
+  }
 });
 
 test('connection load restricts storage access before reading and never exposes the saved token', async () => {
@@ -335,6 +354,42 @@ test('authentication and server errors return fixed codes without consuming arbi
       get body() { throw new Error('must not read private error body'); } }));
     assert.deepEqual(await client.submit(observation(), UPLOAD_ID), { ok: false, error });
   }
+});
+
+test('only an exact bounded view-mismatch error receives the specific local explanation', async () => {
+  const { client } = await pairedClient(async () => new Response(JSON.stringify({ error: 'SYNC_VIEW_MISMATCH' }),
+    { status: 400, headers: { 'content-type': 'application/json' } }));
+  assert.deepEqual(await client.submit(upcomingObservation(), UPLOAD_ID), { ok: false, error: 'SYNC_VIEW_MISMATCH' });
+  for (const body of [{ error: 'SYNTHETIC_PRIVATE_ERROR' }, { error: 'SYNC_VIEW_MISMATCH', detail: 'synthetic-private' },
+    { error: 'SYNC_VIEW_MISMATCH', url: 'https://elsewhere.example.test' }, 'synthetic-private']) {
+    const { client } = await pairedClient(async () => new Response(JSON.stringify(body),
+      { status: 400, headers: { 'content-type': 'application/json' } }));
+    assert.deepEqual(await client.submit(upcomingObservation(), UPLOAD_ID), { ok: false, error: 'UPLOAD_REJECTED' });
+  }
+  const oversized = await pairedClient(async () => new Response(JSON.stringify({ error: 'SYNC_VIEW_MISMATCH' }),
+    { status: 400, headers: { 'content-type': 'application/json', 'content-length': '4097' } }));
+  assert.deepEqual(await oversized.client.submit(upcomingObservation(), UPLOAD_ID), { ok: false, error: 'UPLOAD_REJECTED' });
+});
+
+test('a payment-key mismatch leaves the readable rows and single saved connection intact', async t => {
+  let sends = 0;
+  const { client, values } = await pairedClient(async () => {
+    sends += 1;
+    return new Response(JSON.stringify({ error: 'SYNC_VIEW_MISMATCH' }),
+      { status: 400, headers: { 'content-type': 'application/json' } });
+  });
+  const { instance, document } = popup(t, client, async () => ({ ok: true, observation: upcomingObservation() }));
+  await instance.sync.ready; await instance.read(); await instance.sync.send();
+  const text = document.getElementById('send-status').textContent;
+  assert.match(text, /nyckel för Betalningsuppdrag/);
+  assert.match(text, /samma räkningsplan och källperson samt kontots lokala namn/);
+  assert.equal(document.getElementById('records-body').querySelectorAll('tr').length, 1);
+  assert.match(document.getElementById('records-body').textContent, /Inlagd för betalning/);
+  assert.equal(document.getElementById('results').hidden, false);
+  assert.equal(document.getElementById('review-link').hidden, true);
+  assert.equal(document.getElementById('send-button').disabled, false);
+  assert.deepEqual(values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+  assert.equal(sends, 1);
 });
 
 test('receipts must be bounded exact JSON with UUID and fixed state; external URLs are never trusted', async () => {

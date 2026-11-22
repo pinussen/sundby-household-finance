@@ -14,6 +14,7 @@ const MESSAGES = Object.freeze({
   IMPORT_KEY_REJECTED: 'Panelen godkände inte importnyckeln. Skapa en ny nyckel i panelen och spara kopplingen igen.',
   UPLOAD_CONFLICT: 'Panelen har ett annat underlag med samma överförings-ID. Läs listan på nytt innan du skickar igen.',
   UPLOAD_REJECTED: 'Panelen avvisade läsresultatet. Kontrollera att panelen stöder den här tilläggsversionen.',
+  SYNC_VIEW_MISMATCH: 'Den sparade nyckeln gäller en annan bankvy. Skapa en nyckel för Betalningsuppdrag i panelen, med samma räkningsplan och källperson samt kontots lokala namn. Spara den under Koppla panelen och skicka igen.',
   TRY_LATER: 'Panelen tar inte emot fler underlag just nu. Vänta en stund och försök igen med samma läsresultat.',
   NETWORK_FAILED: 'Panelen kunde inte nås säkert. Underlaget kan ha tagits emot utan kvitto. Försök igen med samma läsresultat.',
   UPLOAD_TIMEOUT: 'Panelens kvitto dröjde för länge. Underlaget kan ha tagits emot. Försök igen med samma läsresultat.',
@@ -88,9 +89,12 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
       return;
     }
     ui['send-section'].hidden = false;
+    const upcoming = observation.schema_version === 'sundby-seb-read-v3';
     status('send-status', current.connected
-      ? 'Panelen sparar nya rader och känner igen sådant som redan finns. Bara osäkra matchningar behöver granskas.'
-      : 'Koppla panelen nedan för att importera dessa rader.');
+      ? (upcoming ? 'Det här är inlagda betalningar. Använd en kopplingsnyckel för Betalningsuppdrag och det konto som visas i banken. Panelen känner igen tidigare poster.'
+        : 'Panelen sparar nya rader och känner igen sådant som redan finns. Bara osäkra matchningar behöver granskas.')
+      : (upcoming ? 'Koppla panelen med en nyckel för Betalningsuppdrag för att importera dessa rader.'
+        : 'Koppla panelen nedan för att importera dessa rader.'));
     updateButtons();
   }
 
