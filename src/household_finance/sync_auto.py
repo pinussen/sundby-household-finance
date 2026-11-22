@@ -18,6 +18,7 @@ from .import_schema import InvoiceRecord, PaymentRecord, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, record_identity
 from .models import Account
 from .sync_models import SyncMatch
+from .sync_relations import mailbox_alias_ids, mailbox_counterpart
 from .sync_schema import UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE
 
 
@@ -161,7 +162,8 @@ def _raw(record, kind):
 def _new_record(row, identity, capability, source_id, observed_at):
     kind = "invoice" if capability.view_type == "invoices" else "payment"
     value = {"record_type": kind, "source_record_id": source_id,
-             "observed_at": observed_at.isoformat(), "evidence_kind": "bank_ui",
+             "observed_at": observed_at.isoformat(),
+             "evidence_kind": "issuer_document" if capability.source == "kivra" else "bank_ui",
              "counterparty": row["counterparty"], "amount_minor": int(identity["amount"]),
              "currency": identity["currency"], "reference": row.get("reference"),
              "payment_state": row["payment_state"], "status_original": row["status_original"],
@@ -213,7 +215,7 @@ def _updated_record(row, identity, current, observed_at, *, strong):
     return value, None
 
 
-def _link_payment(value, identity, invoices, payments, used_links, match_data):
+def _link_payment(value, record_id, identity, invoices, payments, used_links, match_data):
     if value.get("linked_invoice"):
         return None
     matches = [invoice for invoice in invoices if not invoice.conflicted
@@ -229,7 +231,7 @@ def _link_payment(value, identity, invoices, payments, used_links, match_data):
     target = matches[0]
     if target.record_id in used_links or any(
         item.data.get("linked_invoice_id") == target.record_id
-        and item.data.get("source_record_id") != value["source_record_id"]
+        and item.record_id != record_id
         and item.data.get("payment_state") not in {"cancelled", "failed"}
         for item in payments
     ):
@@ -244,15 +246,19 @@ def _link_payment(value, identity, invoices, payments, used_links, match_data):
     return None
 
 
-def _remember(session, scope, identity, occurrence, record_id, observed_at):
+def _remember(session, scope, identity, occurrence, record_id, observed_at, source=None):
     key = (scope, fingerprint(identity), occurrence)
     previous = session.get(SyncMatch, key)
     if previous is None:
         session.add(SyncMatch(scope_hash=scope, fingerprint=key[1], occurrence=occurrence,
-                              record_id=record_id, identity=identity, last_seen_at=observed_at))
-    elif observed_at > previous.last_seen_at:
-        # Keep exact manual decisions, including which of two equal rows it was.
-        previous.last_seen_at = observed_at
+                              record_id=record_id, identity=identity, last_seen_at=observed_at,
+                              observation_source=source))
+    else:
+        if observed_at > previous.last_seen_at:
+            # Keep exact manual decisions, including which of two equal rows it was.
+            previous.last_seen_at = observed_at
+        if previous.observation_source is None:
+            previous.observation_source = source
 
 
 def capture_coverage_warnings(observation):
@@ -295,28 +301,45 @@ def automatically_import(session, capability, draft):
     existing = [row for row in session.scalars(select(CurrentRecord).where(
         CurrentRecord.account_id == capability.account_id, CurrentRecord.record_type == kind
     )) if _belongs(row, capability, kind)]
-    invoices = [row for row in session.scalars(select(CurrentRecord).where(
+    mailbox_ids = mailbox_alias_ids(session, capability.account_id)
+    def counterpart(row, record_type):
+        return mailbox_counterpart(row, account_id=capability.account_id, source=capability.source,
+                                   source_user_alias=capability.source_user_alias, record_type=record_type,
+                                   alias_ids=mailbox_ids)
+
+    plan_invoices = list(session.scalars(select(CurrentRecord).where(
         CurrentRecord.account_id == capability.account_id, CurrentRecord.record_type == "invoice"
-    )) if _belongs(row, capability, "invoice")] if kind == "payment" else []
-    earlier_payments = [row for row in session.scalars(select(CurrentRecord).where(
+    )))
+    invoices = [row for row in plan_invoices
+                if _belongs(row, capability, "invoice") or counterpart(row, "invoice")] if kind == "payment" else []
+    foreign_invoices = [row for row in plan_invoices if counterpart(row, "invoice")] if kind == "invoice" else []
+    plan_payments = list(session.scalars(select(CurrentRecord).where(
         CurrentRecord.account_id == capability.account_id, CurrentRecord.record_type == "payment"
-    )) if _belongs(row, capability, "payment") and not row.data.get("linked_invoice_id")
+    )))
+    earlier_payments = [row for row in plan_payments
+        if (_belongs(row, capability, "payment") or counterpart(row, "payment"))
+        and not row.data.get("linked_invoice_id")
         and row.data.get("payment_state") != "cancelled"] if kind == "invoice" else []
-    all_existing = existing
+    all_existing = plan_payments
+    related = existing + invoices + earlier_payments + foreign_invoices
     memory_by_record = defaultdict(list)
     for memory in session.scalars(select(SyncMatch).where(SyncMatch.record_id.in_(
-        [row.record_id for row in existing + invoices + earlier_payments]
+        [row.record_id for row in related]
     ))):
         memory_by_record[memory.record_id].append(memory)
     match_data = {row.record_id: _matching_data(row, memory_by_record)
-                  for row in existing + invoices + earlier_payments}
+                  for row in related}
     existing, ambiguous_scope = _within_source_scope(session, existing, capability, memory_by_record)
     by_id = {row.record_id: row for row in existing}
+    foreign_by_id = {row.record_id: row for row in foreign_invoices}
     memories = defaultdict(list)
+    aliases = defaultdict(list)
     for memory in session.scalars(select(SyncMatch).where(SyncMatch.scope_hash == scope)
                                    .order_by(SyncMatch.occurrence)):
         if memory.record_id in by_id:
             memories[memory.fingerprint].append(memory)
+        elif memory.record_id in foreign_by_id:
+            aliases[memory.fingerprint].append(memory)
     grouped, identities = defaultdict(list), {}
     for row in draft.observation["records"]:
         identity = row_identity(row, currency)
@@ -350,6 +373,33 @@ def automatically_import(session, capability, draft):
             continue
         if identity["currency"] != currency:
             review(rows, "UNSUPPORTED_CURRENCY")
+            continue
+        if aliases[mark]:
+            remembered_aliases = aliases[mark]
+            if (len(rows) > len(remembered_aliases)
+                    or any(foreign_by_id[item.record_id].conflicted for item in remembered_aliases)):
+                review(rows, "CROSS_SOURCE_DUPLICATE")
+                continue
+            for occurrence, _row in enumerate(rows, 1):
+                alias = next((item for item in remembered_aliases if item.occurrence == occurrence), None)
+                if alias is None:
+                    break
+            else:
+                for occurrence, _row in enumerate(rows, 1):
+                    alias = next(item for item in remembered_aliases if item.occurrence == occurrence)
+                    remembered.append((identity, occurrence, alias.record_id))
+                summary["unchanged"] += len(rows)
+                continue
+            review(rows, "CROSS_SOURCE_DUPLICATE")
+            continue
+        if kind == "invoice" and not memories[mark] and any(
+            _strong(identity, match_data[item.record_id]) or _exact(identity, match_data[item.record_id])
+            or _near(identity, match_data[item.record_id]) or _same_cash_date(identity, match_data[item.record_id])
+            for item in foreign_invoices
+        ):
+            # Two inboxes can display one invoice. A person chooses which
+            # existing identity to reuse; never create a second cost silently.
+            review(rows, "CROSS_SOURCE_DUPLICATE")
             continue
         if any(_strong(identity, match_data[item.record_id]) or _exact(identity, match_data[item.record_id])
                or _near(identity, match_data[item.record_id]) for item in ambiguous_scope):
@@ -413,7 +463,7 @@ def automatically_import(session, capability, draft):
                     break
                 action = "updated" if value != _raw(previous.data, kind) else "unchanged"
             if kind == "payment" and (previous is None or draft.observed_at > previous.observed_at):
-                failure = _link_payment(value, identity, invoices, all_existing, group_links, match_data)
+                failure = _link_payment(value, record_id, identity, invoices, all_existing, group_links, match_data)
                 if failure:
                     break
                 if previous is not None and value != _raw(previous.data, kind):
@@ -453,9 +503,9 @@ def automatically_import(session, capability, draft):
         receipt = _commit_in_session(session, preview["preview_id"], capability.actor,
                                      skip_unchanged_history=True)
         draft.receipt_id = receipt["receipt_id"]
-        for identity, occurrence, record_id in remembered:
-            _remember(session, scope, identity, occurrence, record_id, draft.observed_at)
-    draft.summary = {**summary, "reply_version": 1 if draft.observation["schema_version"].endswith("v1") else 2}
+    for identity, occurrence, record_id in remembered:
+        _remember(session, scope, identity, occurrence, record_id, draft.observed_at, capability.source)
+    draft.summary = {**summary, "reply_version": 1 if draft.observation["schema_version"] == "sundby-seb-read-v1" else 2}
     draft.review_reasons = reasons or None
     if remaining:
         observation = deepcopy(draft.observation)
@@ -479,9 +529,17 @@ def remember_review(session, capability, draft, preview):
     # Match output to its raw row through the saved manual review mapping.
     links = (draft.review_reasons or {}).get("_review_ids", {})
     by_id = {row["record_id"]: row for row in preview.plan["records"]}
+    mailbox_ids = mailbox_alias_ids(session, capability.account_id)
     for index_text, record_id in links.items():
         row = raw_rows.get(int(index_text))
         record = by_id.get(record_id)
+        if record is None and capability.view_type == "invoices":
+            target = session.get(CurrentRecord, record_id)
+            if (mailbox_counterpart(target, account_id=capability.account_id, source=capability.source,
+                                    source_user_alias=capability.source_user_alias, record_type="invoice",
+                                    alias_ids=mailbox_ids)
+                    and not target.conflicted):
+                record = target.data
         if row is None or record is None:
             continue
         identity = row_identity(row, currency)
@@ -495,5 +553,6 @@ def remember_review(session, capability, draft, preview):
         if previous is not None:
             previous.record_id = record_id
             previous.last_seen_at = max(previous.last_seen_at, draft.observed_at)
+            previous.observation_source = capability.source
         else:
-            _remember(session, scope, identity, occurrence, record_id, draft.observed_at)
+            _remember(session, scope, identity, occurrence, record_id, draft.observed_at, capability.source)

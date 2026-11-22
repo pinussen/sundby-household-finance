@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.13**, panelpaket **0.8.0**, Edge-tillägg **0.5.0**, 2026-11-22. Aktuell etapp gör kopplingen återanvändbar och panelen lättare att överblicka: en gemensam importnyckel, återhämtning av nycklar, fyra flikar och sakliga grupperade underlagsmeddelanden. Användaren har godkänt panelprovet, SEB-bildavläsningen, Edge-läsningen, VM-kopplingen och fakturaimport i en installation utan demodata. Dessa prov är avslutade. Läsaren för **Kommande transaktioner · Inrikes** finns sedan 0.7.0/0.4.0; dess verkliga bankprov är inte återrapporterat. Historik, saldo, Nordea-DOM och bankinloggning ligger fortsatt utanför denna etapp.
+Designversion **0.14**, panelpaket **0.9.0**, Edge-tillägg **0.6.0**, 2026-11-22. Användaren har nu bekräftat läsning av SEB:s kommande uppdrag, omläsning av fakturor utan dubbletter samt ny avläsning efter godkännande av resterande fakturor. Den verkliga SEB-kedjan och den senaste paneluppdateringen fungerar och ska inte provas om som ett nytt krav. Nästa uttryckligen beställda etapp är **Kivra och Nordea i samma Edge-tillägg**. De två nya tjänsternas verkliga DOM är ännu inte observerad.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -16,7 +16,24 @@ Den gemensamma överblicken är skild från personlig bankbehörighet. En delad 
 
 Design, användargodkänd sanering av historiska författaruppgifter, databasgrund och en sammanhängande körbar testversion är genomförda. Användaren ansvarar för den verkliga körningen. Utvecklingsproven använder endast syntetiska data och isolerade databaser; ingen bank eller befintlig hushållsdatabas kontaktas. Driftunderlag finns i [RUNNING.md](RUNNING.md) och [DEPLOYMENT.md](DEPLOYMENT.md).
 
-### Aktuell etapp: kopplingar och överblick i 0.8.0/0.5.0
+### Aktuell etapp: tre tjänster i samma tillägg, 0.9.0/0.6.0
+
+1. **En installation, sparad koppling per tjänst.** Tillägget känner igen exakt tillåten HTTPS-origin för SEB, Nordea och Kivra och väljer rätt sparad koppling. Befintlig SEB-lagring och nyckel behålls; nya källor breddar inte äldre nycklars rättigheter. Kopplingar i panelen visar tjänst och nyckeln kan hämtas/ersättas som tidigare.
+2. **Avgränsade läsare med ärlig status.** Kivra- och Nordea-fakturor läses från tydligt märkta tabeller/fält. Nordea-betalningar kräver uttrycklig radstatus; Kommande uppdrag är inte i sig bevis på godkännande. Kivras Hanterad och Obetald får inte bli bankbevis. Okänd struktur lämnar en begriplig läsdiagnostik, inga uppdiktade värden.
+3. **En utgift räknas en gång.** Omläsning är idempotent inom respektive källa. En Kivra-faktura kan länkas till en bankbetalning i samma plan och källperson. Entydiga tillräckligt starka observationer kan matchas; möjliga kopior eller motsägelser ska gå att granska utan att en extra kostnad importeras automatiskt.
+4. **Verifierad kod och konkret första prov.** Syntetiska läsar-, transport-, nyckel-, matchnings- och migrationsprov körs med båda databasmotorerna där det är relevant. Versionsmärkt ZIP och generiska uppdateringssteg levereras. Användaren/OpenClaw uppdaterar den riktiga installationen; första faktiska Kivra-/Nordea-läsningen är separat från kodverifieringen.
+
+**Status: kodleveransen är verifierad och klar för lokal uppdatering.** Slutlig samlad serversvit gav **640 passerade tester, inga överhoppade**, med SQLite och verklig isolerad PostgreSQL på **79,23 sekunder**. Tilläggets hela svit gav **173 passerade** på **8,22 sekunder**, panelens DOM-prov **29 passerade** på **2,68 sekunder**. Befintlig Starlette/httpx-varning kvarstår. Ett äldre transportsimuleringstest rättades för att modellera Chromes hämtning av flera lagringsnycklar; produktionskoden behövde inte ändras för det felet.
+
+Den faktiska nya JS-läsaren och serializern passerade HTTP och prognos med Kivra-tabell respektive märkta fakturadetaljer, Nordea-faktura och uttrycklig bankbetalning: **fyra integrationsfall** över de båda motorerna, ingående i serversviten. Omläsningar behöll poster och total. Omvänd importordning, identitetsalias, fel källa, fel person/plan, gamla nycklar/utkast, reversionsskydd och atomisk länkning omfattas av backendproven.
+
+Wheel **0.9.0** byggdes offline och installerades separat. Alla **37 paketfiler** var byteidentiska med källan och installationen. Installerad app levererade alla **fem** HTML-refererade JS-/CSS-resurser och provades med en ny syntetisk SQLite, migration 0006, personlig inloggning, källbundna återhämtade nycklar, avvisad fel källa, Kivra-faktura/Nordea-betalning och omläsning utan dubbelkostnad. Temporära driftdata togs bort. Edge-ZIP innehåller nio runtimefiler.
+
+Oberoende granskning rättade avgränsningen vid flera listor/rubrikgrupper, full betalningsidentitet över bankgränser och likvärdig validering i klient/server. Nyckelbyte för Kivra bevarar även null-kontoalias så att dess matchningsomfattning inte ändras. Privat bekräftad Kivra-identitet överlever nyckelgallring. Ingen riktig VM, bank eller hushållsdatabas användes.
+
+**Nästa lokala steg:** uppdatera panelen till 0.9.0, kör `household-finance db-upgrade` till `0006_provider_sources`, och uppdatera befintligt Edge-tillägg till 0.6.0. Behåll SEB-kopplingen; spara nya källbundna nycklar för Nordea/Kivra. Första nya avläsningsprovet gäller en öppnad Kivra-faktura eller fakturalista, därefter Nordea separat. Syntetiska semantiska layouter bevisar inte tjänsternas aktuella inloggade DOM. Saldo, bokförd historik, PDF/OCR för Kivra, bakgrundsläsning, bankinloggning, betalningsauktorisering och mobila tillägg ingår inte. Ingen verklig data används som fixture.
+
+### Avslutad etapp: kopplingar och överblick i 0.8.0/0.5.0
 
 Användaren har uttryckligen utökat kraven med återanvändbara nycklar, flikar och tydligare underlagsstatus. Det fasta leveransmålet är:
 
@@ -34,7 +51,7 @@ Wheel **0.8.0** byggdes offline och installerades separat. Alla **35 paketfiler*
 
 Oberoende granskning rättade tre konkreta gränser: relationsfel får inte döljas av en förenklad statusetikett, gammal ekonomi får inte visas under nästa inloggning och ett försenat planbyte får inte återställa fel ersättningsformulär. Nya regressioner passerar. Nyckelbehörighet, privat masterfil, gammal matchningsomfattning och bevarade utkast har granskats. Ingen verklig databas eller VM användes i kodarbetet.
 
-**Nästa lokala steg:** uppdatera panelen till 0.8.0 med `household-finance db-upgrade` och därefter Edge till 0.5.0. Äldre nycklar kan ersättas en gång under Kopplingar. Den privata filen `extension-sync.key` ska omfattas av backup tillsammans med databasen. Det verkliga provet av kommandevyn återstår; tidigare godkända faktura-/transportprov återöppnas inte. Historik-, saldo- och Nordea-läsning, automatiska bakgrundskörningar, flera bankkonton i samma koppling och ny banklayouttolkning ingår inte. Nycklarna behöver kunna visas igen från panelen; separat export av hemligheter till en nedladdningsfil behövs därför inte i denna etapp.
+**Avslutad efter användarens driftprov:** paneluppdateringen fungerar, kommande uppdrag har lästs och omläsning före/efter godkännande ger inga dubbletter. Äldre nycklar kan ersättas en gång under Kopplingar. Den privata filen `extension-sync.key` ska fortsatt omfattas av backup tillsammans med databasen. Separat export av hemligheter till nedladdningsfil behövs inte. Nordea och Kivra har därefter uttryckligen beställts i den aktuella etappen ovan; historik, saldo, bakgrundskörning och flera bankkonton i samma koppling har inte lagts till.
 
 ### Föregående kodleverans: kommande utbetalningar i 0.7.0/0.4.0
 

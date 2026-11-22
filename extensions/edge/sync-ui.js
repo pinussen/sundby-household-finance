@@ -2,6 +2,9 @@ import { validateReadResult } from './capture.js';
 import { createPanelSyncClient } from './panel-sync.js';
 
 const MESSAGES = Object.freeze({
+  INVALID_SOURCE: 'Välj SEB, Nordea eller Kivra.',
+  SOURCE_MISMATCH: 'Läsresultatet hör till en annan källa än den valda kopplingen. Läs sidan igen för att välja rätt sparad koppling.',
+  SYNC_SOURCE_MISMATCH: 'Panelens nyckel gäller en annan källa. Hämta rätt nyckel under Kopplingar och spara den för den valda källan här.',
   SYNC_UNAVAILABLE: 'Panelsynk kan inte aktiveras i den här webbläsaren. Du kan fortfarande läsa listan lokalt.',
   INVALID_PANEL_ORIGIN: 'Ange panelens HTTPS-adress, utan sökväg, frågetecken eller inloggningsuppgifter. Bankens adress kan inte användas.',
   INVALID_IMPORT_TOKEN: 'Klistra in en importnyckel som skapats i panelen. Den börjar med hf_sync_.',
@@ -22,14 +25,14 @@ const MESSAGES = Object.freeze({
   SERVER_FAILED: 'Panelen kunde inte lämna ett giltigt kvitto. Underlaget kan ha tagits emot. Försök igen med samma läsresultat.',
 });
 
-export function createSyncUi({ document, client = createPanelSyncClient(),
+export function createSyncUi({ document, client = createPanelSyncClient(), onSourceChange = () => {},
   randomUUID = () => globalThis.crypto.randomUUID() }) {
   const ids = ['connection-details', 'panel-origin', 'import-token', 'save-connection',
     'forget-connection', 'connection-status', 'connection-destination', 'token-hint',
-    'send-section', 'send-button', 'send-status', 'review-link'];
+    'send-section', 'send-button', 'send-status', 'review-link', 'connection-source'];
   const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (Object.values(ui).some(node => !node)) throw new Error('SYNC_MARKUP_MISSING');
-  let current = { origin: null, configured: false, connected: false };
+  let current = { source: 'seb', origin: null, configured: false, connected: false };
   let observation = null;
   let uploadId = null;
   let receipt = null;
@@ -45,20 +48,28 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
   }
   const errorMessage = result => Object.hasOwn(MESSAGES, result?.error)
     ? MESSAGES[result.error] : MESSAGES.SERVER_FAILED;
+  const sourceName = value => ({ seb: 'SEB', nordea: 'Nordea', kivra: 'Kivra' })[value] ?? 'Källan';
+  const applyState = result => {
+    current = { source: result.source ?? 'seb', origin: result.origin, configured: result.configured, connected: result.connected };
+    ui['connection-source'].value = current.source;
+    ui['panel-origin'].value = current.origin ?? '';
+    ui['import-token'].value = '';
+  };
   function updateButtons() {
     ui['panel-origin'].disabled = configurationBusy;
     ui['import-token'].disabled = configurationBusy;
     ui['save-connection'].disabled = configurationBusy;
     ui['forget-connection'].disabled = configurationBusy || !current.configured;
-    ui['send-button'].disabled = configurationBusy || sending || !observation || !current.connected || receipt !== null;
+    ui['send-button'].disabled = configurationBusy || sending || !observation || observation.source !== current.source || !current.connected || receipt !== null;
     ui['send-button'].classList.toggle('is-loading', sending);
     ui['send-button'].setAttribute('aria-busy', String(sending));
     ui['send-button'].textContent = sending ? 'Skickar till panelen…' : 'Skicka till panelen';
     ui['connection-destination'].textContent = current.origin
-      ? `Mottagare: ${current.origin}` : 'Ingen panel är kopplad ännu.';
+      ? `${sourceName(current.source)} → ${current.origin}` : `Ingen koppling för ${sourceName(current.source)} är sparad ännu.`;
     ui['token-hint'].textContent = current.configured
       ? 'En importnyckel finns sparad. Lämna fältet tomt för att behålla den till samma adress.'
-      : 'Hämta din importnyckel under Kopplingar i panelen. En gemensam nyckel fungerar för både fakturor och kommande betalningar.';
+      : (current.source === 'kivra' ? 'Hämta en Kivra-nyckel under Kopplingar i panelen. Den gäller fakturor.'
+        : `Hämta en ${sourceName(current.source)}-nyckel under Kopplingar i panelen. Samma nyckel gäller fakturor och kommande betalningar.`);
   }
   function resetReceipt() {
     receipt = null;
@@ -77,17 +88,24 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     status('send-status', '');
     updateButtons();
   }
-  function setObservation(value) {
+  async function setObservation(value) {
     clearObservation();
+    const generation = captureGeneration;
+    let captured;
     try {
       if (validateReadResult({ ok: true, observation: value }).ok !== true) throw new Error();
-      observation = JSON.parse(JSON.stringify(value));
-      uploadId = randomUUID();
+      captured = JSON.parse(JSON.stringify(value));
     } catch {
       observation = null;
       uploadId = null;
       return;
     }
+    await ready;
+    if (destroyed || generation !== captureGeneration) return;
+    if (current.source !== captured.source || configurationBusy) await chooseSource(captured.source, true);
+    if (destroyed || generation !== captureGeneration) return;
+    observation = captured;
+    uploadId = randomUUID();
     ui['send-section'].hidden = false;
     const upcoming = observation.schema_version === 'sundby-seb-read-v3';
     status('send-status', current.connected
@@ -100,9 +118,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
 
   const ready = Promise.resolve(client.ready).then(result => {
     if (destroyed) return;
-    current = { origin: result.origin, configured: result.configured, connected: result.connected };
-    ui['panel-origin'].value = current.origin ?? '';
-    ui['import-token'].value = '';
+    applyState(result);
     configurationBusy = false;
     if (!result.ok) status('connection-status', errorMessage(result), true);
     else if (current.connected) status('connection-status', 'Kopplingen är sparad i den här webbläsarprofilen.');
@@ -115,6 +131,26 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     status('connection-status', MESSAGES.STORAGE_FAILED, true);
     updateButtons();
   });
+
+  async function chooseSource(value, keepCapture = false) {
+    if (destroyed) return;
+    const generation = ++configurationGeneration;
+    if (!keepCapture) { clearObservation(); onSourceChange(); }
+    configurationBusy = true;
+    ui['import-token'].value = '';
+    updateButtons();
+    let result;
+    try { await ready; result = await client.chooseSource(value); }
+    catch { result = { ok: false, error: 'STORAGE_FAILED', source: value, origin: null, configured: false, connected: false }; }
+    if (destroyed || generation !== configurationGeneration) return;
+    applyState(result);
+    configurationBusy = false;
+    status('connection-status', result.ok
+      ? (current.connected ? `Den sparade kopplingen för ${sourceName(current.source)} är vald.` : `Spara en koppling för ${sourceName(current.source)} nedan.`)
+      : errorMessage(result), !result.ok);
+    updateButtons();
+  }
+  const sourceChanged = () => void chooseSource(ui['connection-source'].value);
 
   async function pair() {
     if (configurationBusy || destroyed) return;
@@ -135,7 +171,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     catch { result = { ok: false, error: 'STORAGE_FAILED', ...current }; }
     if (destroyed || generation !== configurationGeneration) return;
     configurationBusy = false;
-    current = { origin: result.origin, configured: result.configured, connected: result.connected };
+    applyState(result);
     if (result.ok) {
       ui['panel-origin'].value = current.origin ?? '';
       ui['import-token'].value = '';
@@ -164,7 +200,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     catch { result = { ok: false, error: 'STORAGE_FAILED', origin: null, configured: false, connected: false }; }
     if (destroyed || generation !== configurationGeneration) return;
     configurationBusy = false;
-    current = { origin: result.origin, configured: result.configured, connected: result.connected };
+    applyState(result);
     ui['panel-origin'].value = '';
     ui['import-token'].value = '';
     status('connection-status', result.ok
@@ -176,7 +212,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
   }
 
   async function send() {
-    if (destroyed || configurationBusy || sending || !observation || !current.connected || receipt) return;
+    if (destroyed || configurationBusy || sending || !observation || observation.source !== current.source || !current.connected || receipt) return;
     const generation = captureGeneration;
     sending = true;
     updateButtons();
@@ -224,17 +260,19 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
   }
 
   ui['save-connection'].addEventListener('click', pair);
+  ui['connection-source'].addEventListener('change', sourceChanged);
   ui['forget-connection'].addEventListener('click', forget);
   ui['send-button'].addEventListener('click', send);
   updateButtons();
   return {
-    ready, pair, forget, send, setObservation, clearObservation,
+    ready, pair, forget, send, setObservation, clearObservation, chooseSource,
     destroy() {
       destroyed = true;
       ++configurationGeneration;
       clearObservation();
       ui['import-token'].value = '';
       ui['save-connection'].removeEventListener('click', pair);
+      ui['connection-source'].removeEventListener('change', sourceChanged);
       ui['forget-connection'].removeEventListener('click', forget);
       ui['send-button'].removeEventListener('click', send);
     },

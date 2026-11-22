@@ -1,16 +1,16 @@
-import { captureActiveSebTab, validateReadResult } from './capture.js';
+import { captureActiveTab, validateReadResult } from './capture.js';
 import { createSyncUi } from './sync-ui.js';
 
 const MINOR_AMOUNT = /^-?\d+$/;
 
 const ERROR_MESSAGES = Object.freeze({
-  UNSUPPORTED_PAGE: 'Öppna SEB:s internetbank i den aktiva fliken och försök igen.',
-  UNSUPPORTED_VIEW: 'Den här SEB-vyn stöds inte. Öppna fakturalistan eller Kommande transaktioner med Inrikes valt och försök igen.',
+  UNSUPPORTED_PAGE: 'Öppna SEB:s eller Nordeas internetbank, eller Kivra, i den aktiva fliken.',
+  UNSUPPORTED_VIEW: 'Den här vyn stöds inte. Öppna en fakturalista eller kommande betalningar. Hos SEB ska Inrikes vara valt.',
   UNSUPPORTED_FRAME: 'Listan ligger i en inbäddad ram som läsprovet inte kan läsa.',
   LIST_NOT_RECOGNIZED: 'Ingen betalningslista kunde kännas igen säkert. Kontrollera att listan är öppen och färdigladdad.',
-  READ_FAILED: 'Listan kunde inte läsas. Kontrollera att SEB-fliken är öppen och försök igen.',
-  PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna SEB-fliken och försök igen.',
-  NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna SEB:s internetbank och försök igen.',
+  READ_FAILED: 'Listan kunde inte läsas. Kontrollera att sidan är öppen och försök igen.',
+  PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna sidan och försök igen.',
+  NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna sidan och försök igen.',
   INVALID_RESULT: 'Läsresultatet kunde inte verifieras och visas därför inte.',
   MULTIPLE_ACCOUNT_LISTS: 'Flera kontolistor är öppna. Visa bara det konto som kopplingsnyckeln gäller och läs igen.',
   NO_OUTGOING_PAYMENTS: 'Inga läsbara utbetalningar hittades i den öppna kontolistan. Det betyder inte att alla räkningar är betalda.',
@@ -137,14 +137,14 @@ function coverageNotes(observation) {
   return notes;
 }
 
-export function createPopup({ document, capture = captureActiveSebTab, syncClient, randomUUID }) {
+export function createPopup({ document, capture = captureActiveTab, syncClient, randomUUID }) {
   const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
     'failure-diagnostics', 'failure-diagnostics-counts'];
   const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (Object.values(ui).some(node => !node)) throw new Error('POPUP_MARKUP_MISSING');
-  const sync = createSyncUi({ document, ...(syncClient ? { client: syncClient } : {}),
+  const sync = createSyncUi({ document, onSourceChange: () => clear(), ...(syncClient ? { client: syncClient } : {}),
     ...(randomUUID ? { randomUUID } : {}) });
 
   let reading = false;
@@ -156,7 +156,7 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
     ui['read-button'].disabled = busy;
     ui['read-button'].classList.toggle('is-loading', busy);
     ui['read-button'].setAttribute('aria-busy', String(busy));
-    ui['read-button'].textContent = busy ? 'Läser listan…' : 'Läs SEB-listan';
+    ui['read-button'].textContent = busy ? 'Läser listan…' : 'Läs den öppna sidan';
     ui['clear-button'].disabled = busy || (ui.results.hidden && !hasFailure);
   }
 
@@ -211,11 +211,14 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
     setStatus('Läsresultatet är rensat.');
   }
 
-  function showObservation(observation) {
+  async function showObservation(observation, expectedGeneration) {
     const records = observation.records;
     const upcoming = observation.schema_version === 'sundby-seb-read-v3';
-    ui['read-context'].textContent = upcoming ? 'Kommande transaktioner · Inrikes · Utbetalningar från ett konto' : '';
-    ui['read-context'].hidden = !upcoming;
+    const source = ({ seb: 'SEB', nordea: 'Nordea', kivra: 'Kivra' })[observation.source];
+    ui['read-context'].textContent = upcoming ? 'SEB · Kommande transaktioner · Inrikes · Utbetalningar från ett konto'
+      : `${source} · ${observation.view_type === 'payments' ? 'Kommande betalningar · endast uttrycklig radstatus' : 'Fakturor'}`;
+    if (observation.source === 'kivra') ui['read-context'].textContent += '. Kivras status visas som underlag; betalningen bekräftas genom en kopplad bankbetalning.';
+    ui['read-context'].hidden = false;
     const rows = document.createDocumentFragment();
     for (const record of records) rows.append(renderRecord(document, record, upcoming));
     ui['records-body'].replaceChildren(rows);
@@ -247,7 +250,8 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
     ui['totals-note'].hidden = totalNotes.length === 0;
     ui.results.hidden = false;
     ui['clear-button'].disabled = false;
-    sync.setObservation(observation);
+    await sync.setObservation(observation);
+    if (expectedGeneration !== generation) return;
     setStatus(`${records.length} ${records.length === 1 ? 'rad lästes' : 'rader lästes'} från den inlästa delen av listan.`);
   }
 
@@ -256,7 +260,7 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
     const currentGeneration = ++generation;
     emptyResults();
     setBusy(true);
-    setStatus('Läser den aktiva SEB-fliken…');
+    setStatus('Läser den aktiva fliken…');
     let result;
     try {
       result = validateReadResult(await capture());
@@ -276,7 +280,7 @@ export function createPopup({ document, capture = captureActiveSebTab, syncClien
       return;
     }
     try {
-      showObservation(result.observation);
+      await showObservation(result.observation, currentGeneration);
     } catch {
       emptyResults();
       ui['clear-button'].disabled = true;

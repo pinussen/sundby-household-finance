@@ -27,6 +27,13 @@ UPCOMING_REASON = (
     "SEB Kommande transaktioner / Inrikes: visible pending outgoing rows only; "
     "other rows may be missing and absence never proves settlement."
 )
+PROVIDER_SCHEMA = "sundby-provider-read-v1"
+PROVIDER_PARSER = "provider-dom-probe-v1"
+PROVIDER_SCOPES = {
+    "nordea_invoices": ("nordea", "invoices"),
+    "nordea_payments": ("nordea", "payments"),
+    "kivra_invoices": ("kivra", "invoices"),
+}
 
 STATUS_LABELS = {
     "not_scheduled": {"ej inlagd för betalning"},
@@ -41,6 +48,11 @@ STATUS_LABELS = {
 def status_from_label(value):
     normal = " ".join((value or "").split()).lower()
     return next((state for state, labels in STATUS_LABELS.items() if normal in labels), "unknown")
+
+
+def provider_status_from_label(value):
+    normal = " ".join((value or "").split()).lower()
+    return "scheduled" if normal == "schemalagd" else status_from_label(value)
 
 
 class SyncError(ValueError):
@@ -77,7 +89,7 @@ class _Strict(BaseModel):
 
 class CapabilityInput(_Strict):
     account_id: UUIDText
-    source: Literal["seb"]
+    source: Literal["seb", "nordea", "kivra"]
     source_user_alias: Alias
     source_account_alias: Alias | None = None
     invoice_source_account_alias: Alias | None = None
@@ -86,6 +98,8 @@ class CapabilityInput(_Strict):
 
     @model_validator(mode="after")
     def require_source_account(self):
+        if self.source == "kivra" and self.view_type != "invoices":
+            raise ValueError("SOURCE_VIEW_UNSUPPORTED")
         if self.view_type in {"payments", "both"} and self.source_account_alias is None:
             raise ValueError("SOURCE_ACCOUNT_REQUIRED")
         if self.view_type != "both" and self.invoice_source_account_alias is not None:
@@ -150,7 +164,7 @@ class ObservationCoverage(_Strict):
 
 
 class ObservationDiagnostics(_Strict):
-    layout: Literal["table", "roles", "action_rows", "mixed"]
+    layout: Literal["table", "roles", "action_rows", "mixed", "details"]
     recognized_rows: Annotated[StrictInt, Field(ge=1, le=MAX_SYNC_ROWS)]
     rejected_rows: Annotated[StrictInt, Field(ge=0, le=100000)]
     has_iframes: StrictBool
@@ -158,12 +172,12 @@ class ObservationDiagnostics(_Strict):
 
 
 class Observation(_Strict):
-    schema_version: Literal["sundby-seb-read-v1", "sundby-seb-read-v2", "sundby-seb-read-v3"]
-    source: Literal["seb"]
-    parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2", "seb-dom-probe-v3"]
+    schema_version: Literal["sundby-seb-read-v1", "sundby-seb-read-v2", "sundby-seb-read-v3", "sundby-provider-read-v1"]
+    source: Literal["seb", "nordea", "kivra"]
+    parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2", "seb-dom-probe-v3", "provider-dom-probe-v1"]
     observed_at: str
-    view_type: Literal["unclassified", "payments"]
-    evidence_scope: Literal["seb_upcoming_domestic"] | None = None
+    view_type: Literal["unclassified", "invoices", "payments"]
+    evidence_scope: Literal["seb_upcoming_domestic", "nordea_invoices", "nordea_payments", "kivra_invoices"] | None = None
     coverage: ObservationCoverage
     records: list[ObservationRow] = Field(min_length=1, max_length=MAX_SYNC_ROWS)
     warnings: list[WarningCode] = Field(max_length=30)
@@ -187,6 +201,29 @@ class Observation(_Strict):
             or any(row.row_index != index for index, row in enumerate(self.records, 1))
         ):
             raise ValueError("INVALID_ROW_COUNTS")
+        if self.schema_version == PROVIDER_SCHEMA:
+            if (self.parser_version != PROVIDER_PARSER
+                    or PROVIDER_SCOPES.get(self.evidence_scope) != (self.source, self.view_type)
+                    or self.diagnostics.layout == "details" and self.source != "kivra"):
+                raise ValueError("INVALID_VIEW_EVIDENCE")
+            for row in self.records:
+                if ("reference" not in row.model_fields_set or row.counterparty is None
+                        or row.amount_minor is None or int(row.amount_minor) <= 0
+                        or row.displayed_date is None or row.date_kind == "unknown"):
+                    raise ValueError("INVALID_PROVIDER_ROW")
+                if self.view_type == "invoices":
+                    # A mailbox or invoice flag is not bank settlement evidence.
+                    if row.payment_state != "unknown":
+                        raise ValueError("INVALID_STATUS_EVIDENCE")
+                elif (row.counterparty is None or row.amount_minor is None
+                        or int(row.amount_minor) <= 0 or row.displayed_date is None
+                        or row.date_kind != "bank_payment_date" or row.status_original is None
+                        or row.payment_state == "unknown"
+                        or row.payment_state != provider_status_from_label(row.status_original)):
+                    raise ValueError("INVALID_STATUS_EVIDENCE")
+            return self
+        if self.source != "seb" or self.diagnostics.layout == "details":
+            raise ValueError("INVALID_LEGACY_SOURCE")
         version = self.schema_version[-2:]
         if self.parser_version != "seb-dom-probe-" + version:
             raise ValueError("INVALID_PARSER_VERSION")

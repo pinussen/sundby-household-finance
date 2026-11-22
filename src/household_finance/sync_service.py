@@ -15,8 +15,8 @@ from uuid import uuid4
 
 from sqlalchemy import func, or_, select, update
 
-from .image_review import ReviewProfile, _build_reviewed_batch, _candidates_in_session, _review
-from .import_models import ImportPreview, ImportReceipt
+from .image_review import ReviewProfile, _build_reviewed_batch, _candidates_in_session, _review, _reverse_payment_candidate
+from .import_models import CurrentRecord, ImportPreview, ImportReceipt, RecordObservation
 from .import_schema import ImportError, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, _receipt_result
 from .models import Account
@@ -24,8 +24,9 @@ from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, captur
 from .sync_models import SyncDraft, SyncState, UploadCapability
 from .sync_keys import RECOVERY_VERSION, derive_token, load_master, master_check
 from .sync_schema import (
-    MAX_SYNC_BYTES, MAX_SYNC_ROWS, UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE,
+    MAX_SYNC_BYTES, MAX_SYNC_ROWS, PROVIDER_SCHEMA, UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE,
     CapabilityInput, CapabilityReplacement, RevealInput, SyncError, UploadInput, parse_input,
+    provider_status_from_label,
 )
 
 
@@ -43,7 +44,7 @@ SYNC_PROFILE = ReviewProfile(
     SYNC_PARSER_VERSION, "local-extension-v1:",
     "User-reviewed browser observation; this local ID is not a bank-issued identifier.",
     "User-reviewed browser observation; other rows may be missing.",
-    "PARTIAL_EXTENSION_OBSERVATION", MAX_SYNC_ROWS,
+    "PARTIAL_EXTENSION_OBSERVATION", MAX_SYNC_ROWS, allow_mailbox_links=True,
 )
 
 
@@ -217,7 +218,7 @@ def reveal_capability(database, capability_id, actor):
 
 
 def replace_capability(database, capability_id, payload, actor):
-    """Atomically retire one key and create a combined successor in its scope."""
+    """Atomically retire one key, preserving its source and supported views."""
     _actor(actor)
     value = parse_input(payload, CapabilityReplacement, maximum=8192)
     now = _now()
@@ -229,16 +230,18 @@ def replace_capability(database, capability_id, payload, actor):
             raise SyncError("SYNC_CAPABILITY_REPLACED", 409)
         alias = previous.source_account_alias
         if "source_account_alias" in value.model_fields_set:
-            if alias is not None and value.source_account_alias != alias:
+            if (alias is not None or previous.source == "kivra") and value.source_account_alias != alias:
                 raise SyncError("SYNC_SCOPE_CHANGE_DENIED")
             alias = value.source_account_alias
-        if alias is None:
+        if alias is None and previous.source != "kivra":
             raise SyncError("SYNC_SOURCE_ACCOUNT_REQUIRED")
         context = {
             "account_id": previous.account_id, "source": previous.source,
-            "source_user_alias": previous.source_user_alias, "view_type": "both",
+            "source_user_alias": previous.source_user_alias,
+            "view_type": "invoices" if previous.source == "kivra" else "both",
             "source_account_alias": alias,
-            "invoice_source_account_alias": previous.source_account_alias if previous.view_type == "invoices"
+            "invoice_source_account_alias": None if previous.source == "kivra"
+                else previous.source_account_alias if previous.view_type == "invoices"
                 else previous.invoice_source_account_alias,
             "name": value.name if "name" in value.model_fields_set else previous.name,
         }
@@ -322,6 +325,16 @@ def _scope(capability, view_type, source_account_alias):
 
 
 def _observation_scope(capability, observation):
+    if observation.get("source") != capability.source:
+        raise SyncError("SYNC_SOURCE_MISMATCH")
+    if observation.get("schema_version") == PROVIDER_SCHEMA:
+        view = observation["view_type"]
+        if capability.view_type not in {view, "both"}:
+            raise SyncError("SYNC_VIEW_MISMATCH")
+        alias = (capability.invoice_source_account_alias
+                 if view == "invoices" and capability.view_type == "both"
+                 else capability.source_account_alias)
+        return _scope(capability, view, alias)
     upcoming = observation.get("evidence_scope") == UPCOMING_SCOPE
     if upcoming and capability.view_type not in {"payments", "both"}:
         raise SyncError("SYNC_VIEW_MISMATCH")
@@ -469,12 +482,13 @@ def draft_candidates(database, draft_id, actor, record_type):
     with database.session() as session:
         draft, capability = _owned_draft(session, draft_id, actor)
         _active_draft(draft, _now())
-        allowed = {"invoice"} if _draft_scope(draft, capability).view_type == "invoices" else {"invoice", "payment"}
+        allowed = {"invoice", "payment"}
         if record_type not in allowed:
             raise SyncError("SYNC_VIEW_UNSUPPORTED")
         try:
             return _candidates_in_session(
                 session, _draft_summary(draft, capability), record_type, maximum=MAX_SYNC_ROWS,
+                allow_mailbox_links=True,
             )
         except ImportError as error:
             raise _review_error(error) from None
@@ -482,6 +496,86 @@ def draft_candidates(database, draft_id, actor, record_type):
 
 def _batch_id(draft):
     return "extension-v1-" + sha256(canonical_json([draft.capability_id, draft.upload_id]).encode()).hexdigest()
+
+
+RELATION_ASSUMPTION = "User-reviewed invoice/payment relationship; the bank observation time and payment evidence are unchanged."
+
+
+def _check_reverse_link(session, job, payment, invoice_id, invoice):
+    if (not _reverse_payment_candidate(payment, job) or payment.conflicted
+            or payment.data.get("match_state") == "needs_review"
+            or invoice.get("account_id") != job["account_id"]
+            or invoice.get("source_user_alias") != job["source_user_alias"]
+            or invoice.get("data_classification") != "private"
+            or not invoice.get("source_record_id")
+            or invoice.get("currency") != payment.data.get("currency")
+            or type(invoice.get("amount_minor")) is not int or invoice["amount_minor"] <= 0
+            or invoice["amount_minor"] != payment.data.get("amount_minor")):
+        raise ImportError("IMAGE_LINK_INVALID")
+    link = {"source_record_id": invoice["source_record_id"], "source": invoice["source"],
+            "source_user_alias": invoice["source_user_alias"]}
+    if (payment.data.get("linked_invoice_id") not in {None, invoice_id}
+            or payment.data.get("linked_invoice") not in (None, link)):
+        raise ImportError("IMAGE_LINK_INVALID")
+    if any(item.record_id != payment.record_id and item.data.get("linked_invoice_id") == invoice_id
+           and item.data.get("payment_state") not in {"cancelled", "failed"}
+           for item in session.scalars(select(CurrentRecord).where(
+               CurrentRecord.account_id == job["account_id"], CurrentRecord.record_type == "payment"))):
+        raise ImportError("IMAGE_LINK_INVALID")
+    assumptions = payment.data.get("assumptions", [])
+    if RELATION_ASSUMPTION not in assumptions and len(assumptions) >= 10:
+        raise ImportError("IMAGE_LINK_INVALID")
+    return link
+
+
+def _plan_reverse_links(session, job, reverse_links, review_ids, planned_records):
+    planned = {row["record_id"]: row for row in planned_records}
+    result, used_payments = [], set()
+    for client_id, payment_id in reverse_links.items():
+        invoice_id = review_ids[client_id]
+        invoice = planned.get(invoice_id)
+        if invoice is None or invoice.get("import_action") == "older":
+            current = session.get(CurrentRecord, invoice_id)
+            if current is None or current.conflicted:
+                raise ImportError("IMAGE_LINK_INVALID")
+            invoice = current.data
+        if invoice.get("import_action") == "conflicts" or payment_id in used_payments:
+            raise ImportError("IMAGE_LINK_INVALID")
+        payment = session.get(CurrentRecord, payment_id)
+        link = _check_reverse_link(session, job, payment, invoice_id, invoice)
+        result.append({"payment_id": payment_id, "invoice_id": invoice_id, "link": link,
+                       "payment_hash": sha256(canonical_json(payment.data).encode()).hexdigest()})
+        used_payments.add(payment_id)
+    return result
+
+
+def _commit_reverse_links(session, job, preview, result):
+    """Apply only the saved personal review, without manufacturing a bank read."""
+    changed = 0
+    for relation in preview.plan.get("_sync_reverse_links", []):
+        payment = session.get(CurrentRecord, relation["payment_id"])
+        invoice = session.get(CurrentRecord, relation["invoice_id"])
+        if (payment is None or invoice is None or invoice.conflicted
+                or sha256(canonical_json(payment.data).encode()).hexdigest() != relation["payment_hash"]):
+            raise ImportError("IMAGE_LINK_INVALID")
+        link = _check_reverse_link(session, job, payment, invoice.record_id, invoice.data)
+        if link != relation["link"]:
+            raise ImportError("IMAGE_LINK_INVALID")
+        if payment.data.get("linked_invoice_id") == invoice.record_id:
+            continue
+        value = deepcopy(payment.data)
+        value.update(linked_invoice=link, linked_invoice_id=invoice.record_id, match_state="linked")
+        assumptions = value.setdefault("assumptions", [])
+        if RELATION_ASSUMPTION not in assumptions:
+            assumptions.append(RELATION_ASSUMPTION)
+        payment.data = value
+        session.add(RecordObservation(record_id=payment.record_id, receipt_id=result["receipt_id"],
+                                      observed_at=payment.observed_at, data=deepcopy(value)))
+        changed += 1
+    if changed:
+        receipt = session.get(ImportReceipt, result["receipt_id"])
+        receipt.counts = {**receipt.counts, "relationships": changed}
+        result["counts"] = deepcopy(receipt.counts)
 
 
 def preview_draft(database, draft_id, payload, actor):
@@ -506,12 +600,22 @@ def preview_draft(database, draft_id, payload, actor):
                 line_indices.append(int(match[1]))
             if len(set(line_indices)) != len(line_indices):
                 raise ImportError("IMAGE_DUPLICATE_RECORD")
+            job = _draft_summary(draft, capability)
+            identity_aliases, reverse_links = {}, {}
             batch = _build_reviewed_batch(
-                session, _draft_summary(draft, capability), payload,
+                session, job, payload,
                 batch_id=_batch_id(draft), captured_at=draft.observed_at, profile=SYNC_PROFILE,
+                identity_aliases=identity_aliases, reverse_links=reverse_links,
             )
             for collection in batch["collections"]:
                 collection.setdefault("warnings", []).extend(capture_coverage_warnings(draft.observation))
+                if (draft.observation.get("schema_version") == PROVIDER_SCHEMA
+                        and job["view_type"] == "payments"):
+                    for record in collection["records"]:
+                        if (record.get("payment_state") == "unknown"
+                                or record.get("payment_state") != provider_status_from_label(record.get("status_original"))
+                                or record.get("direction") != "out"):
+                            raise ImportError("IMAGE_STATUS_EVIDENCE")
             if draft.observation.get("evidence_scope") == UPCOMING_SCOPE:
                 for collection in batch["collections"]:
                     collection["coverage"]["reason"] = UPCOMING_REASON
@@ -524,11 +628,22 @@ def preview_draft(database, draft_id, payload, actor):
             )
             session.flush()
             draft.preview_id = result["preview_id"]
+            regular = [line for line in reviewed.records if line.client_id not in identity_aliases]
+            review_ids = {line.client_id: record["record_id"]
+                          for line, record in zip(regular, result["records"], strict=True)}
+            review_ids.update(identity_aliases)
+            relations = _plan_reverse_links(session, job, reverse_links, review_ids, result["records"])
+            preview = session.get(ImportPreview, result["preview_id"])
+            if relations:
+                preview.plan = {**preview.plan, "_sync_reverse_links": relations}
             draft.review_reasons = {**(draft.review_reasons or {}), "_review_ids": {
-                str(index): record["record_id"]
-                for index, record in zip(line_indices, result["records"], strict=True)
+                str(index): review_ids[line.client_id]
+                for index, line in zip(line_indices, reviewed.records, strict=True)
             }}
+            result["reused_identities"] = len(identity_aliases)
+            result["linked_payments"] = len(relations)
         except ImportError as error:
+            _forget_preview(session, draft)
             failure = _review_error(error)
     if failure is not None:
         raise failure from None
@@ -560,6 +675,7 @@ def commit_draft(database, draft_id, preview_id, actor):
             raise SyncError("SYNC_PREVIEW_MISMATCH", 409)
         try:
             result = _commit_in_session(session, preview_id, actor)
+            _commit_reverse_links(session, _draft_summary(draft, capability), preview, result)
         except ImportError as error:
             raise _review_error(error) from None
         remember_review(session, _draft_scope(draft, capability), draft, preview)

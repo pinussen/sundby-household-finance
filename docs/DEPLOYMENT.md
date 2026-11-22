@@ -62,7 +62,7 @@ Från panel 0.5.0 innehåller databasen även privata granskningsutkast, uppladd
 
 ## Automatisk import i 0.6.0
 
-**Aktuell uppdatering:** panel 0.8.0 och Edge 0.5.0 ger gemensamma återhämtningsbara nycklar, fyra flikar och sakliga underlagsmeddelanden. Kör `household-finance db-upgrade` till `0005_managed_sync_keys` med samma databas och privata konfiguration före tjänsteomstart. Den nya privata filen `extension-sync.key` under datakatalogen ska ingå i krypterad backup tillsammans med databasen. Se [aktuella uppdateringssteg](RUNNING.md#kopplingar-och-flikar-i-080-och-edge-050). Faktisk uppdatering utförs av driftansvarig/användaren.
+**Aktuell uppdatering:** panel 0.9.0 och Edge 0.6.0 lägger till Nordea/Kivra i samma tillägg och källbundna sparade kopplingar. Kör `household-finance db-upgrade` till `0006_provider_sources` med samma databas och privata konfiguration före tjänsteomstart. Den privata filen `extension-sync.key` ska fortsatt ingå i krypterad backup tillsammans med databasen. Se [aktuella uppdateringssteg](RUNNING.md#tre-tjänster-i-090-och-edge-060). Faktisk uppdatering utförs av driftansvarig/användaren.
 
 Panel 0.6.0 och Edge 0.3.0 automatiserar import efter användarens överföring. Driftansvarig uppdaterar paketet i tjänstens befintliga Pythonmiljö, kör **`household-finance db-upgrade`** med samma privata konfiguration och vald databas och startar om tjänsten. Migration `0004_automatic_sync` behövs i båda databasmotorerna. Befintlig kopplingsnyckel och HTTPS-adress behålls. Uppdatera även tilläggets filer och välj Reload. [Körguiden](RUNNING.md#automatisk-import-i-060-och-edge-030) beskriver uppdateringen; repoarbetet har inte ändrat den verkliga VM:n.
 
@@ -72,7 +72,7 @@ Reverse proxyn ska föra vidare `Authorization` till uppladdningsrouten och korr
 
 Nyckeln skapas i den autentiserade panelen och binds till ägare, plan, bank, källperson och valda vyer. Nya gemensamma nycklar fungerar för fakturor och kommande betalningar och kan visas igen av ägaren. Servern sparar hash och härledningsmetadata i databasen samt en separat privat installationshemlighet i `extension-sync.key` (0600). Nycklar gäller i 90 dagar och kan återkallas eller ersättas separat. Panelutloggning, lösenordsbyte och tjänsteomstart återkallar inte nyckeln. Den ger begränsad rätt att lämna in observationer, ingen läsrätt eller manuell granskningsrätt. Origin/CSRF och personlig inloggning krävs för hantering och granskning. Se [integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050).
 
-Kopplingen i 0.5.0/0.2.0 och efterföljande fakturaimport i en färsk installation är bekräftade. I 0.6.0/0.3.0 var det nya kodsteget automatisk import och igenkänning. Nu gäller det avgränsade lokala provet **Kommande transaktioner · Inrikes i 0.7.0/0.4.0**: korrekt fakturalänk utan dubbelkostnad samt fristående avgifter/lån. Verkliga uppgifter stannar i installationen. Bokförd historik, Nordea-DOM och bakgrundssynk ingår inte.
+SEB-koppling, fakturaimport, kommande uppdrag och omläsning utan dubbletter är bekräftade av användaren. Det nya lokala avläsningsprovet gäller **Kivra och Nordea i 0.9.0/0.6.0**, en vy i taget. Verkliga uppgifter stannar i installationen. Bokförd historik och bakgrundssynk ingår inte.
 
 ## För en ny installation
 

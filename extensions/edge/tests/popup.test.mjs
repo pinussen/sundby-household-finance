@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.5.0');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.6.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -140,8 +140,8 @@ test('upcoming domestic payments show their source and scheduled meaning without
   assert.match(document.getElementById('send-status').textContent, /gemensam nyckel för fakturor och betalningar/);
   assert.equal(document.getElementById('send-section').hidden, false);
   await popup.read();
-  assert.equal(context.hidden, true);
-  assert.equal(context.textContent, '');
+  assert.equal(context.hidden, false);
+  assert.equal(context.textContent, 'SEB · Fakturor');
   popup.clear();
   assert.equal(context.hidden, true);
 });
@@ -374,4 +374,18 @@ test('clearing or destroying a pending read prevents late failure diagnostics', 
       assert.equal(document.getElementById('clear-button').disabled, true);
     });
   }
+});
+
+test('Kivra displays source status without presenting it as a confirmed bank payment', async t => {
+  const value = observation(['Hanterad', 'Betald', 'Obetald'].map(status => record({
+    reference: null, status_original: status, payment_state: 'unknown', date_kind: 'invoice_due_date',
+  })), { schema_version: 'sundby-provider-read-v1', parser_version: 'provider-dom-probe-v1',
+    source: 'kivra', view_type: 'invoices', evidence_scope: 'kivra_invoices' });
+  const { popup, document } = setup(t, async () => ({ ok: true, observation: value }));
+  await popup.read();
+  const rows = [...document.getElementById('records-body').querySelectorAll('tr')];
+  assert.deepEqual(rows.map(row => row.cells[3].textContent), ['Hanterad', 'Betald', 'Obetald']);
+  assert.equal(rows.some(row => row.cells[3].querySelector('.cell-detail')), false);
+  assert.match(document.getElementById('read-context').textContent, /Kivra · Fakturor.*kopplad bankbetalning/);
+  assert.equal(document.getElementById('connection-source').value, 'kivra');
 });

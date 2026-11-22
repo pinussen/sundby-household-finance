@@ -12,7 +12,7 @@ python3 -m venv .venv
 python -m pip install '.[postgres]'
 ```
 
-`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Nyckelhantering i 0.8.0 kräver migration `0005_managed_sync_keys`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Källstöd i 0.9.0 kräver migration `0006_provider_sources` (inklusive tidigare nyckelmigration)**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
 
 ## 2. Välj en separat testdatakatalog
 
@@ -81,6 +81,14 @@ Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med 
 
 <a id="panelöverföring-i-050-och-edge-020"></a>
 
+## Tre tjänster i 0.9.0 och Edge 0.6.0
+
+Driftansvarig uppdaterar panelpaketet till **0.9.0** i tjänstens befintliga Pythonmiljö efter konsekvent privat backup och stoppad tjänst. Behåll samma privata konfiguration, databas och `extension-sync.key`. Kör **`household-finance db-upgrade`** till **`0006_provider_sources`**, och starta sedan tjänsten. Befintliga SEB-nycklar, ekonomiposter, väntande utkast och matchningsminne bevaras. Kör inte demo-init i den riktiga installationen.
+
+Edge uppdateras till **0.6.0** genom att byta filerna i den befintliga tilläggskatalogen och välja Reload/Uppdatera. Den befintliga SEB-kopplingen behålls. Under panelens Kopplingar kan nu Nordea respektive Kivra väljas. Spara respektive nyckel för motsvarande tjänst i samma tillägg; kopplingarna finns sedan kvar sida vid sida. Nordea/SEB använder båda vyerna, Kivra bara fakturor och inget bankkontoalias. Använd samma plan och stabila källpersonalias där observationerna ska stämmas av mot varandra.
+
+SEB:s fakturor, kommande uppdrag och omläsning utan dubbletter är bekräftade av användaren. **Det första nya lokala provet är en öppnad Kivra-faktura eller fakturalista.** Nordea provas därefter separat. De nya läsarna kräver uttryckligt märkta fält; vid okänd layout visar tillägget neutral teknisk lässtatus. Skicka inte bank-HTML, HAR eller sessionsuppgifter. Se [läsregler och avgränsningar](EDGE_EXTENSION.md#nordea-och-kivra-i-060).
+
 ## Kopplingar och flikar i 0.8.0 och Edge 0.5.0
 
 Driftansvarig uppdaterar panelpaketet till **0.8.0** i tjänstens befintliga Pythonmiljö efter konsekvent privat backup och stoppad tjänst. Använd samma privata konfiguration och valda databas. Kör **`household-finance db-upgrade`** till `0005_managed_sync_keys`, och starta sedan tjänsten. Migrationen bevarar befintliga nycklar, importer och matchningar i både SQLite och PostgreSQL. Kör inte demo-init i en riktig installation. Användarna loggar in igen efter omstart.
@@ -101,11 +109,11 @@ Saknad betalningsstatus visas samlat och på svenska. Tillägget kan inte bevisa
 
 Öppna **Kommande transaktioner · Inrikes** med en enda synlig kontolista och välj Skicka till panelen. Entydigt matchade fakturor ska visa **Inlagd för betalning** utan extra kostnad. Avgifter och lånedebiteringar utan matchande faktura räknas som egna kommande utgifter. En ny avläsning ska känna igen samma poster. Om namn/datum eller identitet inte stämmer entydigt finns bara dessa rader kvar att granska. Inkomster, saldo och bokförd historik ingår inte i läsningen.
 
-Kodproven använder påhittade DOM-strukturer och isolerade databaser. Den verkliga kommandevyns struktur återstår i användarens lokala prov. **Ingen VM-ändring eller bankåtkomst har utförts genom repoarbetet.** Den redan godkända fakturaimporten och HTTPS-kopplingen behöver inget nytt grundprov.
+Kodproven använder påhittade DOM-strukturer och isolerade databaser. Användaren har därefter bekräftat den verkliga SEB-kommandevyn och omläsning utan dubbletter. **Ingen VM-ändring eller bankåtkomst har utförts genom repoarbetet.** Den redan godkända fakturaimporten och HTTPS-kopplingen behöver inget nytt grundprov.
 
 ## Automatisk import i 0.6.0 och Edge 0.3.0
 
-Detta avsnitt beskriver föregående uppdatering. För aktuell version används 0.8.0-stegen ovan.
+Detta avsnitt beskriver en tidigare uppdatering. För aktuell version används 0.9.0-stegen ovan.
 
 Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.6.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
 
@@ -177,6 +185,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen och fakturaimport i en färsk installation. Dessa prov är avslutade. Aktuell kodleverans är 0.8.0/0.5.0 med migration `0005_managed_sync_keys`, återhämtningsbara gemensamma nycklar, flikar och tydligare underlagsstatus. Det verkliga provet av Kommande transaktioner återstår. Utvecklingsproven har inte uppdaterat den verkliga VM:n och verifierar inte installationens backup/återläsning.
+Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen, fakturaimport, kommande uppdrag och omläsning utan dubbletter även efter ytterligare godkännanden. Dessa prov är avslutade. Aktuell kodleverans är 0.9.0/0.6.0 med migration `0006_provider_sources`; det nya lokala provet gäller Kivra och Nordea. Utvecklingsproven har inte uppdaterat den verkliga VM:n och verifierar inte installationens backup/återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.

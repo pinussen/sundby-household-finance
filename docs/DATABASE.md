@@ -43,6 +43,12 @@ Migration `0005_managed_sync_keys` lägger till gemensam vyomfattning, namn, sen
 
 Tokenhash autentiserar uppladdningar. Återhämtning av nya token använder även `extension-sync.key` i den privata datakatalogen; den filen lagras inte i PostgreSQL eller Git. Backup av en separat databas måste därför kombineras med rätt privata lokala fil. Läs [datagräns och återhämtning](PRIVACY.md#tillaggsnycklar-och-utkast-i-050).
 
+## Flera tjänster i 0.9.0
+
+Migration `0006_provider_sources` tillåter källbundna nycklar för SEB, Nordea och Kivra. Kivra begränsas även i databasen till fakturavy. SQLite-uppgraderingen bevarar utkast med deras nyckel- och kvittorelationer medan föräldratabellens kontrollvillkor ändras; främmande nycklar stängs inte av. PostgreSQL använder samma migrationskedja. Nycklarnas återhämtningsfil och befintliga fingeravtryck ändras inte.
+
+Det privata matchningsminnet får också valfri `observation_source`, så att en uttryckligen bekräftad Kivra-kopia av en bankfaktura kan kännas igen vid senare bankavstämning även efter nyckelgallring. En granskad koppling till en redan importerad betalning sparas atomiskt med fakturans import och behåller bankens tidigare observationstid och evidens. Verkliga uppgifter lagras i samma valda databas, inte i nya filer i repot.
+
 ## Privat konfiguration
 
 Paketet läser processens miljövariabler. Det laddar inte automatiskt en `.env`-fil från checkouten. [`.env.example`](../.env.example) innehåller bara en mall; verkliga värden placeras utanför repot, exempelvis i en privat tjänstekonfiguration.

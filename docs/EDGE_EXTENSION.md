@@ -1,12 +1,12 @@
 # Koppla Edge-tillägget till panelen
 
-Tillägg **0.5.0** och panel **0.8.0**, 2026-11-22. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → se resultatet**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
+Tillägg **0.6.0** och panel **0.9.0**, 2026-11-22. Koden finns i [`extensions/edge/`](../extensions/edge/). Ett tillägg används för **SEB, Nordea och Kivra**. Flödet är **Läs den öppna sidan → Skicka till panelen → se resultatet**.
 
-Användaren har bekräftat SEB-läsningen, kopplingen till VM:n och fakturaimport i en installation utan demodata. Nytt i denna uppdatering är gemensamma återhämtningsbara nycklar, flikar och tydligare underlagsstatus. Läsaren för **Kommande transaktioner · Inrikes** finns sedan 0.4.0; dess verkliga bankprov är inte återrapporterat. Uppdateringen har inte installerats på den verkliga VM:n genom repoarbetet. [Designen](DESIGN.md#2-leveranskontrakt-och-projektstatus) skiljer kodprov från driftprov.
+Användaren har bekräftat SEB-fakturor, kopplingen till VM:n, kommande uppdrag samt omläsning före och efter godkännande utan dubbletter. Detta är avslutade prov. Kivras och Nordeas nya läsare har syntetiska kontraktsprov; deras faktiska sidlayouter återstår att läsa i användarens miljö. Repoarbetet uppdaterar inte den verkliga VM:n. [Designen](DESIGN.md#2-leveranskontrakt-och-projektstatus) skiljer kodprov från driftprov.
 
 ## Förbered panelen
 
-Driftansvarig uppdaterar panelen till **0.8.0**, kör **`household-finance db-upgrade`** till `0005_managed_sync_keys` och startar om tjänsten med samma privata konfiguration och databas. Befintliga importer, nycklar och matchningar bevaras. Se [körguiden](RUNNING.md#kopplingar-och-flikar-i-080-och-edge-050).
+Driftansvarig uppdaterar panelen till **0.9.0**, kör **`household-finance db-upgrade`** till `0006_provider_sources` och startar om tjänsten med samma privata konfiguration och databas. Befintliga importer, nycklar och matchningar bevaras. Se [körguiden](RUNNING.md#tre-tjänster-i-090-och-edge-060).
 
 Edge-datorn ska kunna öppna panelens privata HTTPS-adress med ett certifikat som webbläsaren litar på. `https://panel.example.test` är bara en dokumentationsplatshållare. Ange installationens faktiska adress lokalt. Adressen ska vara en origin, eventuellt med port, utan undersökväg, frågeparametrar eller fragment. Privat DNS, VPN, reverse proxy och eventuell nätverksbehörighet i Edge hör till installationen.
 
@@ -14,19 +14,19 @@ Edge-datorn ska kunna öppna panelens privata HTTPS-adress med ett certifikat so
 
 **Äldre nycklar fungerar fortsatt inom sin tidigare vy.** För en gemensam nyckel för båda vyerna ersätter du den äldre nyckeln under **Kopplingar**. Det görs en gång; tilläggsuppdateringar kräver sedan inga nya nycklar.
 
-I panelen väljer du räkningsplan och fliken **Kopplingar**. Ge kopplingen ett namn, använd samma lokala källperson som vid tidigare import och ange bankkontots lokala namn för betalningsvyn. Välj gemensam nyckel för fakturor och betalningar. Adressen och nyckeln visas för kopiering. Nya giltiga nycklar kan visas igen efter personlig inloggning; äldre hashnycklar måste ersättas för detta stöd. Listan visar antal aktiva, namn, omfattning, skapandetid, senaste användning och giltighet. Kontonummer behövs inte.
+I panelen väljer du räkningsplan och fliken **Kopplingar**. Välj tjänst och namn, använd samma lokala källperson som vid tidigare import och ange bankkontots lokala namn för SEB/Nordea. De två bankerna får gemensam nyckel för fakturor och betalningar; Kivra får en fakturanyckel utan bankkonto. Adressen och nyckeln visas för kopiering. Nya giltiga nycklar kan visas igen efter personlig inloggning; äldre hashnycklar måste ersättas för detta stöd. Listan visar antal aktiva, namn, omfattning, skapandetid, senaste användning och giltighet. Kontonummer behövs inte.
 
 I tilläggets **Koppla panelen** anger du adressen och nyckeln och väljer **Spara koppling**. Godkänn Edges tillåtelse till just panelens webbplats. Att spara kopplingen skickar inga bankrader och provar inte nyckeln mot servern; den kontrolleras när du skickar en avläsning. Adress och nyckel ligger därefter lokalt i den aktuella webbläsarprofilen.
 
-En nyckel gäller i 90 dagar och får lämna in avläsningar som kan importeras automatiskt inom den plan, källperson och de vyer som valdes. Den kan inte läsa paneldata eller betala något i banken. Skapa en ny nyckel för ändrad avgränsning. Tillägget har en aktiv koppling i taget. **Återkalla** i panelen stoppar den gamla nyckeln. **Glöm koppling** i tillägget tar bort den lokala kopplingen och försöker ta bort webbplatsbehörigheten. Om Edge inte tar bort behörigheten visas en varning och den kan tas bort i Edges tilläggsinställningar. Detta ersätter inte serverns återkallelse.
+En nyckel gäller i 90 dagar och får lämna in avläsningar inom vald tjänst, plan, källperson och vy. Den kan inte läsa paneldata eller betala något i banken. Tillägget sparar en koppling per tjänst och väljer rätt efter en lyckad läsning. Tjänsteväljaren används för att spara eller glömma en viss koppling. **Återkalla** i panelen stoppar nyckeln; **Glöm koppling** tar bort just den lokala kopplingen. En gemensam panelbehörighet behålls så länge en annan sparad koppling använder den. Lokal glömning ersätter inte serverns återkallelse.
 
 ## Använd kopplingen
 
-Logga in i banken som vanligt och öppna den SEB-lista som nyckeln avser. Öppna tillägget och välj **Läs SEB-listan**. Kontrollera raderna och välj **Skicka till panelen**.
+Logga in i tjänsten som vanligt och öppna fakturavyn eller betalningslistan. Öppna samma tillägg, läs den öppna vyn och välj **Skicka till panelen**. Ingen bankinloggning eller automatisk navigering utförs av tillägget.
 
 Kvittot visar hur många rader som är **nya**, **uppdaterade**, **redan kända** eller **behöver granskas**. När allt är hanterat leder **Öppna panelen** till den vanliga översikten. Det krävs inget ny-/befintligval för varje rad.
 
-Bara tvetydiga rader ligger under **Import → Avläsningar från SEB**. **Granska osäkra rader** öppnar dem efter vanlig personlig inloggning. Rader som redan importerats finns kvar om du tar bort de återstående granskningsraderna. Ett väntande underlag kan granskas i högst sju dagar.
+Bara tvetydiga rader ligger under fliken **Import**. **Granska osäkra rader** öppnar dem efter vanlig personlig inloggning. Rader som redan importerats finns kvar om du tar bort de återstående granskningsraderna. Ett väntande underlag kan granskas i högst sju dagar.
 
 ### Så känns poster igen
 
@@ -42,11 +42,11 @@ Vid nätverksfel kan importen ha lyckats utan att svaret kom tillbaka. Samma öp
 
 Lägg de uppackade filerna på datorn där Edge körs. På `edge://extensions` slår du på **Utvecklarläge**, väljer **Läs in okomprimerat / Load unpacked** och pekar ut katalogen med `manifest.json`, enligt [Microsofts anvisning](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading). Node och Python behövs inte för tillägget.
 
-Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.5.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
+Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.6.0**. Körpaketet innehåller nio filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `provider-reader.js`, `panel-sync.js` och `sync-ui.js`.
 
-Uppdatera panelen och databasschemat till **0.8.0** och därefter tillägget till **0.5.0**. Byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Tidigare v1/v2/v3-avläsningar och nycklar stöds fortsatt. Om kopplingen försvinner vid ominstallation hämtar du samma giltiga nyckel igen under Kopplingar; nya nycklar sparas återhämtningsbart på serversidan enligt integritetsguiden.
+Uppdatera panelen och databasschemat till **0.9.0** och därefter tillägget till **0.6.0**. Byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Tidigare v1/v2/v3-avläsningar och nycklar stöds fortsatt. Om kopplingen försvinner vid ominstallation hämtar du samma giltiga nyckel igen under Kopplingar; nya nycklar sparas återhämtningsbart på serversidan enligt integritetsguiden.
 
-## Vad läsaren faktiskt vet
+## Vad SEB-läsaren faktiskt vet
 
 Tillåten bankorigin är exakt `https://apps.seb.se`; den kontrolleras före injektion och inne i målsidan. Den tidigare fakturaläsaren får fortfarande bara användas på `/cps/payments/payment-initiation/`, med eller utan avslutande snedstreck. För kommandevyn prövas sidans synliga struktur på samma origin: rubriken **Kommande transaktioner**, en uttryckligen aktiv **Inrikes**-flik och en avgränsad lista med **Datum, Text/mottagare, Belopp, Saldo, Mer**. Ingen ny intern sökväg antas. Andra sidor ger inget läsresultat. URL, fragment och frågeparametrar förs aldrig vidare till observationen.
 
@@ -83,7 +83,7 @@ Kör `npm ci` och `npm test` i `extensions/edge` med Node 24. `jsdom` är bara t
 
 Vid ett nytt avläsningsfel kan **Teknisk lässtatus** visa sex begränsade strukturantal och en gränsflagga utan banktext eller HTML. Räknarna omfattar huvuddokumentet och öppna komponenter, inte iframedokument. De är strukturantal, inte antal fakturor. Diagnostiken rensas med läsresultatet.
 
-Det nya lokala provet gäller just kommandevyn: en entydig betalning ska kopplas till befintlig faktura och nästa läsning ska inte ge fler utgifter. Avgift/lån utan faktura ska finnas kvar som egna utbetalningar. Fakturaimporten och den fungerande HTTPS-kopplingen behöver inget nytt grundprov.
+Det närmaste lokala provet är en öppnad Kivra-faktura eller fakturalista. Därefter provas Nordea separat. Börja med en vy i taget; om strukturen inte känns igen behövs dess neutrala lässtatus, inte rå HTML, HAR eller sessionsuppgifter. Den redan fungerande SEB-kedjan och HTTPS-kopplingen behöver inget nytt grundprov.
 
 ### Inlagd och betald
 
@@ -95,6 +95,26 @@ Vyn använder den gemensamma nyckeln för fakturor och betalningar, med rätt pl
 
 Läsaren tar bara negativa belopp, omvandlar dem till exakt utbetalningsbelopp och märker partiell täckning. Positiva och nollbelopp ignoreras med varning. Kolumnen Saldo och kontoblockets kontonummer/saldorubriker läses inte som ekonomiposter. Flera kvalificerade synliga kontolistor eller ofullständigt strukturindex ger fel. Okänd DOM ger inget lyckat tomt resultat.
 
-Syntetiska tester verifierar kodens regler; användarens skärmbild visar endast allmän struktur. Faktisk avläsning av den nya vyn återstår hos användaren. **Kontots historik har ännu ingen läsare.** Bokförd och matchad betalning krävs fortsatt för status Genomförd; försvunna rader är inget sådant bevis.
+SEB-kommandevyn och omläsning utan dubbletter är nu bekräftade i användarens miljö. **Kontots historik har ännu ingen läsare.** Bokförd och matchad betalning krävs fortsatt för status Genomförd; försvunna rader är inget sådant bevis.
 
-Nordea-DOM, särskild autogiro-/saldoläsare och installation på mobil ingår inte i 0.5.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.
+Särskild autogiro-/saldoläsare, historik, PDF-läsning och installation på mobil ingår inte i 0.6.0. Bankinloggning, signering och betalning görs fortsatt i banken.
+
+## Nordea och Kivra i 0.6.0
+
+Nya källor använder samma transport och panel men egna källbundna nycklar. Välj **Nordea** respektive **Kivra** under Kopplingar och spara nyckeln för samma tjänst i tillägget. SEB:s tidigare lagringsplats och nyckel behålls. Nordea har en gemensam faktura-/betalningsnyckel med lokalt kontoalias; Kivra har en fakturanyckel utan bankkonto. Samma plan och stabila källpersonalias behövs för avstämning mellan tjänsterna.
+
+| Tjänst | Exakt origin | Avgränsad läsning |
+|---|---|---|
+| SEB | `https://apps.seb.se` | Befintlig fakturaläsare och identifierad kommande Inrikes-lista. |
+| Nordea | `https://netbank.nordea.se` | Märkta fakturatabeller samt kommande uppdrag med uttrycklig status och betalningsdatum per rad. |
+| Kivra | `https://inbox.kivra.com` | Märkt fakturatabell eller en öppnad faktura med explicita etikett-/värdepar i en beskrivningslista. |
+
+De nya läsarna kräver identifierad faktura-/betalningsrubrik, tydlig mottagare, exakt positivt belopp och ett fullständigt daterat betalnings-/förfallofält. Tabell och ARIA-tabell stöds, även genom öppna komponenter och slotar. Fakturadetaljer stöds genom `dt`/`dd`. Omärkta kort, bild/PDF-innehåll och godtyckliga div-layouter tolkas inte. Ett ensamt datum utan år eller okänd datumbetydelse gissas inte. Flera kvalificerade listor, dubbla fält eller betalningsalternativ ger fel eller granskning. Underlaget är alltid partiellt.
+
+[Nordeas officiella FAQ](https://www.nordea.se/privat/kundservice/fragor-svar-efaktura.html) placerar även obetalda e-fakturor under Kommande uppdrag. Rubriken ger därför inte automatiskt status Inlagd för betalning. Endast en igenkänd uttrycklig statuscell kan ge betalningsstatus i Nordea-läsaren; okänd eller enbart Kommande/Obetald radstatus ger ingen betalningspost.
+
+[Kivras statusförklaring](https://faq.kivra.se/hc/sv/articles/34193962326813-Status-p%C3%A5-en-betalning-st%C3%A4mmer-inte-varf%C3%B6r) skiljer Hanterad (manuellt klarmarkerad) från ett bankuppdrag. Obetald betyder inte betald via Kivra och utesluter inte en betalning på annat sätt. Den första läsaren bevarar Kivras originalstatus men importerar ingen bankbekräftad betalningsstatus från fakturan; ett verkligt uppdrag läses i banken. Även uppgiften Betald visas som Kivra-text och ersätter inte bankavstämning i denna version.
+
+Kivra-faktura och SEB-/Nordea-betalning ska inte bli två kostnader. En entydig tillräckligt stark match kan kopplas automatiskt; möjliga kopior hamnar i granskning. Även redan importerad bankbetalning kan väljas när en senare Kivra-faktura granskas. En faktura som finns i två källor kan bekräftas som samma befintliga faktura utan att dess ursprung skrivs över. Omläsning återanvänder det privata matchningsminnet.
+
+Origin för Nordea beläggs av [Nordeas egen tjänsteförteckning](https://www.nordea.com/en/about-us/contact/websites); Kivras [publika appskal](https://inbox.kivra.com/) belägger dess origin. Dessa källor visar inte den inloggade DOM-strukturen. Kodproven är helt syntetiska, och första verkliga läsningen av respektive ny tjänst återstår.

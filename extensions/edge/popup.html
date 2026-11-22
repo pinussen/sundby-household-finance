@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Ekonomikontroll · SEB till panelen</title>
+    <title>Ekonomikontroll · till panelen</title>
     <link rel="stylesheet" href="popup.css">
     <script type="module" src="popup.js"></script>
   </head>
@@ -14,20 +14,20 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Panelsynk 0.5.0</span>
+        <span class="probe-label">Panelsynk 0.6.0</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
-        <p class="eyebrow">SEB · Endast läsning</p>
+        <p class="eyebrow">SEB · Nordea · Kivra · Endast läsning</p>
         <h1 id="page-title">Se vad listan innehåller</h1>
-        <p>Öppna SEB:s fakturalista eller Kommande transaktioner med Inrikes valt i den aktiva fliken och läs de inlästa raderna här.</p>
+        <p>Öppna fakturor eller kommande betalningar hos SEB eller Nordea, eller fakturor i Kivra. Tillägget väljer källa från den öppna sidan.</p>
       </section>
 
       <div class="actions">
-        <button id="read-button" class="button button-primary" type="button">Läs SEB-listan</button>
+        <button id="read-button" class="button button-primary" type="button">Läs den öppna sidan</button>
         <button id="clear-button" class="button button-secondary" type="button" disabled>Rensa</button>
       </div>
-      <p id="read-status" class="read-status" role="status" aria-live="polite" aria-atomic="true">Redo att läsa den aktiva SEB-fliken.</p>
+      <p id="read-status" class="read-status" role="status" aria-live="polite" aria-atomic="true">Redo att läsa den aktiva fliken.</p>
       <details id="failure-diagnostics" class="read-status" hidden>
         <summary>Teknisk lässtatus</summary>
         <p>Antal i huvuddokumentet inklusive öppna skugg-DOM-komponenter. Innehåll i inbäddade ramar och stängda skugg-DOM-rötter ingår inte.</p>
@@ -55,7 +55,7 @@
                 <th scope="col">Mottagare</th>
                 <th scope="col">Visat datum</th>
                 <th scope="col" class="amount-column">Belopp</th>
-                <th scope="col">Status hos SEB</th>
+                <th scope="col">Visad status</th>
               </tr>
             </thead>
             <tbody id="records-body"></tbody>
@@ -83,7 +83,9 @@
 
       <details id="connection-details" class="connection-details">
         <summary>Koppla panelen</summary>
-        <p>Hämta din importnyckel under Kopplingar i panelen. En gemensam nyckel räcker för både fakturor och kommande betalningar.</p>
+        <label for="connection-source">Sparad koppling för</label>
+        <select id="connection-source"><option value="seb">SEB</option><option value="nordea">Nordea</option><option value="kivra">Kivra</option></select>
+        <p>Hämta en nyckel för den valda källan under Kopplingar i panelen. Bankens nyckel gäller både fakturor och kommande betalningar. Kivras nyckel gäller fakturor.</p>
         <label for="panel-origin">Panelens HTTPS-adress</label>
         <input id="panel-origin" type="url" inputmode="url" maxlength="2048" placeholder="https://panel.example.test" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
         <label for="import-token">Importnyckel från panelen</label>
@@ -93,7 +95,7 @@
           <button id="save-connection" class="button button-primary" type="button" disabled>Spara koppling</button>
           <button id="forget-connection" class="button button-secondary" type="button" disabled>Glöm koppling</button>
         </div>
-        <p class="section-note connection-privacy">Adressen och importnyckeln sparas i den här webbläsarprofilen. Om kopplingen försvinner kan du hämta nyckeln igen i panelen. Glöm koppling tar bort den här; Återkalla i panelen spärrar den.</p>
+        <p class="section-note connection-privacy">Adressen och importnyckeln sparas separat för varje källa i den här webbläsarprofilen. Om kopplingen försvinner kan du hämta nyckeln igen i panelen. Glöm koppling tar bort den här; Återkalla i panelen spärrar den.</p>
       </details>
       <p id="connection-status" class="read-status" role="status" aria-live="polite" aria-atomic="true"></p>
 

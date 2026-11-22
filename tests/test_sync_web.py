@@ -398,10 +398,16 @@ def test_synthetic_dom_reader_client_and_panel_share_the_actual_wire_contract(sy
         for await (const chunk of process.stdin) raw += chunk;
         const input = JSON.parse(raw);
         const unused = async () => { throw new Error('Unexpected settings mutation'); };
+        const saved = {panelConnection: {origin: input.origin, token: input.token}};
         const api = {
           storage: { local: {
             setAccessLevel: async value => assert.deepEqual(value, {accessLevel: 'TRUSTED_CONTEXTS'}),
-            get: async key => ({[key]: {origin: input.origin, token: input.token}}),
+            get: async query => {
+              const keys = typeof query === 'string' ? [query] : query;
+              assert.ok(Array.isArray(keys));
+              return Object.fromEntries(keys.filter(key => Object.hasOwn(saved, key))
+                .map(key => [key, structuredClone(saved[key])]));
+            },
             set: unused, remove: unused,
           }},
           permissions: { request: unused, remove: unused, contains: async value => {

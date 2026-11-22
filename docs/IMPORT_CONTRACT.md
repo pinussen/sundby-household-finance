@@ -1,6 +1,6 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.12, 2026-11-22, för panelpaket 0.8.0 och Edge-tillägg 0.5.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** Nytt är gemensamma återhämtningsbara kopplingsnycklar och sparad effektiv vy per överföring; observationsformaten v1/v2/v3 är oförändrade. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.13, 2026-11-22, för panelpaket 0.9.0 och Edge-tillägg 0.6.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** Nytt är källbundna Nordea-/Kivra-kopplingar, ett uttryckligt provider-format och avstämning mellan faktura och bankbetalning. SEB:s v1/v2/v3 är oförändrade. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
@@ -207,7 +207,7 @@ Automatiken infördes i panel 0.6.0 och tillägg 0.3.0. Panel 0.7.0 och tillägg
 
 ### Parning och behörighet
 
-Panelens inloggade användare skapar en nyckel med `account_id`, `source="seb"`, `source_user_alias`, `source_account_alias`, `view_type="invoices"|"payments"|"both"` samt valfritt `name` (1–80 tecken). Gemensam nyckel kräver kontoalias för betalningar och har ett separat valfritt `invoice_source_account_alias`, normalt null för fakturainkorgen. Om fakturainkorgen redan har kontoalias måste det matcha betalningsaliaset; olika verkliga konton hör till olika planer. Servern binder identiteten till panelens användare, aldrig till ett användarnamn i uppladdningsbody. Samma lokala alias ska återanvändas.
+Panelens inloggade användare skapar en nyckel med `account_id`, `source="seb"|"nordea"|"kivra"`, `source_user_alias`, `source_account_alias`, `view_type="invoices"|"payments"|"both"` samt valfritt `name` (1–80 tecken). Kivra tillåter bara `invoices` och saknar bankkontoalias. Gemensam banknyckel kräver kontoalias för betalningar och har ett separat valfritt `invoice_source_account_alias`, normalt null för fakturainkorgen. Om fakturainkorgen redan har kontoalias måste det matcha betalningsaliaset; olika verkliga konton hör till olika planer. Servern binder identiteten till panelens användare, aldrig till ett användarnamn i uppladdningsbody. Samma lokala alias ska återanvändas. Nya källor kräver egna källbundna nycklar; äldre SEB-nycklar breddas inte.
 
 För `both` används den gamla v1/v2-observationen som fakturaunderlag och v3 som betalningsunderlag. Den effektiva vyn och källkontoaliaset sparas per utkast och används genom import, granskning och matchning. Äldre nycklar fortsätter välja sin ursprungliga vy för v1/v2. Befintliga fingeravtryck återanvänds eftersom matchningens omfattning fortfarande består av plan, bank, källperson, effektivt kontoalias och posttyp, aldrig av nyckel-ID.
 
@@ -239,17 +239,33 @@ V3-paret `sundby-seb-read-v3`/`seb-dom-probe-v3` använder i stället exakt `vie
 
 V3 kräver en nyckel med `view_type="payments"` eller `"both"` och lokalt källkontoalias. Annan nyckel ger `SYNC_VIEW_MISMATCH` (HTTP 400) före ekonomisk import. V1/v2 får inte innehålla `evidence_scope` och behåller exakt tidigare regler. V3 kan inte hävda bokförd, misslyckad eller annan radstatus. Klient och server validerar samma kontrakt; det är inte kryptografiskt bevis från banken.
 
+Nya provider-formatet är exakt `sundby-provider-read-v1` med parser `provider-dom-probe-v1`. Följande kombinationer är tillåtna:
+
+| Källa | Vy | `evidence_scope` |
+|---|---|---|
+| `nordea` | `invoices` | `nordea_invoices` |
+| `nordea` | `payments` | `nordea_payments` |
+| `kivra` | `invoices` | `kivra_invoices` |
+
+Radformen motsvarar SEB v2, men kräver mottagare, positivt exakt öresbelopp, giltigt fullständigt datum med känd betydelse och det nullable referensfältet. Fakturor har alltid `payment_state="unknown"`; originalstatus får bevaras. Nordea-betalningar kräver `bank_payment_date` och en uttrycklig hel statusetikett som matchar betalningsläget. Schemalagd ger scheduled; Kommande/Obetald/Hanterad ger ingen sådan evidens. `details` är en ytterligare layout bara för Kivra-fakturor. Kivras importer använder `issuer_document`, bankernas `bank_ui`. Inga råa dokument eller bankuppdrag konstrueras från fakturaetiketter.
+
+Observationens källa måste vara samma som nyckelns. Fel källa ger `SYNC_SOURCE_MISMATCH` före ekonomiska skrivningar; fel vy ger `SYNC_VIEW_MISMATCH`. Nya explicita vyer väljer effektiv vy även med gemensam nyckel. Kivra-nyckelersättning behåller fakturavy och inget bankkonto, medan banknycklars tidigare ersättningsregler gäller. Alla äldre SEB-format och fingeravtryck behåller sina tidigare regler.
+
 Extra fält, dubbla JSON-nycklar, felaktiga datatyper och påhittade bank-ID:n avvisas. Godkända textfält renderas som text. Hela uppladdningen är högst 256 KiB; framtida observationer utöver fem minuters klockmarginal avvisas. Inga råa siddata eller autentiseringsfält ingår.
 
-För v2 och v3 returneras `{draft_id, status, replayed, summary}` där `summary` innehåller heltalsräknarna `new`, `updated`, `unchanged`, `needs_review`. Summan motsvarar inskickat radantal. V1 får de tre ursprungliga svarsfälten för kompatibilitet. Ny överföring ger HTTP 201 och identiskt återförsök 200. UUID och statusvalidering finns i både klient och server. Endast `needs_review` öppnar granskningsflödet; helt hanterad överföring leder till panelens rot. Samma nyckel/uppladdnings-ID med annat innehåll ger konflikt.
+För SEB v2/v3 och provider v1 returneras `{draft_id, status, replayed, summary}` där `summary` innehåller heltalsräknarna `new`, `updated`, `unchanged`, `needs_review`. Summan motsvarar inskickat radantal. Endast det äldre SEB v1-formatet får de tre ursprungliga svarsfälten för kompatibilitet. Ny överföring ger HTTP 201 och identiskt återförsök 200. UUID och statusvalidering finns i både klient och server. Endast `needs_review` öppnar granskningsflödet; helt hanterad överföring leder till panelens rot. Samma nyckel/uppladdnings-ID med annat innehåll ger konflikt.
 
 Popupen använder `credentials="omit"`, `redirect="error"`, `referrerPolicy="no-referrer"`, storleksgräns och tidsgräns. Den gör inga automatiska återförsök. Samma öppna popup återanvänder ID vid manuellt återförsök. Ny läsning eller ny popup ger nytt ID, medan postmatchningen i databasen fortfarande känner igen tidigare importerade rader. Länkar byggs lokalt av sparad origin och eventuellt `/#extension-draft={UUID}`; inga nycklar eller servervalda adresser används i länkarna.
 
 ### Automatisk igenkänning
 
-Nya automatiska poster använder `parser_version="extension-auto-v1"` och lokala ID:n med prefixet `local-extension-auto-v1:`. Den separata granskningen använder fortsatt `extension-review-v1`. Båda sätter privat klassificering, bank-UI som ursprung och partiell täckning.
+Nya automatiska poster använder `parser_version="extension-auto-v1"` och lokala ID:n med prefixet `local-extension-auto-v1:`. Den separata granskningen använder fortsatt `extension-review-v1`. Båda sätter privat klassificering, källans dokument-/bankevidens och partiell täckning.
 
-Matchningar lagras privat med omfattningen plan, bank, källperson, källkonto och posttyp. En ny nyckel för samma omfattning ska återanvända matchningarna. Fingeravtrycket består av normaliserad mottagare, exakt belopp, valuta, visat datum samt referens när den finns. Det är en lokal observationidentitet, inte ett bankutfärdat faktura-ID.
+Matchningar lagras privat med omfattningen plan, källa, källperson, källkonto och posttyp. En ny nyckel för samma omfattning ska återanvända matchningarna. Fingeravtrycket består av normaliserad mottagare, exakt belopp, valuta, visat datum samt referens när den finns. Det är en lokal observationidentitet, inte ett bankutfärdat faktura-ID.
+
+Från 0.9.0 kan Kivra och en bank stämmas av inom samma plan/källperson. En entydig fullständig match kan koppla bankbetalningen till en Kivra-faktura; svaga överlapp eller flera kandidater stoppas för granskning i stället för att skapa en andra automatisk kostnad. En möjlig fakturakopia i två källor kan bekräftas som befintlig faktura utan att ursprung, observationstid eller status hos den tidigare fakturan skrivs över. Privat `observation_source` i matchningsminnet bevarar att en Kivra-identitet uttryckligen har kopplats även efter nyckelgallring. Det ger inte allmän automatisk sammanslagning mellan banker.
+
+Om bankbetalningen importerats först kan en senare Kivra-faktura granskas med `linked_payment_id`. Den befintliga betalningen får en länk tillbaka till fakturan, atomiskt med importen och med granskningshistorik; bankens observationstid/status/evidens ändras inte. Förhandsgranskningen binder betalningens innehåll och databasrevision. En ändring kräver ny granskning. Dessa utökningar gäller tilläggsflödet, inte generell bildimport. Upprepade avläsningar återanvänder bekräftade identiteter. Flera verkliga bankuppdrag som avser samma faktura får inte kollapsa till ett.
 
 - En komplett ny rad utan motsägande kandidat importeras direkt. Saknad valuta använder planens valuta, för närvarande SEK; en uttrycklig annan valuta konverteras inte.
 - En exakt känd rad återanvänder befintlig identitet. Ändrad radordning och nytt uppladdnings-ID skapar ingen kopia. Även tidigare manuellt importerade poster kan kännas igen när deras sparade uppgifter räcker.

@@ -1,13 +1,15 @@
 import { validateReadResult } from './capture.js';
 
-const CONNECTION_KEY = 'panelConnection';
+// Preserve the original SEB slot across upgrades. Each other source owns its
+// own credential; selecting a page must never broaden a saved key's scope.
+const CONNECTION_KEYS = Object.freeze({ seb: 'panelConnection', nordea: 'panelConnectionNordea', kivra: 'panelConnectionKivra' });
 const UPLOAD_PATH = '/api/extension-sync/observations';
 const MAX_UPLOAD_BYTES = 256 * 1024;
 const MAX_REPLY_BYTES = 4096;
 const TOKEN = /^hf_sync_[A-Za-z0-9_-]{43}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const DRAFT_STATES = new Set(['needs_review', 'committed', 'discarded', 'expired']);
-const BANK_HOSTS = ['seb.se', 'sebgroup.com', 'nordea.se', 'nordea.com', 'nordea.fi', 'nordea.dk', 'nordea.no', 'bankid.com'];
+const BANK_HOSTS = ['seb.se', 'sebgroup.com', 'nordea.se', 'nordea.com', 'nordea.fi', 'nordea.dk', 'nordea.no', 'kivra.com', 'kivra.se', 'bankid.com'];
 
 function exactKeys(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -111,6 +113,9 @@ async function readReply(response, expectedRows) {
 export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = globalThis.fetch,
   timeoutMs = 15000 } = {}) {
   let connection = null;
+  let source = 'seb';
+  const connections = Object.create(null);
+  const pairing = new Set();
   let granted = false;
   let initialized = false;
   let connectionGeneration = 0;
@@ -121,7 +126,7 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
     && api.storage.local.set && api.storage.local.remove && api?.permissions?.request
     && api.permissions.contains && api.permissions.remove && typeof fetchImpl === 'function');
 
-  const state = () => ({ origin: connection?.origin ?? null, configured: connection !== null,
+  const state = () => ({ source, origin: connection?.origin ?? null, configured: connection !== null,
     connected: connection !== null && granted });
   const enqueueStorage = action => {
     const operation = storageQueue.then(action);
@@ -134,6 +139,11 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
       return !(await api.permissions.contains({ origins: [pattern] }));
     } catch { return false; }
   }
+  async function releaseUnusedPermission(pattern, ownIntent = null) {
+    if (!pattern || Object.values(connections).some(value => value && panelPermission(value.origin) === pattern)
+      || [...pairing].some(intent => intent !== ownIntent && intent.pattern === pattern)) return true;
+    return removePermission(pattern);
+  }
   function cancel() {
     uploadGeneration += 1;
     activeUpload?.controller.abort();
@@ -145,22 +155,45 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
     try {
       // Do this before reading or writing any credential. No unsafe fallback.
       await api.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-      const saved = (await api.storage.local.get(CONNECTION_KEY))[CONNECTION_KEY];
-      const candidate = saved === undefined ? null : validConnection(saved);
-      if (saved !== undefined && !candidate) {
-        await api.storage.local.remove(CONNECTION_KEY);
-        initialized = true;
-        return { ok: false, error: 'INVALID_SAVED_CONNECTION', ...state() };
+      const saved = await api.storage.local.get(Object.values(CONNECTION_KEYS));
+      let invalid = false;
+      for (const [name, key] of Object.entries(CONNECTION_KEYS)) {
+        const candidate = saved[key] === undefined ? null : validConnection(saved[key]);
+        if (saved[key] !== undefined && !candidate) {
+          await api.storage.local.remove(key);
+          invalid = true;
+        }
+        connections[name] = candidate;
       }
+      const candidate = connections[source];
       const permission = candidate
         ? await api.permissions.contains({ origins: [panelPermission(candidate.origin)] }) : false;
       if (generation !== connectionGeneration) return { ok: false, error: 'CANCELLED', ...state() };
       connection = candidate;
       granted = permission;
       initialized = true;
-      return { ok: true, ...state() };
+      return { ok: !invalid, ...(invalid ? { error: 'INVALID_SAVED_CONNECTION' } : {}), ...state() };
     } catch { return { ok: false, error: 'STORAGE_FAILED', ...state() }; }
   })();
+
+  async function chooseSource(value) {
+    if (!Object.hasOwn(CONNECTION_KEYS, value)) return { ok: false, error: 'INVALID_SOURCE', ...state() };
+    const generation = ++connectionGeneration;
+    cancel();
+    source = value;
+    if (!available || !initialized) {
+      connection = null; granted = false;
+      return { ok: false, error: 'SYNC_UNAVAILABLE', ...state() };
+    }
+    connection = connections[source] ?? null;
+    granted = false;
+    try {
+      const permission = connection ? await api.permissions.contains({ origins: [panelPermission(connection.origin)] }) : false;
+      if (generation !== connectionGeneration) return { ok: false, error: 'CANCELLED', ...state() };
+      granted = permission;
+      return { ok: true, ...state() };
+    } catch { return { ok: false, error: 'PERMISSION_DENIED', ...state() }; }
+  }
 
   async function pair(originInput, tokenInput) {
     if (!available || !initialized) return { ok: false, error: 'SYNC_UNAVAILABLE', ...state() };
@@ -171,61 +204,74 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
     const selectedToken = token || (connection?.origin === origin ? connection.token : '');
     if (!TOKEN.test(selectedToken)) return { ok: false, error: 'INVALID_IMPORT_TOKEN', ...state() };
     const previous = connection;
+    const selectedSource = source;
     const pattern = panelPermission(origin);
     const previousPattern = previous ? panelPermission(previous.origin) : null;
     const generation = ++connectionGeneration;
+    const intent = { generation, pattern };
+    pairing.add(intent);
     cancel();
     let permission;
     try {
       // Intentionally the first asynchronous API call: keep the button gesture.
       permission = await api.permissions.request({ origins: [pattern] });
-    } catch { return { ok: false, error: 'PERMISSION_DENIED', ...state() }; }
+    } catch { pairing.delete(intent); return { ok: false, error: 'PERMISSION_DENIED', ...state() }; }
     if (generation !== connectionGeneration) {
-      if (!connection || panelPermission(connection.origin) !== pattern) await removePermission(pattern);
+      await releaseUnusedPermission(pattern, intent);
+      pairing.delete(intent);
       return { ok: false, error: 'CANCELLED', ...state() };
     }
-    if (!permission) return { ok: false, error: 'PERMISSION_DENIED', ...state() };
+    if (!permission) { pairing.delete(intent); return { ok: false, error: 'PERMISSION_DENIED', ...state() }; }
     try {
       return await enqueueStorage(async () => {
         if (generation !== connectionGeneration) {
-          if (!connection || panelPermission(connection.origin) !== pattern) await removePermission(pattern);
+          await releaseUnusedPermission(pattern, intent);
           return { ok: false, error: 'CANCELLED', ...state() };
         }
-        await api.storage.local.set({ [CONNECTION_KEY]: { origin, token: selectedToken } });
+        const key = CONNECTION_KEYS[selectedSource];
+        await api.storage.local.set({ [key]: { origin, token: selectedToken } });
         if (generation !== connectionGeneration) {
-          if (!connection || panelPermission(connection.origin) !== pattern) await removePermission(pattern);
+          // A source switch may arrive while the storage write is pending.
+          // Restore that slot before any later queued save can execute.
+          if (previous) await api.storage.local.set({ [key]: previous });
+          else await api.storage.local.remove(key);
+          await releaseUnusedPermission(pattern, intent);
           return { ok: false, error: 'CANCELLED', ...state() };
         }
         connection = { origin, token: selectedToken };
+        connections[selectedSource] = connection;
         granted = true;
-        const cleaned = !previousPattern || previousPattern === pattern || await removePermission(previousPattern);
+        const cleaned = !previousPattern || previousPattern === pattern || await releaseUnusedPermission(previousPattern, intent);
         return { ok: true, ...state(), ...(cleaned ? {} : { warning: 'OLD_PERMISSION_REMAINS' }) };
       });
     } catch {
-      if (pattern !== previousPattern) await removePermission(pattern);
+      if (pattern !== previousPattern) await releaseUnusedPermission(pattern, intent);
       // The write result is uncertain. Prevent uploads until settings reload.
-      connection = null;
-      granted = false;
+      connections[selectedSource] = null;
+      if (source === selectedSource) { connection = null; granted = false; }
       return { ok: false, error: 'STORAGE_FAILED', ...state() };
-    }
+    } finally { pairing.delete(intent); }
   }
 
   async function disconnect() {
     const previous = connection;
+    const selectedSource = source;
     ++connectionGeneration;
     cancel();
     connection = null;
+    connections[selectedSource] = null;
     granted = false;
     if (!available) return { ok: false, error: 'SYNC_UNAVAILABLE', ...state() };
     let removed = false;
-    try { await enqueueStorage(() => api.storage.local.remove(CONNECTION_KEY)); removed = true; }
+    try { await enqueueStorage(() => api.storage.local.remove(CONNECTION_KEYS[selectedSource])); removed = true; }
     catch { /* Still remove host access when local credential removal fails. */ }
-    const cleaned = !previous || await removePermission(panelPermission(previous.origin));
+    const cleaned = !previous || await releaseUnusedPermission(panelPermission(previous.origin));
     if (!removed) return { ok: false, error: 'STORAGE_FAILED', ...state() };
     return { ok: true, ...state(), ...(cleaned ? {} : { warning: 'OLD_PERMISSION_REMAINS' }) };
   }
 
   async function submit(observation, uploadId) {
+    if (observation?.source !== source) return { ok: false, error: 'SOURCE_MISMATCH' };
     if (!initialized || !connection) return { ok: false, error: 'NOT_CONNECTED' };
     if (activeUpload) return { ok: false, error: 'UPLOAD_BUSY' };
     let body;
@@ -259,14 +305,14 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
       if (response.redirected || (response.url && response.url !== endpoint)) return { ok: false, error: 'INVALID_REPLY' };
       if (![200, 201].includes(response.status)) {
         if (response.status === 400) {
-          let mismatch = false;
+          let mismatch = null;
           try {
             const value = await readBoundedJson(response);
-            mismatch = exactKeys(value, ['error']) && value.error === 'SYNC_VIEW_MISMATCH';
+            if (exactKeys(value, ['error']) && ['SYNC_VIEW_MISMATCH', 'SYNC_SOURCE_MISMATCH'].includes(value.error)) mismatch = value.error;
           } catch { /* Arbitrary errors and bodies never become UI text. */ }
           if (version !== uploadGeneration || connectionVersion !== connectionGeneration) return { ok: false, error: 'CANCELLED' };
           if (timedOut) return { ok: false, error: 'UPLOAD_TIMEOUT' };
-          if (mismatch) return { ok: false, error: 'SYNC_VIEW_MISMATCH' };
+          if (mismatch) return { ok: false, error: mismatch };
         }
         const error = ({ 401: 'IMPORT_KEY_REJECTED', 403: 'IMPORT_KEY_REJECTED', 409: 'UPLOAD_CONFLICT',
           413: 'UPLOAD_TOO_LARGE', 400: 'UPLOAD_REJECTED', 422: 'UPLOAD_REJECTED', 429: 'TRY_LATER' })[response.status];
@@ -290,5 +336,5 @@ export function createPanelSyncClient({ api = globalThis.chrome, fetchImpl = glo
     }
   }
 
-  return { ready, state, pair, disconnect, submit, cancel };
+  return { ready, state, chooseSource, pair, disconnect, submit, cancel };
 }

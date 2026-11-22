@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import { captureActiveTab, sourceForUrl, validateReadResult } from "../capture.js";
+
+// Independently invented structures and financial fields, not copied from a
+// screenshot, export, page, person or account. These are adapter contract tests.
+const script = await readFile(new URL("../provider-reader.js", import.meta.url), "utf8");
+const origins = { kivra: "https://inbox.kivra.com", nordea: "https://netbank.nordea.se" };
+function table({ heading = "Fakturor", status = "Obetald", date = "2032-04-13",
+  dateLabel = "Förfallodatum", amount = "654,32", count = 1, extra = "" } = {}) {
+  return '<main><h1>' + heading + '</h1><table><thead><tr><th>Avsändare</th><th>'
+    + dateLabel + '</th><th>Belopp (SEK)</th><th>Status</th><th>OCR</th><th>Saldo</th></tr></thead><tbody>'
+    + Array.from({ length: count }, () => '<tr><td>Exempelgläntan AB</td><td>' + date
+      + '</td><td>' + amount + '</td><td>' + status + '</td><td>000801702</td><td>'
+      + extra + '</td></tr>').join("") + '</tbody></table></main>';
+}
+function detail(extra = "") {
+  return '<main><h1>Faktura</h1><dl><dt>Avsändare</dt><dd>Påhittad Fjällservice AB</dd>'
+    + '<dt>Förfallodag</dt><dd>17 april 2033</dd><dt>Belopp</dt><dd>1 087,63 SEK</dd>'
+    + '<dt>Referens</dt><dd>000407</dd><dt>Status</dt><dd>Hanterad</dd>' + extra + '</dl></main>';
+}
+function inspect(html, source = "kivra", setup = () => {}) {
+  const dom = new JSDOM("<!doctype html><html><body>" + html + "</body></html>",
+    { url: origins[source] || source, runScripts: "outside-only" });
+  try {
+    setup(dom.window);
+    const result = JSON.parse(JSON.stringify(dom.window.eval(script)));
+    if (result.ok) assert.equal(validateReadResult(result).ok, true);
+    return result;
+  } finally { dom.window.close(); }
+}
+test("Kivra labelled invoices preserve provenance, references and exact cents", () => {
+  const result = inspect(table());
+  assert.equal(result.ok, true);
+  assert.equal(result.observation.source, "kivra");
+  assert.equal(result.observation.evidence_scope, "kivra_invoices");
+  assert.equal(result.observation.view_type, "invoices");
+  assert.deepEqual(result.observation.records[0], { row_index: 1, counterparty: "Exempelgläntan AB",
+    amount_minor: "65432", currency: "SEK", displayed_date: "2032-04-13",
+    date_kind: "invoice_due_date", status_original: "Obetald", payment_state: "unknown",
+    source_record_id: null, reference: "000801702" });
+  assert.equal(result.observation.coverage.state, "partial");
+});
+test("invoice statuses from both providers never manufacture a bank payment", () => {
+  for (const source of ["kivra", "nordea"]) for (const status of ["Hanterad", "Obetald", "Betald", "Schemalagd", "Godkänd för betalning"]) {
+    const result = inspect(table({ heading: "Mottagna e-fakturor", status }), source);
+    assert.equal(result.ok, true);
+    assert.equal(result.observation.records[0].payment_state, "unknown");
+    assert.equal(result.observation.records[0].status_original, status);
+  }
+});
+test("Nordea upcoming requires an explicit labelled row status and payment date", () => {
+  for (const [status, state] of [["Godkänd för betalning", "scheduled"], ["Schemalagd", "scheduled"],
+    ["Avvisad", "failed"], ["Osignerad", "draft"], ["Makulerad", "cancelled"], ["Utförd", "booked"]]) {
+    const result = inspect(table({ heading: "Kommande uppdrag", dateLabel: "Betalningsdatum", status }), "nordea");
+    assert.equal(result.ok, true);
+    assert.equal(result.observation.evidence_scope, "nordea_payments");
+    assert.equal(result.observation.records[0].payment_state, state);
+  }
+  for (const status of ["Kommande", "Obetald", "Hanterad", "", "Inte godkänd", "Godkänd för betalning?"]) {
+    assert.equal(inspect(table({ heading: "Kommande uppdrag", dateLabel: "Betalningsdatum", status }), "nordea").ok, false);
+  }
+  assert.equal(inspect(table({ heading: "Kommande uppdrag", status: "Signerad" }), "nordea").ok, false);
+});
+test("Kivra explicit description-list invoice is read without document/PDF extraction", () => {
+  const result = inspect(detail());
+  assert.equal(result.ok, true);
+  assert.equal(result.observation.diagnostics.layout, "details");
+  assert.equal(result.observation.records[0].amount_minor, "108763");
+  assert.equal(result.observation.records[0].displayed_date, "2033-04-17");
+  assert.equal(result.observation.records[0].payment_state, "unknown");
+});
+test("alternate amounts, two invoices and editable or unlabelled detail data fail closed", () => {
+  assert.equal(inspect(detail("<dt>Att betala</dt><dd>200,00 SEK</dd>")).ok, false);
+  assert.equal(inspect(detail() + detail()).ok, false);
+  assert.equal(inspect(detail().replace("1 087,63 SEK", '<input value="1 087,63 SEK">')).ok, false);
+  assert.equal(inspect('<main><h1>Faktura</h1><div>Exempel 654,32 2032-04-13</div></main>').ok, false);
+});
+test("account/balance, document text, private attributes, hidden fields and form values are never returned", () => {
+  const result = inspect(table({ extra: "PRIVATE_BALANCE" }), "kivra", window => {
+    const document = window.document;
+    const last = document.querySelector("tbody td:last-child").firstChild;
+    Object.defineProperty(last, "nodeValue", { get() { throw new Error("Balance must not be read"); } });
+    document.querySelector("tbody td").setAttribute("data-id", "PRIVATE_PAGE_ID");
+    document.querySelector("tbody td").insertAdjacentHTML("beforeend", '<span hidden>PRIVATE_HIDDEN</span><input value="PRIVATE_FORM">');
+    document.body.insertAdjacentHTML("afterbegin", '<aside>PRIVATE_MAIL_BODY</aside><iframe srcdoc="PRIVATE_FRAME"></iframe>');
+  });
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/u);
+  assert.ok(result.observation.warnings.includes("IFRAMES_IGNORED"));
+});
+test("navigation headings, sibling headings, hidden invoice views and login pages cannot qualify a list", () => {
+  assert.equal(inspect(table().replace("<h1>Fakturor</h1>", "<nav><h1>Fakturor</h1></nav>")).ok, false);
+  assert.equal(inspect(table().replace("<h1>Fakturor</h1>", "<section><h1>Fakturor</h1></section>")).ok, false);
+  assert.equal(inspect(table().replace("<main>", "<main hidden>")).ok, false);
+  assert.equal(inspect("<h1>Logga in</h1>").ok, false);
+  assert.equal(inspect(table(), "https://accounts.kivra.com").ok, false);
+});
+test("open shadow roots and assigned slots work while closed roots are not traversed", () => {
+  const result = inspect('<example-invoices></example-invoices>', "kivra", window => {
+    window.document.querySelector("example-invoices").attachShadow({ mode: "open" }).innerHTML = table();
+  });
+  assert.equal(result.ok, true);
+  const slotted = inspect('<example-invoices>' + table() + '</example-invoices>', "kivra", window => {
+    window.document.querySelector("example-invoices").attachShadow({ mode: "open" }).innerHTML = "<slot></slot>";
+  });
+  assert.equal(slotted.ok, true);
+  const closed = inspect('<example-invoices></example-invoices>', "kivra", window => {
+    window.document.querySelector("example-invoices").attachShadow({ mode: "closed" }).innerHTML = table();
+  });
+  assert.equal(closed.ok, false);
+});
+test("uncertain dates, negative invoices, conflicting currency and malformed amounts are not costs", () => {
+  for (const date of ["13 april", "2031-02-29", "idag", "04/13/2032"]) assert.equal(inspect(table({ date })).ok, false);
+  for (const amount of ["−654,32", "0,00", "654,32 EUR", "654,321", "6 54,32"]) assert.equal(inspect(table({ amount })).ok, false);
+  for (const date of ["13/04/2032", "13.04.2032", "13 april 2032"]) assert.equal(inspect(table({ date })).ok, true);
+});
+test("same visible values in separate rows retain multiplicity and row limit", () => {
+  const result = inspect(table({ count: 2 }));
+  assert.equal(result.observation.records.length, 2);
+  assert.deepEqual(result.observation.records.map(row => row.row_index), [1, 2]);
+  const limited = inspect(table({ count: 201 }));
+  assert.equal(limited.ok, true);
+  assert.equal(limited.observation.records.length, 200);
+  assert.equal(limited.observation.diagnostics.truncated, true);
+});
+test("multiple financial lists fail even if first has reached row limit", () => {
+  assert.equal(inspect(table() + table()).ok, false);
+  assert.equal(inspect(table({ count: 201 }) + table()).ok, false);
+});
+test("repeated headers or account group dividers cannot combine Nordea accounts", () => {
+  const html = table({ heading: "Kommande uppdrag", dateLabel: "Betalningsdatum", status: "Signerad", count: 2 });
+  const header = '<tr><th>Avsändare</th><th>Betalningsdatum</th><th>Belopp (SEK)</th><th>Status</th><th>OCR</th><th>Saldo</th></tr>';
+  const repeated = html.replace("</td></tr><tr>", "</td></tr>" + header + "<tr>");
+  assert.equal(inspect(repeated, "nordea").error, "MULTIPLE_ACCOUNT_LISTS");
+  const grouped = html.replace("</td></tr><tr>", '</td></tr><tr><td colspan="6">Annat testkonto</td></tr><tr>');
+  assert.equal(inspect(grouped, "nordea").error, "MULTIPLE_ACCOUNT_LISTS");
+});
+test("field overflow cannot turn a prefix into valid invoice evidence", () => {
+  const result = inspect(table().replace("Exempelgläntan AB", "a".repeat(201)));
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "LIST_NOT_RECOGNIZED");
+  assert.equal(result.diagnostics.schema_version, "sundby-dom-counts-v1");
+  assert.doesNotMatch(JSON.stringify(result), /aaaa|Exempelgläntan/u);
+});
+test("exact origins select one isolated main-frame reader; origin changes cannot spoof source", async () => {
+  const result = inspect(table());
+  const calls = [];
+  const api = { tabs: { query: async () => [{ id: 9, url: origins.kivra + "/synthetic?private=never" }] },
+    scripting: { executeScript: async value => { calls.push(value); return [{ frameId: 0, result }]; } } };
+  assert.equal((await captureActiveTab(api)).ok, true);
+  assert.deepEqual(calls[0], { target: { tabId: 9, frameIds: [0] }, world: "ISOLATED", files: ["provider-reader.js"] });
+  assert.doesNotMatch(JSON.stringify(calls), /private|never/u);
+  api.tabs.query = async () => [{ id: 9, url: origins.nordea }];
+  assert.deepEqual(await captureActiveTab(api), { ok: false, error: "INVALID_RESULT" });
+  for (const url of ["https://inbox.kivra.com.evil.test", "http://inbox.kivra.com",
+    "https://inbox.kivra.com:444", "https://a:b@inbox.kivra.com", "https://accounts.kivra.com", "https://corporate.nordea.se"]) {
+    assert.equal(sourceForUrl(url), null);
+    assert.equal(inspect(table(), url).ok, false);
+  }
+});
+test("new provider contract rejects incorrect evidence, type, source and manufactured status", () => {
+  const result = inspect(table());
+  for (const change of [
+    value => { value.observation.source = "seb"; },
+    value => { value.observation.view_type = "payments"; },
+    value => { value.observation.evidence_scope = "nordea_invoices"; },
+    value => { value.observation.records[0].payment_state = "booked"; },
+    value => { value.observation.records[0].source_record_id = "made-up-bank-id"; },
+    value => { value.observation.records[0].status_original = { text: "Betald" }; },
+    value => { value.observation.records[0].displayed_date = null; },
+    value => { value.observation.diagnostics.url = "not-allowed"; },
+  ]) {
+    const changed = structuredClone(result); change(changed);
+    assert.equal(validateReadResult(changed).ok, false);
+  }
+});

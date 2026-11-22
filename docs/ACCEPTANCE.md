@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-22. **Acceptansspecifikation för design v0.13, panel 0.8.0 och Edge 0.5.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Fakturaimporten har därefter bekräftats; kommande utbetalningar har ett nytt avgränsat fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
+2026-11-22. **Acceptansspecifikation för design v0.14, panel 0.9.0 och Edge 0.6.0.** Alla belopp och identiteter nedan är syntetiska. Användaren har nu även bekräftat SEB:s kommande uppdrag, omläsning utan dubbletter och ny avläsning efter ytterligare godkännanden. Den SEB-kedjan och paneluppdateringen är avslutade prov. Nästa lokala prov gäller Kivra och Nordea; faktisk kodprovstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -130,7 +130,7 @@ Uppgradera en syntetisk databas med faktiska tidigare tabeller, användbara nyck
 
 Förväntat: migration `0004_automatic_sync` bevarar befintliga uppgifter och nycklar. Samtidig igenkänning skapar inga extra poster. Vid fel rullas ekonomiposter, matchningsminne och kvitto tillbaka tillsammans. Inga verkliga anslutningar används. Fallen ska köras mot SQLite och isolerad PostgreSQL; ingen reservdatabas får skapas.
 
-Dessa syntetiska prov verifierar kod och kontrakt. Fakturaimporten och läs-/HTTPS-provet är bekräftade av användaren. Det nya lokala provet gäller just kommande utbetalningar i 0.7.0/0.4.0 enligt följande fall. Historik och Nordea har egna kvarvarande observationsbehov.
+Dessa syntetiska prov verifierar kod och kontrakt. Fakturaimporten och läs-/HTTPS-provet är bekräftade av användaren. Även kommande utbetalningar och omläsning utan dubbletter är nu bekräftade. Följande fall dokumenterar den avslutade SEB-etappen; nästa lokala prov gäller Kivra och Nordea i 0.9.0/0.6.0.
 
 ## 21. Kommande inrikes utbetalningar och befintliga fakturor
 
@@ -191,4 +191,14 @@ Använd helt syntetiska uppgifter för att prova en installation med privat data
 
 Den nuvarande ignorefilen ska dessutom avvisa syntetiska filnamn för miljöfiler, databas och sidofiler, verkliga exportkataloger, loggar och browserdiagnostik, samtidigt som dokumentation, `.env.example`, schemas och helt syntetiska JSON-fixtures kan versionshanteras. Ignorekontrollen bevisar inte att godtyckliga filer eller Git-historik är fria från privat innehåll.
 
-Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: korrekt belopp, datum, identitet, status och listtäckning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett syntetiskt test räknas inte som verifierat bankstöd eller visuellt mobilprov. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov återöppnas inte. Även panelkopplingen och efterföljande fakturaimport är bekräftade. Det nya lokala provet i 0.7.0/0.4.0 gäller kommande inrikes utbetalningar enligt fall 21. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+Bildimporten för SEB och Nordea är implementerad enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md). De ursprungliga bankkriterierna kvarstår: korrekt belopp, datum, identitet, status och listtäckning jämförs lokalt med originalet i vardera banken. Inga verkliga bilder hör hemma i repot. Ett syntetiskt test räknas inte som verifierat bankstöd eller visuellt mobilprov. Användarens godkända panelprov, SEB-bildavläsning och Edge-läsprov återöppnas inte. Även panelkopplingen och efterföljande fakturaimport är bekräftade. Kommande inrikes utbetalningar och omläsning utan dubbletter enligt fall 21 är därefter också bekräftade. Nästa lokala prov gäller Kivra och Nordea i 0.9.0/0.6.0. Acceptansstatus hålls i [designens projektstatus](DESIGN.md#2-leveranskontrakt-och-projektstatus).
+
+## Flera tjänster i samma tillägg, 0.9.0/0.6.0
+
+- **Tjänst och nyckel:** bevara befintlig SEB-lagring, spara Nordea/Kivra parallellt och välj rätt koppling efter läsning. Källa och nyckel måste matcha före överföring/import. Byt tjänst under ett väntande svar; gammalt resultat/nyckel får inte återställas. En annan källas sparade panelbehörighet får inte rensas.
+- **Läsbevis:** syntetiska tabeller och explicita Kivra-beskrivningsfält ger endast godkända fält. Öppna rötter/slotar fungerar; dolda fält, konto/saldo, dokumenttext, formulär och ramar läses inte. Flera kontolistor, upprepade rubriker och grupperande betalningsrader får inte bli en kontoavläsning. Även efter radgränsen ska en andra lista upptäckas.
+- **Status:** Hanterad/Obetald/Betald i nya fakturavyn bevaras som originaltext utan bankbetalning. Nordea Kommande uppdrag ensam räcker inte; uttrycklig radstatus och betalningsdatum krävs. Legacy-SEB behåller sin bekräftade tolkning.
+- **Ingen dubbelkostnad:** Kivra-faktura följd av entydig SEB-/Nordea-betalning ger en kostnad. Möjliga kopior går till granskning. Bankbetalning först och Kivra-faktura senare kan kopplas i granskningen med oförändrad banktid/status/evidens. Två fakturakällor kan bekräftas som samma identitet. Omläsning och nyckelbyte bevarar dessa beslut. Flera faktiska betalningar med samma råa bank-ID från olika banker får inte kringgå dubbelbetalningskontrollen.
+- **Databas och aktualitet:** migration0006 bevarar gamla SEB-nycklar, väntande utkast, kvittorelationer och matchningar. Båda databasmotorerna ska klara samma fall. Revisionskonflikt eller fel mitt i omvänd länkning rullar tillbaka hela ändringen. Den verkliga JS-läsaren/serializern ska passera HTTP och prognos med syntetisk Kivra-faktura och Nordea-betalning.
+
+Första riktiga Kivra-/Nordea-läsningen återstår hos användaren. Dessa DOM-former är uttryckliga adapterkontrakt, inte hämtade bankfixturer och inte bevis för tjänsternas aktuella interna HTML.

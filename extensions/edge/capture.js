@@ -8,6 +8,11 @@ const ERRORS = new Set([
 const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
 const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"]);
 const LAYOUTS = new Set(["table", "roles", "action_rows", "mixed"]);
+const PROVIDER_SCOPES = new Map([
+  ["nordea_invoices", ["nordea", "invoices"]],
+  ["nordea_payments", ["nordea", "payments"]],
+  ["kivra_invoices", ["kivra", "invoices"]],
+]);
 const MAX_AMOUNT = 9223372036854775807n;
 const FAILURE_COUNT_FIELDS = ["tables", "rows", "cells", "action_controls", "open_shadow_roots", "iframes"];
 // Match only whole semantic status labels. A familiar word inside arbitrary
@@ -48,9 +53,9 @@ function validAmount(value) {
     && /^(?:0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= MAX_AMOUNT);
 }
 
-function validDiagnostics(value) {
+function validDiagnostics(value, provider = false) {
   return keysAre(value, ["layout", "recognized_rows", "rejected_rows", "has_iframes", "truncated"])
-    && LAYOUTS.has(value.layout)
+    && (LAYOUTS.has(value.layout) || (provider && value.layout === "details"))
     && Number.isInteger(value.recognized_rows) && value.recognized_rows >= 0
     && value.recognized_rows <= 200
     && Number.isInteger(value.rejected_rows) && value.rejected_rows >= 0
@@ -90,14 +95,20 @@ export function validateReadResult(result) {
   if (!keysAre(result, ["ok", "observation"]) || result.ok !== true) return invalid;
   const value = result.observation;
   const upcoming = value?.schema_version === "sundby-seb-read-v3";
+  const provider = value?.schema_version === "sundby-provider-read-v1";
   if (!keysAre(value, ["schema_version", "source", "parser_version", "observed_at",
-    "view_type", "coverage", "records", "warnings", "diagnostics", ...(upcoming ? ["evidence_scope"] : [])])) return invalid;
+    "view_type", "coverage", "records", "warnings", "diagnostics", ...(upcoming || provider ? ["evidence_scope"] : [])])) return invalid;
   const legacy = value.schema_version === "sundby-seb-read-v1";
-  if ((!legacy && !upcoming && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
+  if (provider) {
+    const expected = PROVIDER_SCOPES.get(value.evidence_scope);
+    if (!expected || value.source !== expected[0] || value.view_type !== expected[1]
+      || value.parser_version !== "provider-dom-probe-v1"
+      || (value.diagnostics?.layout === "details" && value.source !== "kivra")) return invalid;
+  } else if ((!legacy && !upcoming && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
     || value.parser_version !== (legacy ? "seb-dom-probe-v1" : upcoming ? "seb-dom-probe-v3" : "seb-dom-probe-v2")
     || value.view_type !== (upcoming ? "payments" : "unclassified")
-    || (upcoming && value.evidence_scope !== "seb_upcoming_domestic")
-    || typeof value.observed_at !== "string"
+    || (upcoming && value.evidence_scope !== "seb_upcoming_domestic")) return invalid;
+  if (typeof value.observed_at !== "string"
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.observed_at)
     || !Number.isFinite(Date.parse(value.observed_at))
     || new Date(value.observed_at).toISOString() !== value.observed_at) return invalid;
@@ -105,7 +116,7 @@ export function validateReadResult(result) {
   if (!keysAre(value.coverage, ["state", "rows_observed", "displayed_total", "pagination_state"])
     || value.coverage.state !== "partial" || value.coverage.rows_observed !== value.records.length
     || value.coverage.displayed_total !== null || value.coverage.pagination_state !== "unknown") return invalid;
-  if (!validDiagnostics(value.diagnostics)
+  if (!validDiagnostics(value.diagnostics, provider)
     || value.diagnostics.recognized_rows !== value.records.length) return invalid;
   if (!Array.isArray(value.warnings) || value.warnings.length > 30
     || !value.warnings.every((warning) => typeof warning === "string"
@@ -114,13 +125,19 @@ export function validateReadResult(result) {
     const fields = ["row_index", "counterparty", "amount_minor", "currency", "displayed_date",
       "date_kind", "status_original", "payment_state", "source_record_id"];
     if (!legacy) fields.push("reference");
+    const providerPayment = provider && value.view_type === "payments";
+    const providerStatus = typeof row?.status_original === "string" ? row.status_original : "";
+    const providerState = providerPayment
+      ? (providerStatus.replace(/\s+/gu, " ").trim().toLowerCase() === "schemalagd"
+        ? "scheduled" : stateFromStatus(providerStatus))
+      : "unknown";
     if (!keysAre(row, fields)
       || row.row_index !== index + 1 || !textOrNull(row.counterparty, 200)
       || !validAmount(row.amount_minor) || (row.currency !== null && !CURRENCIES.has(row.currency))
       || !validDate(row.displayed_date) || !DATE_KINDS.has(row.date_kind)
       || (row.displayed_date === null && row.date_kind !== "unknown")
       || !textOrNull(row.status_original, 300)
-      || row.payment_state !== (legacy ? "unknown" : upcoming ? "scheduled" : stateFromStatus(row.status_original))
+      || row.payment_state !== (provider ? providerState : legacy ? "unknown" : upcoming ? "scheduled" : stateFromStatus(row.status_original))
       || (!legacy && !textOrNull(row.reference, 160))
       || row.source_record_id !== null) return invalid;
     // Upcoming payments derive their scheduled state from the explicitly
@@ -128,21 +145,29 @@ export function validateReadResult(result) {
     if (upcoming && (row.counterparty === null || row.amount_minor === null || row.amount_minor === "0"
       || row.displayed_date === null || row.date_kind !== "bank_payment_date"
       || row.status_original !== null)) return invalid;
+    if (provider && (row.counterparty === null || row.amount_minor === null || row.amount_minor === "0"
+      || row.displayed_date === null || row.date_kind === "unknown"
+      || (providerPayment && (providerState === "unknown" || row.status_original === null
+        || row.date_kind !== "bank_payment_date")))) return invalid;
   }
   return result;
 }
 
-function checkPage(rawUrl) {
+export function sourceForUrl(rawUrl) {
   try {
     const url = new URL(rawUrl);
-    if (url.origin !== "https://apps.seb.se" || url.username || url.password) return "UNSUPPORTED_PAGE";
-    return null;
+    if (url.username || url.password) return null;
+    return ({
+      "https://apps.seb.se": "seb",
+      "https://netbank.nordea.se": "nordea",
+      "https://inbox.kivra.com": "kivra",
+    })[url.origin] || null;
   } catch {
-    return "UNSUPPORTED_PAGE";
+    return null;
   }
 }
 
-export async function captureActiveSebTab(api = globalThis.chrome) {
+export async function captureActiveTab(api = globalThis.chrome) {
   if (!api?.tabs?.query || !api?.scripting?.executeScript) return { ok: false, error: "READ_FAILED" };
   try {
     const tabs = await api.tabs.query({ active: true, currentWindow: true });
@@ -150,13 +175,13 @@ export async function captureActiveSebTab(api = globalThis.chrome) {
       return { ok: false, error: "NO_ACTIVE_TAB" };
     }
     const tab = tabs[0];
-    const error = checkPage(tab.url);
-    if (error) return { ok: false, error };
+    const source = sourceForUrl(tab.url);
+    if (!source) return { ok: false, error: "UNSUPPORTED_PAGE" };
     if (tab.pendingUrl) return { ok: false, error: "READ_FAILED" };
     const results = await api.scripting.executeScript({
       target: { tabId: tab.id, frameIds: [0] },
       world: "ISOLATED",
-      files: ["reader.js"],
+      files: [source === "seb" ? "reader.js" : "provider-reader.js"],
     });
     // The reader repeats the origin check in the destination document. The
     // legacy parser stays on its exact route; other routes require the strict
@@ -165,7 +190,8 @@ export async function captureActiveSebTab(api = globalThis.chrome) {
       return { ok: false, error: "INVALID_RESULT" };
     }
     const result = validateReadResult(results[0].result);
-    if (result.ok && result.observation.schema_version !== "sundby-seb-read-v3"
+    if (result.ok && result.observation.source !== source) return { ok: false, error: "INVALID_RESULT" };
+    if (result.ok && source === "seb" && result.observation.schema_version !== "sundby-seb-read-v3"
       && !/^\/cps\/payments\/payment-initiation\/?$/u.test(new URL(tab.url).pathname)) {
       return { ok: false, error: "INVALID_RESULT" };
     }
@@ -174,3 +200,6 @@ export async function captureActiveSebTab(api = globalThis.chrome) {
     return { ok: false, error: "READ_FAILED" };
   }
 }
+
+// Existing clients/tests keep their entry point; dispatch is still origin-bound.
+export const captureActiveSebTab = captureActiveTab;

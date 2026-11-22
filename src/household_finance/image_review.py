@@ -22,8 +22,9 @@ from .import_schema import (
     MAX_IMPORT_BYTES, ImportError, Timestamp, _check_json_strings, _unique_object,
     canonical_json,
 )
-from .import_service import commit_import, preview_import
+from .import_service import commit_import, preview_import, record_identity
 from .models import Account
+from .sync_relations import mailbox_alias_ids, mailbox_counterpart
 
 
 PARSER_VERSION = "image-review-v1"
@@ -40,6 +41,7 @@ class ReviewProfile:
     coverage_reason: str
     warning: str
     max_records: int = 50
+    allow_mailbox_links: bool = False
 
 
 IMAGE_PROFILE = ReviewProfile(
@@ -181,19 +183,38 @@ def candidates(database, job, record_type):
         return _candidates_in_session(session, job, record_type)
 
 
-def _candidates_in_session(session, job, record_type, *, maximum=100):
+def _mailbox_counterpart(row, job, record_type, alias_ids=()):
+    return mailbox_counterpart(row, account_id=job["account_id"], source=job["bank"],
+                               source_user_alias=job["source_user_alias"], record_type=record_type,
+                               alias_ids=alias_ids)
+
+
+def _reverse_payment_candidate(row, job):
+    return bool(row is not None and row.data.get("source_user_alias") == job["source_user_alias"]
+                and row.data.get("data_classification") == "private"
+                and row.data.get("direction") == "out"
+                and (_belongs(row, job, "payment") or _mailbox_counterpart(row, job, "payment")))
+
+
+def _candidates_in_session(session, job, record_type, *, maximum=100, allow_mailbox_links=False):
     """Select the same scoped candidates for screenshot and extension reviews."""
     if record_type not in _TYPE_FIELDS:
         raise ImportError("IMAGE_VIEW_UNSUPPORTED")
     result = []
     if session.get(Account, job["account_id"]) is None:
         raise ImportError("ACCOUNT_NOT_FOUND")
+    mailbox_ids = mailbox_alias_ids(session, job["account_id"]) if allow_mailbox_links else set()
     rows = session.scalars(select(CurrentRecord).where(
         CurrentRecord.account_id == job["account_id"],
         CurrentRecord.record_type == record_type,
     ).order_by(CurrentRecord.observed_at.desc(), CurrentRecord.record_id))
     for row in rows:
-        if not _belongs(row, job, record_type):
+        allowed = _belongs(row, job, record_type)
+        if allow_mailbox_links:
+            allowed = allowed or _mailbox_counterpart(row, job, record_type, mailbox_ids)
+            if job["view_type"] == "invoices" and record_type == "payment":
+                allowed = _reverse_payment_candidate(row, job)
+        if not allowed:
             continue
         item = {key: deepcopy(value) for key, value in row.data.items() if key in _CANDIDATE_FIELDS}
         item["id"] = row.record_id
@@ -256,7 +277,8 @@ def preview_image_review(database, job, payload, actor):
     return preview_import(database, batch, job["account_id"], actor, confirm_account_mapping=True)
 
 
-def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profile):
+def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profile,
+                          identity_aliases=None, reverse_links=None):
     """Shared explicit identities, links and corrected fields for bank-UI evidence."""
     reviewed = _review(payload, max_records=profile.max_records)
     if reviewed.observed_at > captured_at:
@@ -266,9 +288,10 @@ def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profi
         raise ImportError("IMAGE_SOURCE_ACCOUNT_REQUIRED")
     if len({line.client_id for line in reviewed.records}) != len(reviewed.records):
         raise ImportError("IMAGE_DUPLICATE_RECORD")
-    records, used_ids = [], set()
+    records, used_ids, aliased_targets = [], set(), set()
     if session.get(Account, job["account_id"]) is None:
         raise ImportError("ACCOUNT_NOT_FOUND")
+    mailbox_ids = mailbox_alias_ids(session, job["account_id"]) if profile.allow_mailbox_links else set()
     for line in reviewed.records:
         value = deepcopy(line.record)
         if value.get("record_type") != kind:
@@ -278,10 +301,32 @@ def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profi
         if "currency" not in value:
             raise ImportError("IMAGE_REVIEW_INVALID")
         value["amount_minor"] = _amount(value.get("amount_minor"))
+        if profile.allow_mailbox_links and kind == "invoice" and job["bank"] in {"kivra", "nordea"}:
+            if value.get("payment_state", "unknown") != "unknown":
+                raise ImportError("IMAGE_STATUS_EVIDENCE")
+        if kind == "invoice" and line.linked_payment_id is not None:
+            if not profile.allow_mailbox_links or reverse_links is None:
+                raise ImportError("IMAGE_LINK_INVALID")
+            payment = session.get(CurrentRecord, line.linked_payment_id)
+            if (not _reverse_payment_candidate(payment, job) or payment.conflicted
+                    or value["amount_minor"] is None or value["amount_minor"] <= 0
+                    or payment.data.get("amount_minor") != value["amount_minor"]
+                    or payment.data.get("currency") != value["currency"]):
+                raise ImportError("IMAGE_LINK_INVALID")
+            reverse_links[line.client_id] = payment.record_id
+        identity_alias = False
         if line.decision == "existing":
             previous = session.get(CurrentRecord, line.existing_record_id) if line.existing_record_id else None
             if not _belongs(previous, job, kind):
-                raise ImportError("IMAGE_MATCH_INVALID")
+                if (not profile.allow_mailbox_links or kind != "invoice" or identity_aliases is None
+                        or not _mailbox_counterpart(previous, job, kind, mailbox_ids) or previous.conflicted
+                        or previous.data.get("amount_minor") != value["amount_minor"]
+                        or previous.data.get("currency") != value["currency"]
+                        or previous.record_id in aliased_targets):
+                    raise ImportError("IMAGE_MATCH_INVALID")
+                identity_aliases[line.client_id] = previous.record_id
+                aliased_targets.add(previous.record_id)
+                identity_alias = True
             source_id = previous.data["source_record_id"]
         else:
             if line.existing_record_id is not None:
@@ -291,7 +336,7 @@ def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profi
             raise ImportError("IMAGE_DUPLICATE_RECORD")
         used_ids.add(source_id)
         value.update(source_record_id=source_id, observed_at=reviewed.observed_at.isoformat(),
-                     evidence_kind="bank_ui")
+                     evidence_kind="issuer_document" if job["bank"] == "kivra" else "bank_ui")
         if source_id.startswith(profile.local_id_prefix):
             value["assumptions"] = [profile.assumption]
         if kind == "invoice":
@@ -307,18 +352,37 @@ def _build_reviewed_batch(session, job, payload, *, batch_id, captured_at, profi
         ):
             if target_id is None:
                 continue
+            if target_kind == "payment" and kind == "invoice" and profile.allow_mailbox_links:
+                # The extension commits the reverse relationship atomically
+                # after the invoice exists, without refreshing bank evidence.
+                continue
             if not allowed:
                 raise ImportError("IMAGE_LINK_INVALID")
             target = session.get(CurrentRecord, target_id)
-            if not _belongs(target, job, target_kind, invoice_owner=False):
+            same_source = _belongs(target, job, target_kind, invoice_owner=False)
+            foreign_invoice = (profile.allow_mailbox_links and target_kind == "invoice"
+                               and _mailbox_counterpart(target, job, target_kind, mailbox_ids))
+            if not (same_source or foreign_invoice):
                 raise ImportError("IMAGE_LINK_INVALID")
+            if foreign_invoice:
+                if (target.conflicted or value["amount_minor"] is None or value["amount_minor"] <= 0
+                        or value["amount_minor"] != target.data.get("amount_minor")
+                        or value["currency"] != target.data.get("currency")):
+                    raise ImportError("IMAGE_LINK_INVALID")
+                current_id = record_identity(job["bank"], job["source_user_alias"], job["account_id"], kind, source_id)
+                if any(item.record_id != current_id and item.data.get("linked_invoice_id") == target.record_id
+                       and item.data.get("payment_state") not in {"cancelled", "failed"}
+                       for item in session.scalars(select(CurrentRecord).where(
+                           CurrentRecord.account_id == job["account_id"], CurrentRecord.record_type == "payment"))):
+                    raise ImportError("IMAGE_LINK_INVALID")
             value["linked_" + target_kind] = {
                 "source_record_id": target.data["source_record_id"],
                 "source": target.data["source"],
                 "source_user_alias": target.data["source_user_alias"],
             }
             value["match_state"] = "linked"
-        records.append(value)
+        if not identity_alias:
+            records.append(value)
     batch = {
         "schema_version": "1", "batch_id": batch_id, "source": job["bank"],
         "source_user_alias": job["source_user_alias"], "captured_at": captured_at.isoformat(),

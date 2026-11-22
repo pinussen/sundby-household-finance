@@ -22,7 +22,8 @@ class SyncState(Base):
 class UploadCapability(Base):
     __tablename__ = "upload_capabilities"
     __table_args__ = (
-        CheckConstraint("source = 'seb'", name="source"),
+        CheckConstraint("source IN ('seb', 'nordea', 'kivra')", name="source"),
+        CheckConstraint("source <> 'kivra' OR view_type = 'invoices'", name="source_view"),
         CheckConstraint("view_type IN ('invoices', 'payments', 'both')", name="view_type"),
         CheckConstraint("view_type = 'invoices' OR source_account_alias IS NOT NULL", name="payment_scope"),
         CheckConstraint("window_uploads >= 0", name="window_uploads"),
@@ -87,4 +88,5 @@ class SyncMatch(Base):
     occurrence: Mapped[int] = mapped_column(Integer, primary_key=True)
     record_id: Mapped[str] = mapped_column(ForeignKey("current_records.record_id", ondelete="RESTRICT"), nullable=False, index=True)
     identity: Mapped[dict] = mapped_column(JSON, nullable=False)
+    observation_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

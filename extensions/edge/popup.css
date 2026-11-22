@@ -462,7 +462,8 @@ tbody tr + tr td {
   font-weight: 600;
 }
 
-.connection-details input {
+.connection-details input,
+.connection-details select {
   width: 100%;
   min-height: 39px;
   padding: 9px 10px;
@@ -473,7 +474,8 @@ tbody tr + tr td {
   font-size: 13px;
 }
 
-.connection-details input:disabled {
+.connection-details input:disabled,
+.connection-details select:disabled {
   background: #f2f5f3;
 }
 

@@ -134,7 +134,7 @@
       <section id="tab-connections" class="tab-panel" role="tabpanel" aria-labelledby="tab-connections-button" tabindex="0" hidden>
         <section id="sync-connection-panel" class="panel">
           <div class="section-heading"><div><span class="eyebrow">WEBBLÄSARTILLÄGGET</span><h2>Dina kopplingar</h2></div><button id="sync-reload-keys" type="button" class="quiet">Uppdatera listan</button></div>
-          <p>En SEB-koppling kan läsa både e-fakturor och kommande betalningar. Här kan du se när dina nycklar används, visa dem igen och ersätta eller återkalla dem.</p>
+          <p>Spara en koppling för varje källa i samma tillägg. SEB och Nordea omfattar fakturor och kommande betalningar; Kivra omfattar fakturor. Här kan du visa nycklarna igen, ersätta och återkalla dem.</p>
           <p id="sync-keys-summary" class="small muted"></p>
           <ul id="sync-capabilities" class="sync-list"></ul>
           <div id="sync-new-key" class="notice" hidden>
@@ -145,15 +145,16 @@
             <div class="sync-actions"><button id="sync-copy-address" type="button" class="quiet">Kopiera adressen</button><button id="sync-copy-key" type="button" class="quiet">Kopiera nyckeln</button><button id="sync-hide-key" type="button" class="quiet">Dölj nyckeln</button></div>
           </div>
           <details id="sync-connection"><summary id="sync-key-form-title">Skapa en koppling</summary>
-            <p class="small">Nyckeln gäller vald räkningsplan, person och konto i 90 dagar. Både fakturor och kommande betalningar ingår. Om banklistan saknar valuta används räkningsplanens valuta.</p>
+            <p class="small">Nyckeln gäller vald räkningsplan, källa och person i 90 dagar. Bankkopplingar har även ett konto för kommande betalningar. Om listan saknar valuta används räkningsplanens valuta.</p>
             <p id="sync-replacement-context" class="notice" hidden>Den gamla nyckeln slutar fungera när ersättningen skapas. Spara sedan den nya nyckeln i tillägget. Räkningsplanen och personen behålls.</p>
             <form id="sync-key-form">
               <fieldset id="sync-key-fields" class="plain-fieldset">
                 <input id="sync-view" type="hidden" value="both">
                 <div class="image-form-grid">
+                  <label>Källa<select id="sync-source"><option value="seb">SEB</option><option value="nordea">Nordea</option><option value="kivra">Kivra</option></select></label>
                   <label>Namn på kopplingen<input id="sync-name" required maxlength="80" autocomplete="off" value="SEB i Edge" placeholder="Till exempel Hemdatorns Edge"></label>
-                  <label>Vems bankvy ska läsas?<input id="sync-owner" required maxlength="160" autocomplete="off" placeholder="Ett eget namn för personen"></label>
-                  <label>Bankkontots lokala namn<input id="sync-source-account" required maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small>Ett eget namn för kontot där kommande betalningar dras.</small></label>
+                  <label>Vems fakturor och betalningar ska läsas?<input id="sync-owner" required maxlength="160" autocomplete="off" placeholder="Samma namn i personens olika kopplingar"></label>
+                  <label id="sync-source-account-field">Bankkontots lokala namn<input id="sync-source-account" required maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small>Ett eget namn för kontot där kommande betalningar dras.</small></label>
                 </div>
                 <div class="sync-actions"><button id="sync-create-key" type="submit">Skapa kopplingsnyckel</button><button id="sync-cancel-replacement" type="button" class="quiet" hidden>Avbryt ersättning</button></div>
               </fieldset>

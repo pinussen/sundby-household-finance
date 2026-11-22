@@ -95,7 +95,7 @@ async function harness(t, { loggedIn = true, hash = '', overrides = new Map() } 
       issued += 1;
       const replacement = { ...clone(key), ...clone(call.body),
         id: `30000000-0000-4000-8000-${String(issued).padStart(12, '0')}`,
-        view_type: 'both', recoverable: true, revoked_at: null, replaced_by_id: null };
+        view_type: key.source === 'kivra' ? 'invoices' : 'both', recoverable: true, revoked_at: null, replaced_by_id: null };
       key.revoked_at = new Date().toISOString(); key.replaced_by_id = replacement.id;
       capabilities.push(replacement);
       return { capability: clone(replacement), token: TOKEN };
@@ -301,8 +301,8 @@ test('one named connection covers both views and can be explicitly revealed and 
     method: 'POST', url: `${BASE}/capabilities/${h.capabilities[0].id}/reveal`, body: {},
   });
   assert.equal(h.$('sync-key-value').value, TOKEN);
-  assert.equal(h.$('sync-key-title').textContent, 'Invented home browser');
-  assert.match(h.$('sync-capabilities').textContent, /E-fakturor och kommande betalningar/);
+  assert.equal(h.$('sync-key-title').textContent, 'SEB · Invented home browser');
+  assert.match(h.$('sync-capabilities').textContent, /Fakturor och kommande betalningar/);
   assert.equal(h.$('sync-capabilities').textContent.includes(TOKEN), false);
 });
 
@@ -503,4 +503,87 @@ test('empty review queue reports that automatic imports are already in the overv
   assert.match(h.$('sync-drafts').textContent, /Inga rader behöver granskas/);
   assert.match(h.$('sync-drafts').textContent, /Automatiskt importerade poster visas i översikten/);
   assert.equal(h.$('sync-drafts').querySelectorAll('button').length, 0);
+});
+
+test('Nordea and Kivra creation retain their source and expose only the applicable account fields', async t => {
+  const h = await harness(t);
+  h.window.financeTabs.show('connections');
+  h.change('sync-source', 'nordea');
+  assert.equal(h.$('sync-name').value, 'Nordea i Edge');
+  assert.equal(h.$('sync-source-account').required, true);
+  await h.issue();
+  const nordea = h.calls.find(call => call.method === 'POST' && call.url === `${BASE}/capabilities`);
+  assert.equal(nordea.body.source, 'nordea');
+  assert.equal(nordea.body.view_type, 'both');
+  assert.equal(nordea.body.source_account_alias, 'Invented payment account');
+  assert.match(h.$('sync-key-title').textContent, /^Nordea/);
+  h.change('sync-source', 'kivra');
+  assert.equal(h.$('sync-new-key').hidden, true);
+  assert.equal(h.$('sync-key-value').value, '');
+  assert.equal(h.$('sync-name').value, 'Kivra i Edge');
+  assert.equal(h.$('sync-source-account-field').hidden, true);
+  assert.equal(h.$('sync-source-account').disabled, true);
+  assert.equal(h.$('sync-source-account').required, false);
+  h.submit('sync-key-form'); await settle();
+  const created = h.calls.filter(call => call.method === 'POST' && call.url === `${BASE}/capabilities`).at(-1);
+  assert.deepEqual(created.body, { name: 'Kivra i Edge', source_account_alias: null, account_id: PLAN_A,
+    source: 'kivra', source_user_alias: 'member-a', view_type: 'invoices', invoice_source_account_alias: null });
+  assert.match(h.$('sync-key-title').textContent, /^Kivra/);
+  assert.match(h.$('sync-capabilities').textContent, /Kivra.*Fakturor/);
+  assert.equal(h.capabilities[0].source, 'nordea', 'creating Kivra does not broaden the Nordea key');
+});
+
+test('replacing Kivra keeps source locked and never requests a payment account', async t => {
+  const h = await harness(t);
+  h.change('sync-source', 'kivra'); await h.issue();
+  const old = h.capabilities[0];
+  h.button('sync-capabilities', 'Ersätt').click(); await settle();
+  assert.equal(h.$('sync-source').value, 'kivra');
+  assert.equal(h.$('sync-source').disabled, true);
+  assert.equal(h.$('sync-source-account').required, false);
+  h.change('sync-source', 'seb');
+  assert.equal(h.$('sync-source').value, 'kivra', 'even a synthetic change cannot alter replacement source');
+  h.submit('sync-key-form'); await settle();
+  const replacement = h.calls.find(call => call.url.endsWith('/replace'));
+  assert.deepEqual(replacement.body, { name: 'Kivra i Edge', source_account_alias: null });
+  assert.equal(h.capabilities[1].source, 'kivra');
+  assert.equal(h.capabilities[1].view_type, 'invoices');
+  assert.ok(old.revoked_at);
+});
+
+test('invoice review can explicitly link a payment and shows each candidate source', async t => {
+  const h = await harness(t);
+  h.drafts[0].bank = 'kivra';
+  const paymentId = 'synthetic-bank-payment';
+  h.overrides.set(`GET ${path(DRAFT_A)}/candidates?record_type=payment`, async () => ({ records: [{
+    id: paymentId, record_type: 'payment', source: 'seb', counterparty: 'Påhittade Provfjärden AB',
+    amount_minor: '123450', currency: 'SEK', bank_payment_date: '2030-11-28', payment_state: 'scheduled',
+  }] }));
+  await h.prepare();
+  assert.match(h.$('sync-context').textContent, /^Kivra/);
+  assert.equal(h.field(0, 'payment_state').disabled, true);
+  assert.equal(h.field(0, 'payment_state').value, 'unknown');
+  const selected = h.field(0, 'linked_payment_id');
+  assert.match(selected.options[1].textContent, /^SEB · Påhittade/);
+  assert.equal(selected.value, '');
+  h.change(selected, paymentId);
+  h.change('sync-review-confirmed', true);
+  h.submit('sync-review-form'); await settle();
+  const preview = h.calls.find(call => call.url === path(DRAFT_A) + '/preview');
+  assert.equal(preview.body.records[0].linked_payment_id, paymentId);
+  assert.equal(preview.body.records[0].linked_invoice_id, null);
+  assert.equal(preview.body.records[1].linked_payment_id, null);
+});
+
+test('an alias-only review explains reused invoice and payment-link counts', async t => {
+  const h = await harness(t);
+  h.overrides.set(`POST ${path(DRAFT_A)}/preview`, async () => ({
+    preview_id: '40000000-0000-4000-8000-000000000019',
+    counts: { records: 0, new: 0, updated: 0, older: 0 }, warnings: [], records: [],
+    reused_identities: 1, linked_payments: 1,
+  }));
+  await h.prepare();
+  h.submit('sync-review-form'); await settle();
+  assert.match(h.$('sync-preview-summary').textContent, /1 tidigare faktura återanvänds utan en ny kostnad/);
+  assert.match(h.$('sync-preview-summary').textContent, /1 koppling till tidigare betalningar sparas/);
 });

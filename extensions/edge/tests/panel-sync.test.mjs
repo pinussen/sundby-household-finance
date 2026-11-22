@@ -97,7 +97,7 @@ test('panel address is an explicit HTTPS origin and never a bank endpoint or arb
     'https://panel.example.test/#', 'https://panel.example.test/?token=synthetic',
     'https://user:synthetic@panel.example.test', 'https://@panel.example.test',
     'https://panel.example.test\\other', 'https://panel.\nexample.test', 'https://*.example.test',
-    'https://apps.seb.se', 'https://SEB.SE.', 'https://private.nordea.se', 'https://bankid.com']) {
+    'https://apps.seb.se', 'https://SEB.SE.', 'https://private.nordea.se', 'https://inbox.kivra.com', 'https://accounts.kivra.com', 'https://kivra.se', 'https://bankid.com']) {
     assert.throws(() => normalizePanelOrigin(value), /INVALID_PANEL_ORIGIN/);
   }
 });
@@ -134,8 +134,8 @@ test('v3 upload keeps only payment provenance and approved positive outflow fiel
 test('connection load restricts storage access before reading and never exposes the saved token', async () => {
   let fetches = 0;
   const { client, calls } = await pairedClient(async () => { ++fetches; return reply(); });
-  assert.deepEqual(calls.slice(0, 2), [['access', { accessLevel: 'TRUSTED_CONTEXTS' }], ['get', 'panelConnection']]);
-  assert.deepEqual(client.state(), { origin: ORIGIN, configured: true, connected: true });
+  assert.deepEqual(calls.slice(0, 2), [['access', { accessLevel: 'TRUSTED_CONTEXTS' }], ['get', ['panelConnection', 'panelConnectionNordea', 'panelConnectionKivra']]]);
+  assert.deepEqual(client.state(), { source: 'seb', origin: ORIGIN, configured: true, connected: true });
   assert.doesNotMatch(JSON.stringify(await client.ready), new RegExp(TOKEN));
   assert.equal(calls.filter(([name]) => name === 'request').length, 0);
   assert.equal(fetches, 0);
@@ -483,8 +483,9 @@ test('disconnect queues deletion after an already pending storage write and clea
   const { client, api, grants, values } = await pairedClient();
   let releaseWrite;
   const originalSet = api.storage.local.set;
+  let firstWrite = true;
   api.storage.local.set = async value => {
-    await new Promise(resolve => { releaseWrite = resolve; });
+    if (firstWrite) { firstWrite = false; await new Promise(resolve => { releaseWrite = resolve; }); }
     await originalSet(value);
   };
   const pairing = client.pair('https://new-panel.example.test', TOKEN);
@@ -507,7 +508,7 @@ test('popup opens and reads locally; only the explicit send transmits and receip
   await instance.read();
   assert.equal(requests.length, 0);
   assert.equal(document.getElementById('send-button').disabled, false);
-  assert.equal(document.getElementById('connection-destination').textContent, `Mottagare: ${ORIGIN}`);
+  assert.equal(document.getElementById('connection-destination').textContent, `SEB → ${ORIGIN}`);
   await instance.sync.send();
   assert.equal(requests.length, 1);
   assert.equal(JSON.parse(requests[0]).upload_id, UPLOAD_ID);
@@ -587,4 +588,132 @@ test('a new popup restores only the connection and never restores bank rows or s
   assert.equal(second.document.getElementById('import-token').value, '');
   assert.equal(fetches, 0);
   assert.deepEqual(mock.values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+});
+
+function providerObservation(source, view = 'invoices') {
+  const value = observation();
+  Object.assign(value, { schema_version: 'sundby-provider-read-v1', parser_version: 'provider-dom-probe-v1',
+    source, view_type: view, evidence_scope: `${source}_${view}` });
+  Object.assign(value.records[0], { amount_minor: '24789', reference: null,
+    date_kind: view === 'payments' ? 'bank_payment_date' : 'invoice_due_date',
+    status_original: view === 'payments' ? 'Signerad' : null,
+    payment_state: view === 'payments' ? 'scheduled' : 'unknown' });
+  return value;
+}
+
+test('source slots preserve the original SEB key and independently restore each provider', async () => {
+  const mock = browser({ paired: true }), requests = [];
+  const other = `hf_sync_${'B'.repeat(43)}`, third = `hf_sync_${'C'.repeat(43)}`;
+  const fetchImpl = async (_url, options) => { requests.push(options); return reply(); };
+  const client = createPanelSyncClient({ api: mock.api, fetchImpl }); await client.ready;
+  assert.equal((await client.chooseSource('nordea')).configured, false);
+  assert.equal((await client.pair(ORIGIN, '')).error, 'INVALID_IMPORT_TOKEN', 'SEB token cannot fill an empty Nordea key');
+  assert.equal((await client.pair(ORIGIN, other)).ok, true);
+  assert.equal((await client.submit(providerObservation('nordea'), UPLOAD_ID)).ok, true);
+  await client.chooseSource('kivra'); await client.pair(ORIGIN, third);
+  assert.equal((await client.submit(providerObservation('kivra'), NEXT_UPLOAD_ID)).ok, true);
+  assert.deepEqual(mock.values, { panelConnection: { origin: ORIGIN, token: TOKEN },
+    panelConnectionNordea: { origin: ORIGIN, token: other }, panelConnectionKivra: { origin: ORIGIN, token: third } });
+  const reopened = createPanelSyncClient({ api: mock.api, fetchImpl }); await reopened.ready;
+  assert.equal(reopened.state().source, 'seb');
+  assert.equal((await reopened.submit(observation(), UPLOAD_ID)).ok, true);
+  await reopened.chooseSource('nordea');
+  assert.equal((await reopened.submit(providerObservation('nordea', 'payments'), NEXT_UPLOAD_ID)).ok, true);
+  assert.deepEqual(requests.map(value => value.headers.Authorization), [other, third, TOKEN, other].map(token => `Bearer ${token}`));
+  assert.doesNotMatch(JSON.stringify(reopened.state()), /hf_sync_/);
+});
+
+test('wrong-source upload never transmits even with a saved connection', async () => {
+  let calls = 0;
+  const { client } = await pairedClient(async () => { calls += 1; return reply(); });
+  assert.deepEqual(await client.submit(providerObservation('kivra'), UPLOAD_ID), { ok: false, error: 'SOURCE_MISMATCH' });
+  await client.chooseSource('nordea');
+  assert.deepEqual(await client.submit(observation(), UPLOAD_ID), { ok: false, error: 'SOURCE_MISMATCH' });
+  assert.equal((await client.chooseSource('unlisted')).error, 'INVALID_SOURCE');
+  assert.equal(client.state().source, 'nordea');
+  assert.equal(calls, 0);
+});
+
+test('forgetting one source retains a panel permission still used by another source', async () => {
+  const { client, values, grants } = await pairedClient();
+  await client.chooseSource('nordea'); await client.pair(ORIGIN, `hf_sync_${'B'.repeat(43)}`);
+  assert.equal((await client.disconnect()).ok, true);
+  assert.deepEqual(values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+  assert.deepEqual([...grants], [panelPermission(ORIGIN)]);
+  assert.equal((await client.chooseSource('seb')).connected, true);
+  assert.equal((await client.disconnect()).ok, true);
+  assert.deepEqual([...grants], []);
+});
+
+test('changing one source host does not revoke a permission another source needs', async () => {
+  const { client, grants } = await pairedClient();
+  await client.chooseSource('nordea'); await client.pair(ORIGIN, `hf_sync_${'B'.repeat(43)}`);
+  await client.pair('https://nordea-panel.example.test', `hf_sync_${'C'.repeat(43)}`);
+  assert.deepEqual([...grants].sort(), [panelPermission(ORIGIN), 'https://nordea-panel.example.test/*'].sort());
+  assert.equal((await client.chooseSource('seb')).connected, true);
+});
+
+test('a source switch cancels a pending send and suppresses its late receipt', async () => {
+  let resolveFetch, signal;
+  const { client } = await pairedClient(async (_url, options) => {
+    signal = options.signal;
+    return new Promise(resolve => { resolveFetch = resolve; });
+  });
+  const sending = client.submit(observation(), UPLOAD_ID); await Promise.resolve();
+  await client.chooseSource('kivra');
+  assert.equal(signal.aborted, true);
+  resolveFetch(reply());
+  assert.deepEqual(await sending, { ok: false, error: 'CANCELLED' });
+  assert.equal(client.state().source, 'kivra');
+});
+
+test('a source switch during a save restores the original slot without altering other credentials', async () => {
+  const { client, api, values, grants } = await pairedClient();
+  let release;
+  let writes = 0;
+  const originalSet = api.storage.local.set;
+  api.storage.local.set = async value => {
+    if (++writes === 1) await new Promise(resolve => { release = resolve; });
+    await originalSet(value);
+  };
+  const saving = client.pair('https://replacement.example.test', `hf_sync_${'B'.repeat(43)}`);
+  await Promise.resolve(); await Promise.resolve();
+  await client.chooseSource('kivra');
+  release();
+  assert.equal((await saving).error, 'CANCELLED');
+  assert.deepEqual(values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+  assert.equal(client.state().source, 'kivra');
+  assert.equal(client.state().configured, false);
+  assert.deepEqual([...grants], [panelPermission(ORIGIN)]);
+  assert.equal((await client.chooseSource('seb')).connected, true);
+});
+
+test('a malformed provider slot is removed without discarding the valid legacy SEB connection', async () => {
+  const mock = browser({ paired: true });
+  mock.values.panelConnectionKivra = { origin: ORIGIN, token: TOKEN, observation: { private: true } };
+  const client = createPanelSyncClient({ api: mock.api });
+  const result = await client.ready;
+  assert.equal(result.error, 'INVALID_SAVED_CONNECTION');
+  assert.equal(result.connected, true);
+  assert.deepEqual(mock.values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+});
+
+test('capturing a provider automatically selects its saved key; a manual source change clears the reading', async t => {
+  const mock = browser({ paired: true }), sent = [];
+  const other = `hf_sync_${'B'.repeat(43)}`;
+  mock.values.panelConnectionNordea = { origin: ORIGIN, token: other };
+  const client = createPanelSyncClient({ api: mock.api, fetchImpl: async (_url, options) => { sent.push(options); return reply(); } });
+  const { instance, document } = popup(t, client, async () => ({ ok: true, observation: providerObservation('nordea') }));
+  await instance.sync.ready; await instance.read();
+  assert.equal(document.getElementById('connection-source').value, 'nordea');
+  assert.equal(document.getElementById('send-button').disabled, false);
+  assert.match(document.getElementById('read-context').textContent, /^Nordea/);
+  await instance.sync.send();
+  assert.equal(sent[0].headers.Authorization, `Bearer ${other}`);
+  await instance.sync.chooseSource('seb');
+  assert.equal(document.getElementById('records-body').textContent, '');
+  assert.equal(document.getElementById('results').hidden, true);
+  assert.equal(document.getElementById('review-link').hidden, true);
+  assert.equal(document.getElementById('send-button').disabled, true);
+  assert.equal(client.state().source, 'seb');
 });
