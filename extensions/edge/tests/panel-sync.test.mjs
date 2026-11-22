@@ -141,6 +141,32 @@ test('connection load restricts storage access before reading and never exposes 
   assert.equal(fetches, 0);
 });
 
+test('a restored connection sends invoices and upcoming payments with the same saved key', async () => {
+  const mock = browser({ paired: true }), sent = [];
+  const fetchImpl = async (url, options) => { sent.push({ url, options }); return reply(); };
+  const first = createPanelSyncClient({ api: mock.api, fetchImpl });
+  await first.ready;
+  const invoice = observation();
+  Object.assign(invoice, { schema_version: 'sundby-seb-read-v2', parser_version: 'seb-dom-probe-v2' });
+  invoice.records[0].reference = null;
+  assert.equal((await first.submit(invoice, UPLOAD_ID)).ok, true);
+  // A new popup/client loads the same browser-local configuration; no pairing
+  // operation or bank observation is restored from persistent storage.
+  const reopened = createPanelSyncClient({ api: mock.api, fetchImpl });
+  await reopened.ready;
+  assert.equal((await reopened.submit(upcomingObservation(), NEXT_UPLOAD_ID)).ok, true);
+  assert.equal(sent.length, 2);
+  for (const { url, options } of sent) {
+    assert.equal(url, `${ORIGIN}/api/extension-sync/observations`);
+    assert.equal(options.headers.Authorization, `Bearer ${TOKEN}`);
+    assert.equal(options.credentials, 'omit');
+  }
+  assert.deepEqual(sent.map(item => JSON.parse(item.options.body).observation.schema_version),
+    ['sundby-seb-read-v2', 'sundby-seb-read-v3']);
+  assert.deepEqual(mock.values, { panelConnection: { origin: ORIGIN, token: TOKEN } });
+  assert.equal(mock.calls.filter(([name]) => name === 'set' || name === 'request').length, 0);
+});
+
 test('unsupported or unsafe credential storage fails closed without reading it', async () => {
   const mock = browser({ paired: true });
   delete mock.api.storage.local.setAccessLevel;
@@ -381,8 +407,8 @@ test('a payment-key mismatch leaves the readable rows and single saved connectio
   const { instance, document } = popup(t, client, async () => ({ ok: true, observation: upcomingObservation() }));
   await instance.sync.ready; await instance.read(); await instance.sync.send();
   const text = document.getElementById('send-status').textContent;
-  assert.match(text, /nyckel för Betalningsuppdrag/);
-  assert.match(text, /samma räkningsplan och källperson samt kontots lokala namn/);
+  assert.match(text, /gemensam nyckel för fakturor och betalningar/);
+  assert.match(text, /Ersätt den.*under Kopplingar i panelen/);
   assert.equal(document.getElementById('records-body').querySelectorAll('tr').length, 1);
   assert.match(document.getElementById('records-body').textContent, /Inlagd för betalning/);
   assert.equal(document.getElementById('results').hidden, false);

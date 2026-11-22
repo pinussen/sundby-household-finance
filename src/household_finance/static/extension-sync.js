@@ -13,13 +13,20 @@
     AMBIGUOUS_STATUS:"Statusen skiljer sig mellan poster som annars ser likadana ut. Kontrollera vilken post som ska uppdateras.",
     IMPORT_CONFLICT:"Tidigare uppgifter står i konflikt med den här raden. Kontrollera ändringen innan du sparar.",
   };
-  let epoch=0, reviewEpoch=0, revision=0, listEpoch=0, account="", draft=null, rows=[], candidates={}, currentPreview=null, busy=false, createdKeyId=null;
+  let epoch=0, reviewEpoch=0, revision=0, listEpoch=0, account="", draft=null, rows=[], candidates={}, currentPreview=null, busy=false;
+  let keyEpoch=0, replacementEpoch=0, keyBusy=false, replacement=null;
   let linkedDraft=null, openingLink=false;
   Object.assign(labels, {
     SYNC_HTTPS_REQUIRED:"Öppna panelen via HTTPS för att koppla tillägget.",
     SYNC_SCHEMA_NOT_READY:"Databasen behöver uppdateras innan tillägget kan kopplas.",
     SYNC_CAPABILITY_LIMIT:"Du har redan fem aktiva kopplingsnycklar. Återkalla en som inte används.",
     SYNC_CAPABILITY_NOT_FOUND:"Kopplingsnyckeln finns inte längre. Hämta listan igen.",
+    SYNC_KEY_NOT_RECOVERABLE:"Den här äldre nyckeln kan inte visas igen. Ersätt den med en ny koppling.",
+    SYNC_KEY_UNAVAILABLE:"Panelen kan inte visa nyckeln. Driftansvarig behöver kontrollera installationens privata nyckelfil.",
+    SYNC_CAPABILITY_INACTIVE:"Nyckeln har gått ut eller återkallats. Ersätt den med en ny koppling.",
+    SYNC_CAPABILITY_REPLACED:"Nyckeln har redan ersatts. Uppdatera listan och välj den nya kopplingen.",
+    SYNC_SCOPE_CHANGE_DENIED:"Kontot kan inte bytas när den här nyckeln ersätts. Skapa en separat koppling för ett annat konto.",
+    SYNC_SOURCE_ACCOUNT_REQUIRED:"Ange bankkontots lokala namn för kommande betalningar.",
     SYNC_HISTORY_LIMIT:"Gränsen för sparad synkhistorik är nådd. Försök senare.",
     SYNC_DRAFT_NOT_FOUND:"Avläsningen finns inte för den här inloggningen.",
     SYNC_DRAFT_EXPIRED:"Avläsningen har gått ut. Läs listan och skicka den igen från tillägget.",
@@ -39,7 +46,33 @@
   const planName=id=>[...$("account").options].find(option=>option.value===id)?.textContent || "Räkningsplan";
   function say(text,error=false) { $("sync-message").textContent=text;$("sync-message").className=`image-message${error?" error":""}`;$("sync-message").hidden=false; }
   async function guarded(action) { const token=epoch;try {await action(token);}catch(error){if(live(token))say(error.message,true);} }
-  function clearKey() { createdKeyId=null;$("sync-key-value").value="";$("sync-panel-address").value="";$("sync-new-key").hidden=true; }
+  function clearKey() { keyEpoch+=1;$("sync-key-value").value="";$("sync-panel-address").value="";$("sync-key-title").textContent="Kopplingsnyckel";$("sync-new-key").hidden=true; }
+  function resetReplacement() {
+    replacementEpoch+=1;
+    if(replacement){$("sync-name").value="SEB i Edge";$("sync-owner").value=$("username").textContent;$("sync-source-account").value="";}
+    replacement=null;$("sync-owner").readOnly=false;$("sync-source-account").readOnly=false;
+    $("sync-key-form-title").textContent="Skapa en koppling";$("sync-create-key").textContent="Skapa kopplingsnyckel";
+    $("sync-replacement-context").hidden=true;$("sync-cancel-replacement").hidden=true;
+  }
+  function setKeyBusy(value) {
+    keyBusy=value;$("sync-key-fields").disabled=value || !csrf || !account || location.protocol!=="https:";
+    $("sync-reload-keys").disabled=value;
+    for(const button of $("sync-capabilities").querySelectorAll("button"))button.disabled=value || !csrf || location.protocol!=="https:";
+  }
+  async function keyAction(action) {
+    if(keyBusy || !csrf || !account)return;
+    if(location.protocol!=="https:"){say(labels.SYNC_HTTPS_REQUIRED,true);return;}
+    const token=epoch;replacementEpoch+=1;clearKey();const request=keyEpoch;setKeyBusy(true);
+    try{await action(token,request);}catch(error){if(live(token))say(error.message,true);}
+    finally{if(live(token))setKeyBusy(false);}
+  }
+  function showKey(result,token,request) {
+    if(!live(token) || request!==keyEpoch || $("tab-connections").hidden)return false;
+    if(!uuid.test(result.capability?.id) || typeof result.token!=="string" || !/^hf_sync_[A-Za-z0-9_-]{43}$/.test(result.token))throw new Error("Nyckelsvaret kunde inte verifieras. Uppdatera listan och försök igen.");
+    $("sync-key-value").value=result.token;$("sync-panel-address").value=location.origin;
+    $("sync-key-title").textContent=result.capability.name || "Kopplingsnyckel";$("sync-new-key").hidden=false;
+    $("sync-new-key").scrollIntoView?.({block:"nearest"});return true;
+  }
   function invalidate() { revision+=1;currentPreview=null;$("sync-preview").hidden=true;$("sync-preview-summary").textContent="";$("sync-preview-rows").replaceChildren();$("sync-preview-warnings").replaceChildren(); }
   function setBusy(value) { busy=value;$("sync-review-fields").disabled=value;$("sync-commit").disabled=value;$("sync-close-review").disabled=value;for(const button of $("sync-drafts").querySelectorAll("button"))button.disabled=value; }
   function closeReview() {
@@ -49,9 +82,9 @@
     $("sync-import-summary").textContent="";$("sync-import-summary").hidden=true;
   }
   function reset(personal=false) {
-    epoch+=1;listEpoch+=1;closeReview();clearKey();$("sync-key-fields").disabled=!csrf || !account || location.protocol!=="https:";
-    $("sync-capabilities").replaceChildren();$("sync-drafts").replaceChildren();$("sync-message").textContent="";$("sync-message").hidden=true;
-    if(personal){$("sync-key-form").reset();$("sync-connection").open=false;$("sync-source-account").required=false;}
+    epoch+=1;listEpoch+=1;closeReview();clearKey();resetReplacement();setKeyBusy(false);
+    $("sync-capabilities").replaceChildren();$("sync-keys-summary").textContent="";$("sync-drafts").replaceChildren();$("sync-message").textContent="";$("sync-message").hidden=true;
+    if(personal){$("sync-key-form").reset();$("sync-connection").open=false;}
   }
   function amountInput(value) { if(value===null || value===undefined)return "";const number=BigInt(value);return `${number/100n},${String(number%100n).padStart(2,"0")}`; }
   function minorAmount(value) {
@@ -120,14 +153,62 @@
     search.addEventListener("input",()=>fillMatches(row));identity.addEventListener("change",()=>showPrevious(row));
     rows.push(row);$("sync-records").append(box);fillMatches(row);
   }
+  async function beginReplacement(item) {
+    if(keyBusy || !csrf)return;let token=epoch, request=++replacementEpoch;const sessionCsrf=csrf;
+    try {
+      if(item.account_id!==account) {
+        if(![...$("account").options].some(option=>option.value===item.account_id))throw new Error("Kopplingens räkningsplan finns inte i panelen.");
+        $("account").value=item.account_id;const refreshing=refresh();token=epoch;request=replacementEpoch;await refreshing;
+      }
+      if(!live(token) || csrf!==sessionCsrf || account!==item.account_id || request!==replacementEpoch)return;
+      clearKey();replacement=item;$("sync-name").value=item.name || "SEB i Edge";
+      $("sync-owner").value=item.source_user_alias;$("sync-owner").readOnly=true;
+      $("sync-source-account").value=item.source_account_alias || "";
+      $("sync-source-account").readOnly=item.source_account_alias!==null && item.source_account_alias!==undefined;
+      $("sync-key-form-title").textContent=`Ersätt ${item.name || "kopplingsnyckeln"}`;
+      $("sync-create-key").textContent="Ersätt kopplingsnyckeln";$("sync-replacement-context").hidden=false;$("sync-cancel-replacement").hidden=false;
+      $("sync-connection").open=true;
+      document.dispatchEvent(new CustomEvent("finance:show-tab",{detail:{name:"connections"}}));
+      $("sync-key-form").scrollIntoView?.({block:"nearest"});
+    }catch(error){if(live(token) && request===replacementEpoch)say(error.message,true);}
+  }
   function renderCapabilities(values) {
     const list=$("sync-capabilities");list.replaceChildren();
-    if(!values.length){list.append(el("li","Inga kopplingsnycklar skapade ännu.","small muted"));return;}
+    const active=item=>!item.revoked_at && new Date(item.expires_at)>new Date();
+    const activeCount=values.filter(active).length, revoked=values.filter(item=>item.revoked_at).length;
+    $("sync-keys-summary").textContent=values.length?`${activeCount} aktiva · ${values.length-activeCount-revoked} utgångna · ${revoked} återkallade eller ersatta`:"";
+    if(!values.length){list.append(el("li","Inga kopplingsnycklar skapade ännu. Skapa en koppling nedan.","small muted"));return;}
     for(const item of values) {
-      const li=el("li",undefined,"sync-item"), description=el("div"), active=!item.revoked_at && new Date(item.expires_at)>new Date();
-      description.append(el("strong",`${item.source_user_alias} · ${viewNames[item.view_type]}`),el("small",`${planName(item.account_id)}${item.source_account_alias?` · ${item.source_account_alias}`:""} · ${item.revoked_at?"Återkallad":active?`Gäller till ${instant(item.expires_at)}`:"Utgången"}`));li.append(description);
-      if(active){const button=el("button","Återkalla","quiet");button.type="button";button.addEventListener("click",()=>void guarded(async token=>{button.disabled=true;try{await api(`${base}/capabilities/${encodeURIComponent(item.id)}`,{method:"DELETE",body:"{}"});if(!live(token))return;if(createdKeyId===item.id)clearKey();say("Nyckeln är återkallad. Redan mottagna avläsningar kan fortfarande granskas.");await reload(token);}finally{if(live(token))button.disabled=false;}}));li.append(button);}list.append(li);
+      const li=el("li",undefined,"sync-item sync-key-item"), description=el("div"), actions=el("div",undefined,"sync-actions"), isActive=active(item);
+      const view=item.view_type==="both"?"E-fakturor och kommande betalningar":viewNames[item.view_type] || "SEB";
+      const state=item.replaced_by_id?"Ersatt":item.revoked_at?"Återkallad":isActive?"Aktiv":"Utgången";
+      description.append(el("strong",item.name || `${item.source_user_alias} · SEB`),el("span",state,`badge ${isActive?"done":""}`),
+        el("small",`${planName(item.account_id)} · ${item.source_user_alias} · ${view}`),
+        el("small",item.source_account_alias?`Konto: ${item.source_account_alias}`:"Personlig fakturainkorg"),
+        el("small",`Skapad ${instant(item.created_at)} · Gäller till ${instant(item.expires_at)}`),
+        el("small",item.last_used_at?`Senast använd ${instant(item.last_used_at)}`:"Senast använd: ingen registrerad tid"));
+      if(!item.recoverable && !item.replaced_by_id)description.append(el("small","Äldre nyckel – kan ersättas"));
+      if(isActive && item.recoverable) {
+        const reveal=el("button","Visa nyckeln","quiet");reveal.type="button";
+        reveal.addEventListener("click",()=>void keyAction(async (token,request)=>{
+          const result=await api(`${base}/capabilities/${encodeURIComponent(item.id)}/reveal`,{method:"POST",body:"{}"});
+          if(showKey(result,token,request))say("Nyckeln visas nedan. Dölj den när du är klar.");
+        }));actions.append(reveal);
+      }
+      if(!item.replaced_by_id) {
+        const replace=el("button","Ersätt","quiet");replace.type="button";
+        replace.addEventListener("click",()=>void beginReplacement(item));actions.append(replace);
+      }
+      if(isActive) {
+        const revoke=el("button","Återkalla","quiet");revoke.type="button";
+        revoke.addEventListener("click",()=>void keyAction(async token=>{
+          await api(`${base}/capabilities/${encodeURIComponent(item.id)}`,{method:"DELETE",body:"{}"});if(!live(token))return;
+          say("Nyckeln är återkallad. Redan mottagna avläsningar kan fortfarande granskas.");await reload(token);
+        }));actions.append(revoke);
+      }
+      li.append(description,actions);list.append(li);
     }
+    setKeyBusy(keyBusy);
   }
   function renderDrafts(values) {
     const list=$("sync-drafts");list.replaceChildren();
@@ -166,7 +247,9 @@
       $("sync-observed").textContent=`Avläst ${instant(value.captured_at)}. Granska senast ${instant(value.expires_at)}.`;
       $("sync-import-summary").textContent=summaryText(value.summary);$("sync-import-summary").hidden=!value.summary;
       for(const observed of value.observation.records)addRecord(observed);
-      $("sync-review").hidden=false;$("sync-message").hidden=true;$("sync-review").scrollIntoView?.({block:"start"});
+      $("sync-review").hidden=false;$("sync-message").hidden=true;
+      document.dispatchEvent(new CustomEvent("finance:show-tab",{detail:{name:"import"}}));
+      $("sync-review").scrollIntoView?.({block:"start"});
     } catch(error) {if(live(token) && request===reviewEpoch)say(error.message,true);}
   }
   function reviewPayload() {
@@ -188,16 +271,29 @@
   function collectLink() {const match=location.hash.match(/^#extension-draft=([0-9a-f-]{36})$/);if(match && uuid.test(match[1])){linkedDraft=match[1];history.replaceState(null,"",`${location.pathname}${location.search}`);}void openLink();}
   async function openLink() {if(!linkedDraft || openingLink || !csrf || !$("account").options.length)return;const id=linkedDraft;linkedDraft=null;openingLink=true;try{await openDraft(id);}finally{openingLink=false;if(linkedDraft)void openLink();}}
 
-  $("sync-view").addEventListener("change",()=>{$("sync-source-account").required=$("sync-view").value==="payments";});
   $("sync-key-form").addEventListener("submit",event=>{
-    event.preventDefault();if(!account || !$("sync-key-form").reportValidity())return;
-    if(location.protocol!=="https:"){say(labels.SYNC_HTTPS_REQUIRED,true);return;}
-    const payload={account_id:account,source:"seb",source_user_alias:$("sync-owner").value.trim(),source_account_alias:$("sync-source-account").value.trim() || null,view_type:$("sync-view").value};
-    clearKey();$("sync-key-fields").disabled=true;
-    void guarded(async token=>{try{const result=await api(`${base}/capabilities`,{method:"POST",body:JSON.stringify(payload)});if(!live(token) || account!==payload.account_id)return;createdKeyId=result.capability.id;$("sync-key-value").value=result.token;$("sync-panel-address").value=location.origin;$("sync-new-key").hidden=false;say("Kopplingsnyckeln är skapad. Ange adressen och nyckeln i tillägget.");await reload(token);}finally{if(live(token))$("sync-key-fields").disabled=false;}});
+    event.preventDefault();if(keyBusy || !account || !$("sync-key-form").reportValidity())return;
+    const previous=replacement, expectedAccount=account;
+    const payload={name:$("sync-name").value.trim() || null,source_account_alias:$("sync-source-account").value.trim() || null};
+    if(previous && previous.source_account_alias!==null && previous.source_account_alias!==undefined)payload.source_account_alias=previous.source_account_alias;
+    if(!previous)Object.assign(payload,{account_id:account,source:"seb",source_user_alias:$("sync-owner").value.trim(),view_type:"both",invoice_source_account_alias:null});
+    const endpoint=previous?`${base}/capabilities/${encodeURIComponent(previous.id)}/replace`:`${base}/capabilities`;
+    void keyAction(async (token,request)=>{
+      const result=await api(endpoint,{method:"POST",body:JSON.stringify(payload)});if(!live(token) || account!==expectedAccount)return;
+      resetReplacement();const shown=showKey(result,token,request);
+      const saved=previous?"Den nya kopplingen är skapad och den gamla nyckeln är återkallad.":"Kopplingsnyckeln är skapad för fakturor och kommande betalningar.";
+      say(`${saved} ${shown?"Ange adressen och nyckeln i tillägget.":"Du kan visa nyckeln under Kopplingar."}`);
+      try{await reload(token);}catch{if(live(token))say(`${saved} Listan kunde inte uppdateras. Försök med Uppdatera listan.`,true);}
+    });
   });
-  $("sync-copy-key").addEventListener("click",()=>void guarded(async token=>{const value=$("sync-key-value").value;if(!value)return;if(!navigator.clipboard?.writeText){$("sync-key-value").select();say("Nyckeln är markerad. Kopiera den med webbläsarens kopieringskommando.");return;}await navigator.clipboard.writeText(value);if(live(token))say("Nyckeln är kopierad till urklipp.");}));
+  for(const [button,input,label] of [["sync-copy-key","sync-key-value","Nyckeln"],["sync-copy-address","sync-panel-address","Adressen"]])$(button).addEventListener("click",()=>void guarded(async token=>{
+    const value=$(input).value;if(!value)return;
+    if(!navigator.clipboard?.writeText){$(input).select();say(`${label} är markerad. Kopiera med webbläsarens kopieringskommando.`);return;}
+    await navigator.clipboard.writeText(value);if(live(token))say(`${label} är kopierad till urklipp.`);
+  }));
   $("sync-hide-key").addEventListener("click",clearKey);
+  $("sync-cancel-replacement").addEventListener("click",()=>{if(!keyBusy)resetReplacement();});
+  $("sync-reload-keys").addEventListener("click",()=>void guarded(reload));
   $("sync-reload").addEventListener("click",()=>void guarded(reload));
   $("sync-close-review").addEventListener("click",()=>{if(!busy)closeReview();});
   $("sync-apply-currency").addEventListener("click",()=>{const currency=$("sync-bulk-currency").value;if(!currency || busy)return;let changed=0;for(const row of rows){if(!row.fields.currency.value){row.fields.currency.value=currency;changed+=1;}}if(changed){invalidate();$("sync-review-confirmed").checked=false;say(`Valutan ${currency} är angiven för ${changed} rader. Kontrollera den innan du sparar.`);}});
@@ -217,10 +313,11 @@
     } finally {if(live(token) && request===reviewEpoch)setBusy(false);}
   });});
   document.addEventListener("finance:signed-out",()=>{account="";reset(true);$("sync-key-fields").disabled=true;});
+  document.addEventListener("finance:tab-changed",event=>{if(event.detail?.name!=="connections"){replacementEpoch+=1;clearKey();}});
   document.addEventListener("finance:signed-in",event=>{if(!$("sync-owner").value)$("sync-owner").value=event.detail.username;void openLink();});
   document.addEventListener("finance:account",event=>{
     const changed=account!==event.detail.id;account=event.detail.id;if(changed)reset();
-    $("sync-key-fields").disabled=!csrf || !account || location.protocol!=="https:";
+    setKeyBusy(keyBusy);
     if(account && csrf){void guarded(reload);void openLink();}
   });
   window.addEventListener("hashchange",collectLink);

@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from importlib.resources import files
+from html.parser import HTMLParser
 
 import pytest
 from fastapi.testclient import TestClient
@@ -74,6 +75,31 @@ def test_cookie_origin_host_and_csrf_guards(panel):
     assert client.get("/api/accounts", headers={"host":"wrong.example.invalid"}).status_code == 400
     assert client.get("http://finance.example.invalid/api/accounts").status_code == 403
     assert len(client.get("/api/accounts").json()["accounts"]) == 1
+
+
+def test_every_script_and_stylesheet_in_the_panel_is_served(panel):
+    client, _, _, _, _ = panel
+
+    class Assets(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.paths = []
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "script" and "src" in attributes:
+                self.paths.append(attributes["src"])
+            if tag == "link" and attributes.get("rel") == "stylesheet":
+                self.paths.append(attributes["href"])
+
+    assets = Assets()
+    assets.feed(client.get("/").text)
+    assert "/assets/panel-tabs.js" in assets.paths
+    for path in assets.paths:
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.content == files("household_finance").joinpath("static", path.rsplit("/", 1)[1]).read_bytes()
+        assert response.headers["cache-control"] == "no-store"
 
 
 def test_preview_is_reviewable_and_bound_to_its_person(panel):

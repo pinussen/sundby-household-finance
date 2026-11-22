@@ -13,7 +13,7 @@ import unicodedata
 
 from sqlalchemy import select
 
-from .import_models import CurrentRecord
+from .import_models import CollectionObservation, CurrentRecord, RecordObservation
 from .import_schema import InvoiceRecord, PaymentRecord, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, record_identity
 from .models import Account
@@ -121,6 +121,38 @@ def _belongs(row, capability, kind):
             and (kind != "payment" or row.data.get("direction") == "out"))
 
 
+def _within_source_scope(session, rows, capability, memory_by_record):
+    """Bootstrap old imports only when their source-account scope is known.
+
+    A financial row has no source-account field. Its matching memory or its
+    original collection supplies that context; matching visible money alone
+    must not merge two different debit accounts.
+    """
+    scope = scope_key(capability)
+    legacy_ids = [row.record_id for row in rows if not memory_by_record.get(row.record_id)]
+    aliases = defaultdict(set)
+    if legacy_ids:
+        observations = session.execute(select(RecordObservation.record_id, CollectionObservation.data).join(
+            CollectionObservation, RecordObservation.receipt_id == CollectionObservation.receipt_id,
+        ).where(RecordObservation.record_id.in_(legacy_ids)))
+        for record_id, collection in observations:
+            if (collection.get("source") == capability.source
+                    and collection.get("source_user_alias") == capability.source_user_alias
+                    and collection.get("view_type") == capability.view_type):
+                aliases[record_id].add(collection.get("scope", {}).get("source_account_alias"))
+    matching, ambiguous = [], []
+    for row in rows:
+        memories = memory_by_record.get(row.record_id, [])
+        if memories:
+            if any(memory.scope_hash == scope for memory in memories):
+                matching.append(row)
+        elif aliases[row.record_id] == {capability.source_account_alias}:
+            matching.append(row)
+        elif len(aliases[row.record_id]) != 1:
+            ambiguous.append(row)
+    return matching, ambiguous
+
+
 def _raw(record, kind):
     model = InvoiceRecord if kind == "invoice" else PaymentRecord
     return {name: deepcopy(record[name]) for name in model.model_fields if name in record}
@@ -223,8 +255,22 @@ def _remember(session, scope, identity, occurrence, record_id, observed_at):
         previous.last_seen_at = observed_at
 
 
-def _batch(capability, draft, records, *, fallback_currency):
+def capture_coverage_warnings(observation):
+    """Keep concrete omissions distinct from an unverified visible list."""
+    warnings, diagnostics = observation.get("warnings", []), observation.get("diagnostics", {})
+    result = []
+    if "TRUNCATED" in warnings or diagnostics.get("truncated"):
+        result.append("TRUNCATED")
+    if "ROWS_REJECTED" in warnings or diagnostics.get("rejected_rows", 0) > 0:
+        result.append("ROWS_REJECTED")
+    return result
+
+
+def _batch(capability, draft, records, *, fallback_currency, pending_review=False):
     warnings = ["PARTIAL_EXTENSION_OBSERVATION", "LOCAL_FINGERPRINT_IDENTITY"]
+    warnings.extend(capture_coverage_warnings(draft.observation))
+    if pending_review:
+        warnings.append("IMPORT_REVIEW_PENDING")
     if fallback_currency:
         warnings.append("PLAN_CURRENCY_ASSUMED")
     return {"schema_version": "1", "batch_id": "extension-auto-v1-" + draft.id,
@@ -256,7 +302,7 @@ def automatically_import(session, capability, draft):
         CurrentRecord.account_id == capability.account_id, CurrentRecord.record_type == "payment"
     )) if _belongs(row, capability, "payment") and not row.data.get("linked_invoice_id")
         and row.data.get("payment_state") != "cancelled"] if kind == "invoice" else []
-    by_id = {row.record_id: row for row in existing}
+    all_existing = existing
     memory_by_record = defaultdict(list)
     for memory in session.scalars(select(SyncMatch).where(SyncMatch.record_id.in_(
         [row.record_id for row in existing + invoices + earlier_payments]
@@ -264,6 +310,8 @@ def automatically_import(session, capability, draft):
         memory_by_record[memory.record_id].append(memory)
     match_data = {row.record_id: _matching_data(row, memory_by_record)
                   for row in existing + invoices + earlier_payments}
+    existing, ambiguous_scope = _within_source_scope(session, existing, capability, memory_by_record)
+    by_id = {row.record_id: row for row in existing}
     memories = defaultdict(list)
     for memory in session.scalars(select(SyncMatch).where(SyncMatch.scope_hash == scope)
                                    .order_by(SyncMatch.occurrence)):
@@ -302,6 +350,10 @@ def automatically_import(session, capability, draft):
             continue
         if identity["currency"] != currency:
             review(rows, "UNSUPPORTED_CURRENCY")
+            continue
+        if any(_strong(identity, match_data[item.record_id]) or _exact(identity, match_data[item.record_id])
+               or _near(identity, match_data[item.record_id]) for item in ambiguous_scope):
+            review(rows, "AMBIGUOUS_MATCH")
             continue
         ref_key = (identity["payee"], identity["currency"], identity["reference"], identity["date"])
         if identity["reference"] and len(refs[ref_key]) > 1:
@@ -361,7 +413,7 @@ def automatically_import(session, capability, draft):
                     break
                 action = "updated" if value != _raw(previous.data, kind) else "unchanged"
             if kind == "payment" and (previous is None or draft.observed_at > previous.observed_at):
-                failure = _link_payment(value, identity, invoices, existing, group_links, match_data)
+                failure = _link_payment(value, identity, invoices, all_existing, group_links, match_data)
                 if failure:
                     break
                 if previous is not None and value != _raw(previous.data, kind):
@@ -392,7 +444,7 @@ def automatically_import(session, capability, draft):
         for key in COUNTS:
             summary[key] += group_summary[key]
     if records:
-        batch = _batch(capability, draft, records, fallback_currency=any(
+        batch = _batch(capability, draft, records, pending_review=bool(remaining), fallback_currency=any(
             row["currency"] is None for row in draft.observation["records"]
         ))
         preview = _preview_in_session(session, batch, capability.account_id, capability.actor,

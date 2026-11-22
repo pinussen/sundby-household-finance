@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from uuid import uuid4
 
 import pytest
 
@@ -11,7 +12,8 @@ from household_finance.import_service import load_account_data
 from test_sync_web import DRAFTS, issue, login, send, sync_panel
 
 
-def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_panel):
+@pytest.mark.parametrize("key_mode", ["separate", "replace_with_shared"])
+def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_panel, key_mode):
     extension = Path(__file__).resolve().parents[1] / "extensions" / "edge"
     node = shutil.which("node")
     if node is None or not (extension / "node_modules" / "jsdom").is_dir():
@@ -71,7 +73,8 @@ def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_pan
     payloads = json.loads(process.stdout)
     client, sender, _, database, account_id = sync_panel
     headers = login(client)
-    invoice_key = issue(client, headers, account_id)["token"]
+    issued = issue(client, headers, account_id)
+    invoice_key = issued["token"]
     invoice_result = send(sender, invoice_key, payloads["invoices"])
     assert invoice_result.status_code == 201, invoice_result.json()
     assert invoice_result.json()["summary"] == dict(new=2, updated=0, unchanged=0, needs_review=0)
@@ -81,8 +84,27 @@ def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_pan
     assert wrong_key.json() == {"error": "SYNC_VIEW_MISMATCH"}
     assert len(load_account_data(database, account_id)["records"]) == 2
 
-    payment_key = issue(client, headers, account_id, view_type="payments",
-                        source_account_alias="invented-upcoming-account")["token"]
+    if key_mode == "replace_with_shared":
+        base = "/api/extension-sync/capabilities"
+        replacement = client.post(f"{base}/{issued['capability']['id']}/replace", headers=headers, json={
+            "name": "Invented shared browser", "source_account_alias": "invented-upcoming-account",
+        })
+        assert replacement.status_code == 201, replacement.json()
+        shared = replacement.json()
+        recovered = client.post(f"{base}/{shared['capability']['id']}/reveal", headers=headers, json={})
+        assert recovered.status_code == 200
+        payment_key = recovered.json()["token"]
+        assert payment_key == shared["token"] != invoice_key
+        assert recovered.headers["cache-control"] == "no-store"
+        assert send(sender, invoice_key, payloads["invoices"]).status_code == 401
+        invoice_repeat = {**payloads["invoices"], "upload_id": str(uuid4())}
+        same_invoices = send(sender, payment_key, invoice_repeat)
+        assert same_invoices.status_code == 201, same_invoices.json()
+        assert same_invoices.json()["summary"] == dict(new=0, updated=0, unchanged=2, needs_review=0)
+        assert len(load_account_data(database, account_id)["records"]) == 2
+    else:
+        payment_key = issue(client, headers, account_id, view_type="payments",
+                            source_account_alias="invented-upcoming-account")["token"]
     result = send(sender, payment_key, payloads["payments"])
     assert result.status_code == 201, result.json()
     assert result.json()["summary"] == dict(new=3, updated=0, unchanged=0, needs_review=0)

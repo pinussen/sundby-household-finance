@@ -16,13 +16,14 @@ class SyncState(Base):
     __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recovery_key_check: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class UploadCapability(Base):
     __tablename__ = "upload_capabilities"
     __table_args__ = (
         CheckConstraint("source = 'seb'", name="source"),
-        CheckConstraint("view_type IN ('invoices', 'payments')", name="view_type"),
+        CheckConstraint("view_type IN ('invoices', 'payments', 'both')", name="view_type"),
         CheckConstraint("view_type = 'invoices' OR source_account_alias IS NOT NULL", name="payment_scope"),
         CheckConstraint("window_uploads >= 0", name="window_uploads"),
     )
@@ -33,7 +34,13 @@ class UploadCapability(Base):
     source: Mapped[str] = mapped_column(String(64), nullable=False)
     source_user_alias: Mapped[str] = mapped_column(NonemptyText(160), nullable=False)
     source_account_alias: Mapped[str | None] = mapped_column(NonemptyText(160), nullable=True)
+    invoice_source_account_alias: Mapped[str | None] = mapped_column(NonemptyText(160), nullable=True)
     view_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str | None] = mapped_column(NonemptyText(80), nullable=True)
+    recovery_nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recovery_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    replaced_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=_now)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
@@ -62,6 +69,8 @@ class SyncDraft(Base):
     receipt_id: Mapped[str | None] = mapped_column(ForeignKey("import_receipts.id", ondelete="RESTRICT"), nullable=True)
     summary: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     review_reasons: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    resolved_view_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resolved_source_account_alias: Mapped[str | None] = mapped_column(NonemptyText(160), nullable=True)
 
 
 class SyncMatch(Base):

@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { JSDOM } from '../../extensions/edge/node_modules/jsdom/lib/api.js';
 
-const [html, source] = await Promise.all([
+const [html, source, tabsSource] = await Promise.all([
   readFile(new URL('../../src/household_finance/static/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../../src/household_finance/static/extension-sync.js', import.meta.url), 'utf8'),
+  readFile(new URL('../../src/household_finance/static/panel-tabs.js', import.meta.url), 'utf8'),
 ]);
 const ORIGIN = 'https://finance.example.invalid';
 const BASE = '/api/extension-sync';
@@ -83,9 +84,21 @@ async function harness(t, { loggedIn = true, hash = '', overrides = new Map() } 
       issued += 1;
       const capability = { id: `30000000-0000-4000-8000-${String(issued).padStart(12, '0')}`,
         ...clone(call.body), created_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + 86400000).toISOString(), revoked_at: null };
+        expires_at: new Date(Date.now() + 86400000).toISOString(), revoked_at: null,
+        last_used_at: null, recoverable: true, replaced_by_id: null };
       capabilities.push(capability);
       return { capability: clone(capability), token: TOKEN };
+    }
+    const key = capabilities.find(value => url.startsWith(`${BASE}/capabilities/${value.id}/`));
+    if (key && call.method === 'POST' && url.endsWith('/reveal')) return { capability: clone(key), token: TOKEN };
+    if (key && call.method === 'POST' && url.endsWith('/replace')) {
+      issued += 1;
+      const replacement = { ...clone(key), ...clone(call.body),
+        id: `30000000-0000-4000-8000-${String(issued).padStart(12, '0')}`,
+        view_type: 'both', recoverable: true, revoked_at: null, replaced_by_id: null };
+      key.revoked_at = new Date().toISOString(); key.replaced_by_id = replacement.id;
+      capabilities.push(replacement);
+      return { capability: clone(replacement), token: TOKEN };
     }
     if (url.startsWith(`${BASE}/capabilities/`) && call.method === 'DELETE') {
       capabilities.find(value => url.endsWith(value.id)).revoked_at = new Date().toISOString();
@@ -116,6 +129,7 @@ async function harness(t, { loggedIn = true, hash = '', overrides = new Map() } 
     }
     throw new Error(`Unexpected synthetic API call: ${call.method} ${url}`);
   };
+  window.eval(tabsSource);
   window.eval(source);
   await settle();
   t.after(() => { window.close(); assert.deepEqual(errors, []); });
@@ -136,7 +150,11 @@ async function harness(t, { loggedIn = true, hash = '', overrides = new Map() } 
       for (const row of rows()) change(row.querySelector('[data-field="identity"]'), 'new');
       change('sync-review-confirmed', true);
     },
-    async issue() { change('sync-view', 'invoices'); submit('sync-key-form'); await settle(); },
+    async issue() {
+      window.financeTabs.show('connections'); $('sync-connection').open = true;
+      change('sync-source-account', 'Invented payment account');
+      submit('sync-key-form'); await settle();
+    },
     async changeAccount(id) {
       $('account').value = id;
       document.dispatchEvent(new window.CustomEvent('finance:account', { detail: { id } }));
@@ -227,7 +245,7 @@ test('a delayed preview cannot replace changes made while the request was pendin
   assert.equal(h.calls.some(call => call.url.endsWith('/commit')), false);
 });
 
-test('the one-time key is erased on hide, revocation, account change and logout', async t => {
+test('a displayed key is erased on hide, revocation, account change and logout', async t => {
   const h = await harness(t); await h.issue();
   assert.equal(h.$('sync-key-value').value, TOKEN);
   assert.equal(h.$('sync-panel-address').value, ORIGIN);
@@ -260,6 +278,140 @@ test('a key creation response arriving after logout cannot expose its secret', a
   assert.equal(h.$('sync-new-key').hidden, true);
   assert.equal(h.$('sync-message').textContent.includes(TOKEN), false);
   assert.equal(h.$('sync-key-fields').disabled, true);
+});
+
+test('one named connection covers both views and can be explicitly revealed and copied later', async t => {
+  const h = await harness(t), copied = [];
+  Object.defineProperty(h.window.navigator, 'clipboard', { value: { writeText: async value => copied.push(value) } });
+  h.window.financeTabs.show('connections'); h.$('sync-connection').open = true;
+  h.change('sync-name', 'Invented home browser');
+  h.submit('sync-key-form'); await settle();
+  assert.equal(h.calls.some(call => call.method === 'POST'), false, 'a payment account is required for both views');
+  await h.issue();
+  const created = h.calls.find(call => call.method === 'POST');
+  assert.deepEqual(created.body, { name: 'Invented home browser', source_account_alias: 'Invented payment account',
+    account_id: PLAN_A, source: 'seb', source_user_alias: 'member-a', view_type: 'both', invoice_source_account_alias: null });
+  h.$('sync-copy-address').click(); h.$('sync-copy-key').click(); await settle();
+  assert.deepEqual(copied, [ORIGIN, TOKEN]);
+  h.$('sync-hide-key').click();
+  assert.equal(h.$('sync-key-value').value, '');
+  assert.equal(h.calls.some(call => call.url.endsWith('/reveal')), false);
+  h.button('sync-capabilities', 'Visa nyckeln').click(); await settle();
+  assert.deepEqual(h.calls.find(call => call.url.endsWith('/reveal')), {
+    method: 'POST', url: `${BASE}/capabilities/${h.capabilities[0].id}/reveal`, body: {},
+  });
+  assert.equal(h.$('sync-key-value').value, TOKEN);
+  assert.equal(h.$('sync-key-title').textContent, 'Invented home browser');
+  assert.match(h.$('sync-capabilities').textContent, /E-fakturor och kommande betalningar/);
+  assert.equal(h.$('sync-capabilities').textContent.includes(TOKEN), false);
+});
+
+test('the key overview shows all own states and metadata as literal text without automatic reveal', async t => {
+  const h = await harness(t); await h.issue(); h.$('sync-hide-key').click();
+  h.capabilities[0].name = MARKER;
+  h.capabilities[0].last_used_at = '2036-04-01T12:34:00.000Z';
+  h.capabilities.push({ ...clone(h.capabilities[0]), id: '30000000-0000-4000-8000-000000000021',
+    name: null, recoverable: false, account_id: PLAN_B, source_user_alias: 'Invented old inbox',
+    source_account_alias: null, view_type: 'invoices', last_used_at: null });
+  h.capabilities.push({ ...clone(h.capabilities[0]), id: '30000000-0000-4000-8000-000000000022',
+    name: 'Invented expired browser', expires_at: '2001-01-01T00:00:00.000Z' });
+  h.capabilities.push({ ...clone(h.capabilities[0]), id: '30000000-0000-4000-8000-000000000023',
+    name: 'Invented revoked browser', revoked_at: new Date().toISOString() });
+  h.$('sync-reload-keys').click(); await settle();
+  const list = h.$('sync-capabilities');
+  assert.equal(list.children.length, 4);
+  assert.equal(list.querySelector('img'), null);
+  assert.ok(list.textContent.includes(MARKER));
+  assert.match(list.textContent, /Senast använd 2036-04-01T12:34:00.000Z/);
+  assert.match(list.textContent, /Senast använd: ingen registrerad tid/);
+  assert.match(list.textContent, /Invented plan B/);
+  assert.match(list.textContent, /Äldre nyckel – kan ersättas/);
+  assert.match(h.$('sync-keys-summary').textContent, /2 aktiva · 1 utgångna · 1 återkallade/);
+  assert.equal([...list.querySelectorAll('button')].filter(button => button.textContent === 'Visa nyckeln').length, 1);
+  assert.equal([...list.querySelectorAll('button')].filter(button => button.textContent === 'Ersätt').length, 4);
+  assert.equal(h.calls.some(call => call.url.endsWith('/reveal')), false);
+  assert.equal(h.$('sync-key-value').value, '');
+});
+
+test('replacing an older invoice key preserves its person and plan while collecting the missing payment account', async t => {
+  const h = await harness(t); await h.issue();
+  const old = h.capabilities[0];
+  Object.assign(old, { name: 'Invented old invoice key', recoverable: false, view_type: 'invoices', source_account_alias: null });
+  await h.changeAccount(PLAN_B);
+  h.window.financeTabs.show('connections');
+  h.button('sync-capabilities', 'Ersätt').click(); await settle();
+  assert.equal(h.$('account').value, PLAN_A);
+  assert.equal(h.$('sync-owner').value, old.source_user_alias);
+  assert.equal(h.$('sync-owner').readOnly, true);
+  assert.equal(h.$('sync-source-account').readOnly, false);
+  assert.equal(h.$('sync-replacement-context').hidden, false);
+  h.submit('sync-key-form'); await settle();
+  assert.equal(h.calls.some(call => call.url.endsWith('/replace')), false);
+  h.change('sync-name', 'Invented combined browser');
+  h.change('sync-source-account', 'Invented debit account');
+  h.submit('sync-key-form'); await settle();
+  assert.deepEqual(h.calls.find(call => call.url.endsWith('/replace')), {
+    method: 'POST', url: `${BASE}/capabilities/${old.id}/replace`,
+    body: { name: 'Invented combined browser', source_account_alias: 'Invented debit account' },
+  });
+  assert.ok(old.revoked_at);
+  assert.equal(old.replaced_by_id, h.capabilities[1].id);
+  assert.equal(h.capabilities[1].view_type, 'both');
+  assert.equal(h.$('sync-key-value').value, TOKEN);
+  assert.equal(h.$('sync-owner').readOnly, false);
+  assert.equal(h.$('sync-replacement-context').hidden, true);
+  assert.equal([...h.$('sync-capabilities').children[0].querySelectorAll('button')].some(button => button.textContent === 'Ersätt'), false);
+  h.button('sync-capabilities', 'Ersätt').click(); await settle();
+  assert.equal(h.$('sync-source-account').value, 'Invented debit account');
+  assert.equal(h.$('sync-source-account').readOnly, true, 'an existing combined account cannot be edited during replacement');
+});
+
+test('leaving Connections clears a revealed key and suppresses a late reveal even after returning', async t => {
+  const h = await harness(t); await h.issue();
+  h.window.financeTabs.show('overview');
+  assert.equal(h.$('sync-key-value').value, '');
+  assert.equal(h.$('sync-new-key').hidden, true);
+  h.window.financeTabs.show('connections');
+  const waiting = deferred();
+  h.overrides.set(`POST ${BASE}/capabilities/${h.capabilities[0].id}/reveal`, () => waiting.promise);
+  h.button('sync-capabilities', 'Visa nyckeln').click(); await settle();
+  assert.equal(h.$('sync-key-fields').disabled, true);
+  h.window.financeTabs.show('bills'); h.window.financeTabs.show('connections');
+  waiting.resolve({ capability: clone(h.capabilities[0]), token: TOKEN }); await settle();
+  assert.equal(h.$('sync-key-value').value, '');
+  assert.equal(h.$('sync-new-key').hidden, true);
+  assert.equal(h.$('sync-key-fields').disabled, false);
+});
+
+test('a slow plan change cannot overwrite a newer replacement choice on that same plan', async t => {
+  const h = await harness(t); await h.issue();
+  const first = { ...clone(h.capabilities[0]), id: '30000000-0000-4000-8000-000000000031', account_id: PLAN_B,
+    name: 'Invented first replacement', source_user_alias: 'invented-person-b' };
+  const second = { ...clone(first), id: '30000000-0000-4000-8000-000000000032',
+    name: 'Invented newer replacement', source_account_alias: ' Invented stable debit ', view_type: 'invoices', recoverable: false };
+  h.capabilities.push(first, second); h.$('sync-reload-keys').click(); await settle();
+  const waiting = deferred();
+  h.window.refresh = async () => {
+    h.document.dispatchEvent(new h.window.CustomEvent('finance:account', { detail: { id: h.$('account').value } }));
+    await waiting.promise;
+  };
+  const replace = name => {
+    const row = [...h.$('sync-capabilities').children].find(item => item.querySelector('strong')?.textContent === name);
+    [...row.querySelectorAll('button')].find(button => button.textContent === 'Ersätt').click();
+  };
+  replace(first.name); await settle();
+  assert.equal(h.$('account').value, PLAN_B);
+  replace(second.name); await settle();
+  assert.equal(h.$('sync-name').value, second.name);
+  waiting.resolve(); await settle();
+  assert.equal(h.$('sync-name').value, second.name, 'the older waiting choice must not replace the newer intent');
+  assert.equal(h.$('sync-source-account').readOnly, true);
+  h.submit('sync-key-form'); await settle();
+  const request = h.calls.find(call => call.url.endsWith('/replace'));
+  assert.equal(request.url, `${BASE}/capabilities/${second.id}/replace`);
+  assert.equal(request.body.source_account_alias, second.source_account_alias, 'an immutable alias is sent byte-for-byte without trimming');
+  assert.equal(first.revoked_at, null);
+  assert.ok(second.revoked_at);
 });
 
 test('late queue and draft responses cannot repopulate a different selected account', async t => {
@@ -297,6 +449,8 @@ test('a draft link waits for login and selects its own plan before showing revie
   await settle();
   assert.equal(h.$('account').value, PLAN_B);
   assert.equal(h.$('sync-review').hidden, false);
+  assert.equal(h.$('tab-import').hidden, false);
+  assert.equal(h.$('tab-import-button').getAttribute('aria-selected'), 'true');
   assert.ok(h.$('sync-context').textContent.includes('Invented plan B'));
   assert.equal(h.field(0, 'identity').value, '');
   assert.equal(h.calls.some(call => call.method !== 'GET'), false);

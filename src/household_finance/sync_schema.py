@@ -65,6 +65,7 @@ def _uuid(value):
 
 UUIDText = Annotated[str, StringConstraints(min_length=36, max_length=36), AfterValidator(_uuid)]
 Alias = Annotated[str, StringConstraints(min_length=1, max_length=160), AfterValidator(_clean_text)]
+CapabilityName = Annotated[str, StringConstraints(min_length=1, max_length=80), AfterValidator(_clean_text)]
 Payee = Annotated[str, StringConstraints(min_length=1, max_length=200), AfterValidator(_clean_text)]
 OriginalStatus = Annotated[str, StringConstraints(min_length=1, max_length=300), AfterValidator(_clean_text)]
 WarningCode = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{0,79}$")]
@@ -79,13 +80,28 @@ class CapabilityInput(_Strict):
     source: Literal["seb"]
     source_user_alias: Alias
     source_account_alias: Alias | None = None
-    view_type: Literal["invoices", "payments"]
+    invoice_source_account_alias: Alias | None = None
+    view_type: Literal["invoices", "payments", "both"]
+    name: CapabilityName | None = None
 
     @model_validator(mode="after")
     def require_source_account(self):
-        if self.view_type == "payments" and self.source_account_alias is None:
+        if self.view_type in {"payments", "both"} and self.source_account_alias is None:
             raise ValueError("SOURCE_ACCOUNT_REQUIRED")
+        if self.view_type != "both" and self.invoice_source_account_alias is not None:
+            raise ValueError("INVOICE_SCOPE_UNEXPECTED")
+        if self.view_type == "both" and self.invoice_source_account_alias not in {None, self.source_account_alias}:
+            raise ValueError("SOURCE_ACCOUNT_SCOPE_CONFLICT")
         return self
+
+
+class CapabilityReplacement(_Strict):
+    name: CapabilityName | None = None
+    source_account_alias: Alias | None = None
+
+
+class RevealInput(_Strict):
+    pass
 
 
 class ObservationRow(_Strict):

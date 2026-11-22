@@ -6,6 +6,7 @@
   <title>Ekonomikontroll</title>
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/panel-tabs.js" defer></script>
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
 </head>
@@ -23,7 +24,15 @@
       <div class="page-heading"><div><span class="eyebrow">EKONOMIN FRAMÅT</span><h1>Vad behöver göras?</h1><p class="muted">Räkningar, kommande uttag och utrymmet på kontot.</p></div><span class="privacy-tag">Privat översikt</span></div>
       <form id="controls" class="controls"><label>Räkningsplan / konto<select id="account" required></select></label><label>Visningsdatum<input id="as-of" type="date" required></label><label>Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button type="submit">Uppdatera</button><button id="add-plan" type="button" class="quiet">Ny räkningsplan</button></form>
       <section id="empty-account" class="panel" hidden><h2>Skapa en räkningsplan</h2><p>Ge underlaget ett eget namn. Du kan börja med räkningarna innan ett gemensamt bankkonto finns. Använd separata planer för olika verkliga konton.</p><form id="account-form" class="inline-form"><label>Namn på planen<input id="new-alias" maxlength="100" placeholder="Till exempel Räkningar" required></label><button type="submit">Skapa räkningsplan</button></form></section>
+      <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panelens delar">
+        <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Översikt</button>
+        <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
+        <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
+        <button id="tab-connections-button" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections">Kopplingar</button>
+      </div>
+      <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
       <div id="results" hidden>
+      <section id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview-button" tabindex="0">
         <div id="scenario-notice" class="notice" hidden></div>
         <div id="payments-notice" class="notice" hidden><strong>Räkningsöversikt utan saldo</strong><p>Här ser du betalningsbehovet per datum och samlat framåt. Saldoprognosen visas när ett saldo för rätt konto har importerats.</p></div>
         <section class="cards" aria-label="Sammanfattning">
@@ -35,38 +44,25 @@
           <article id="payment-estimate-card" class="metric" hidden><span class="eyebrow">VARAV UPPSKATTAT</span><strong id="payment-estimate-value">—</strong><small>Ingår i betalningssumman</small></article>
           <article class="metric"><span class="eyebrow">FAKTUROR ATT HANTERA</span><strong id="action-value">—</strong><small>Godkänna eller kontrollera</small></article>
         </section>
-        <section id="warnings-panel" class="notice" hidden><h2>Underlag att kontrollera</h2><p>Beräkningen är preliminär. Okända kostnader kan öka betalningsbehovet.</p><ul id="warnings"></ul></section>
+        <section id="warnings-panel" class="notice coverage-notice" hidden>
+          <h2>Underlagets täckning</h2><p id="warnings-summary"></p>
+          <div id="attention-warning-group" hidden><h3>Behöver kontrolleras</h3><ul id="warnings"></ul></div>
+          <div id="coverage-warning-group" hidden><h3>Avläsning och status</h3><ul id="coverage-warnings"></ul></div>
+        </section>
         <section id="balance-panel" class="panel"><div class="section-heading"><div><h2>Saldo genom perioden</h2><p class="muted small">Datum utan känd ordningsföljd räknas med utgifter före insättningar.</p></div><label>Scenario<select id="scenario"><option value="planned">Planerade hushållsutgifter</option><option value="cautious">Försiktigt scenario</option><option value="registered">Bankens registrerade uppdrag</option></select></label></div><div id="chart" aria-label="Saldoprognos"></div><p id="scenario-summary" class="small"></p><details><summary>Visa saldo dag för dag</summary><div class="table-scroll"><table><thead><tr><th>Datum</th><th class="number">Lägst under dagen</th><th class="number">Vid dagens slut</th></tr></thead><tbody id="daily-rows"></tbody></table></div></details></section>
         <section id="payments-panel" class="panel" hidden><h2>Betalningsbehov per datum</h2><p class="muted small">Utgående planerade belopp, utan avdrag för insättningar. Känt täckningsdatum används i första hand; annars används betalnings- eller förfallodatum som uppskattning. Tidigare förfallna kostnader tas upp vid visningsdatumet.</p><div class="table-scroll"><table><thead><tr><th>Behövs inför</th><th class="number">Den dagen</th><th class="number">Varav uppskattat</th><th class="number">Summa till datumet</th></tr></thead><tbody id="payment-rows"></tbody></table></div><p id="payment-summary" class="small"></p></section>
+        <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
+      </section>
+      <section id="tab-bills" class="tab-panel" role="tabpanel" aria-labelledby="tab-bills-button" tabindex="0" hidden>
         <section class="panel"><div class="section-heading"><h2>Fakturor</h2><label>Visa<select id="invoice-filter"><option value="all">Alla fakturor</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallodag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
         <section class="panel"><h2 id="events-title">Kommande kontohändelser</h2><div class="table-scroll"><table><thead><tr><th>Händelse</th><th>Datum / täckning</th><th class="number">Belopp</th><th>Underlag</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
         <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
-        <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
+      </section>
       </div>
+      <section id="tab-import" class="tab-panel" role="tabpanel" aria-labelledby="tab-import-button" tabindex="0" hidden>
       <section id="extension-sync-panel" class="panel">
         <div class="section-heading"><div><span class="eyebrow">FRÅN WEBBLÄSAREN</span><h2>Avläsningar från SEB</h2></div><button id="sync-reload" type="button" class="quiet">Hämta avläsningar</button></div>
         <p>Tillägget importerar nya rader och känner igen sådant som redan finns. Här visas bara rader som behöver din hjälp för att kunna matchas.</p>
-        <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
-        <details id="sync-connection"><summary>Koppla webbläsartillägget</summary>
-          <p class="small">Skapa en nyckel för vald räkningsplan ovan. Den får importera avläsningar från en bestämd SEB-vy i 90 dagar. Du kan återkalla den här. Om banklistan saknar valuta används räkningsplanens valuta.</p>
-          <form id="sync-key-form">
-            <fieldset id="sync-key-fields" class="plain-fieldset">
-              <div class="image-form-grid">
-                <label>Vems bankvy ska läsas?<input id="sync-owner" required maxlength="160" autocomplete="off" placeholder="Ett eget namn för personen"></label>
-                <label>Vilken lista ska läsas?<select id="sync-view" required><option value="">Välj bankvy</option><option value="invoices">E-fakturor</option><option value="payments">Betalningsuppdrag</option></select></label>
-                <label>Bankkontots lokala namn<input id="sync-source-account" maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small>Kan lämnas tomt för en personlig fakturainkorg.</small></label>
-              </div>
-              <button id="sync-create-key" type="submit">Skapa kopplingsnyckel</button>
-            </fieldset>
-          </form>
-          <div id="sync-new-key" class="notice" hidden>
-            <p>Ange adressen och nyckeln i tilläggets anslutningsinställningar. Nyckeln visas bara nu.</p>
-            <label>Panelens adress<input id="sync-panel-address" readonly autocomplete="off"></label>
-            <label>Kopplingsnyckel<input id="sync-key-value" readonly autocomplete="off" spellcheck="false"></label>
-            <div class="inline-form"><button id="sync-copy-key" type="button" class="quiet">Kopiera nyckeln</button><button id="sync-hide-key" type="button" class="quiet">Dölj nyckeln</button></div>
-          </div>
-          <ul id="sync-capabilities" class="sync-list"></ul>
-        </details>
         <div id="sync-drafts" class="sync-list"></div>
         <div id="sync-review" hidden>
           <div class="section-heading"><h3>Granska osäkra rader</h3><button id="sync-close-review" type="button" class="quiet">Tillbaka till avläsningar</button></div>
@@ -134,6 +130,37 @@
         </div>
       </section>
       <section class="panel import-panel"><span class="eyebrow">STRUKTURERAT UNDERLAG</span><h2>Importera en JSON-fil</h2><p>Välj JSON-filen, granska innehållet och bekräfta sedan. Inga betalningar skickas till banken.</p><form id="import-form"><label>JSON-fil<input id="import-file" type="file" accept="application/json,.json" required></label><label class="checkbox"><input id="confirm-mapping" type="checkbox" required> Jag kopplar uppgifterna till vald räkningsplan eller konto och kontrollerar avgränsningen i förhandsgranskningen.</label><button type="submit">Förhandsgranska</button></form><div id="preview" hidden><h3>Granska före import</h3><p id="preview-summary"></p><ul id="preview-warnings"></ul><div class="table-scroll"><table><thead><tr><th>Typ / mottagare</th><th class="number">Belopp</th><th>Status</th><th>Ändring</th></tr></thead><tbody id="preview-rows"></tbody></table></div><details><summary>Alla fält, kontokopplingar och datum</summary><pre id="preview-json"></pre></details><button id="commit-import">Bekräfta och spara importen</button><button id="cancel-import" class="quiet">Avbryt</button></div></section>
+      </section>
+      <section id="tab-connections" class="tab-panel" role="tabpanel" aria-labelledby="tab-connections-button" tabindex="0" hidden>
+        <section id="sync-connection-panel" class="panel">
+          <div class="section-heading"><div><span class="eyebrow">WEBBLÄSARTILLÄGGET</span><h2>Dina kopplingar</h2></div><button id="sync-reload-keys" type="button" class="quiet">Uppdatera listan</button></div>
+          <p>En SEB-koppling kan läsa både e-fakturor och kommande betalningar. Här kan du se när dina nycklar används, visa dem igen och ersätta eller återkalla dem.</p>
+          <p id="sync-keys-summary" class="small muted"></p>
+          <ul id="sync-capabilities" class="sync-list"></ul>
+          <div id="sync-new-key" class="notice" hidden>
+            <h3 id="sync-key-title">Kopplingsnyckel</h3>
+            <p>Ange adressen och nyckeln i tillägget. Du kan visa nyckeln igen här medan den är giltig.</p>
+            <label>Panelens adress<input id="sync-panel-address" readonly autocomplete="off"></label>
+            <label>Kopplingsnyckel<input id="sync-key-value" readonly autocomplete="off" spellcheck="false"></label>
+            <div class="sync-actions"><button id="sync-copy-address" type="button" class="quiet">Kopiera adressen</button><button id="sync-copy-key" type="button" class="quiet">Kopiera nyckeln</button><button id="sync-hide-key" type="button" class="quiet">Dölj nyckeln</button></div>
+          </div>
+          <details id="sync-connection"><summary id="sync-key-form-title">Skapa en koppling</summary>
+            <p class="small">Nyckeln gäller vald räkningsplan, person och konto i 90 dagar. Både fakturor och kommande betalningar ingår. Om banklistan saknar valuta används räkningsplanens valuta.</p>
+            <p id="sync-replacement-context" class="notice" hidden>Den gamla nyckeln slutar fungera när ersättningen skapas. Spara sedan den nya nyckeln i tillägget. Räkningsplanen och personen behålls.</p>
+            <form id="sync-key-form">
+              <fieldset id="sync-key-fields" class="plain-fieldset">
+                <input id="sync-view" type="hidden" value="both">
+                <div class="image-form-grid">
+                  <label>Namn på kopplingen<input id="sync-name" required maxlength="80" autocomplete="off" value="SEB i Edge" placeholder="Till exempel Hemdatorns Edge"></label>
+                  <label>Vems bankvy ska läsas?<input id="sync-owner" required maxlength="160" autocomplete="off" placeholder="Ett eget namn för personen"></label>
+                  <label>Bankkontots lokala namn<input id="sync-source-account" required maxlength="160" autocomplete="off" placeholder="Till exempel Mitt räkningskonto"><small>Ett eget namn för kontot där kommande betalningar dras.</small></label>
+                </div>
+                <div class="sync-actions"><button id="sync-create-key" type="submit">Skapa kopplingsnyckel</button><button id="sync-cancel-replacement" type="button" class="quiet" hidden>Avbryt ersättning</button></div>
+              </fieldset>
+            </form>
+          </details>
+        </section>
+      </section>
       <footer>Panelen visar ditt importerade underlag. Godkännande av betalningar görs i banken.</footer>
     </div>
   </main>

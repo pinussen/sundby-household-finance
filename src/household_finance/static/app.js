@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let csrf = "", overview = null, previewId = null, today = "";
-let overviewEpoch = 0, previewEpoch = 0;
+let overviewEpoch = 0, previewEpoch = 0, sessionEpoch = 0;
 const money = value => {
   if (value === null || value === undefined) return "Okänt";
   const n = BigInt(String(value)), a = n < 0n ? -n : n;
@@ -25,10 +25,12 @@ const labels = {
   RECONCILIATION_REQUIRED: "En bokförd händelse behöver stämmas av mot saldot.", INCOMPLETE_COVERAGE: "Underlaget täcker inte hela den valda vyn.",
   UNKNOWN_DIRECT_DEBIT_AMOUNT: "Autogirobelopp saknas.", UNRESOLVED_LINK: "En koppling mellan poster behöver kontrolleras.",
   SYNTHETIC_EXAMPLE: "Helt påhittade testuppgifter.", ACCOUNT_MAPPING_CONFIRMED: "Uppgifterna har kopplats till valt konto.",
-  INCOMPLETE_COLLECTION: "Vyn är inte fullständigt inläst.", AMOUNT_UNKNOWN: "Beloppet är okänt.", DATE_UNKNOWN: "Datumet är okänt.",
+  INCOMPLETE_COLLECTION: "Avläsningen omfattar bara en del av vyn.", AMOUNT_UNKNOWN: "Beloppet är okänt.", DATE_UNKNOWN: "Datumet är okänt.",
+  COLLECTION_COVERAGE_UNVERIFIED: "De avlästa raderna är sparade, men tillägget kan inte bekräfta att hela banklistan var inläst.",
+  COLLECTION_READ_FAILED: "Senaste avläsningen misslyckades. Läs vyn igen.",
   OVERDUE_EVENT: "En tidigare förfallen kostnad behöver hanteras nu.", FUNDING_DEADLINE_UNKNOWN: "Exakt täckningsdatum saknas; förfallodagen används som uppskattning.",
   UNCERTAIN_INCOME: "En väntad insättning är osäker och tas inte med i det försiktiga scenariot.", FUTURE_OBSERVATION: "En observation ligger efter valt visningsdatum.",
-  COVERAGE_ENDS_BEFORE_HORIZON: "Underlaget täcker inte hela prognosperioden.", MISSING_COLLECTION: "Underlag från den här vyn saknas.",
+  COVERAGE_ENDS_BEFORE_HORIZON: "Underlaget täcker inte hela prognosperioden.", MISSING_COLLECTION: "Inte inläst ännu.",
   COVERAGE_STARTS_AFTER_PLAN: "Underlaget börjar efter prognosens startdatum.", FILTERED_COLLECTION: "Vyn är filtrerad och visar bara vissa statusar.",
   MATCH_REVIEW_REQUIRED: "En koppling eller motstridig observation behöver granskas.", LINK_TARGET_MISSING: "Den länkade posten saknas i underlaget.",
   LINK_CURRENCY_OR_DIRECTION_MISMATCH: "Länkade poster har olika valuta eller betalningsriktning.", CONFLICTING_LINKS: "Postens kopplingar är motstridiga.",
@@ -37,6 +39,18 @@ const labels = {
   BALANCE_DIFFERENCE_UNRECONCILED: "Skillnaden mellan bokfört och disponibelt saldo är inte förklarad.", RESERVATION_AMOUNT_MISMATCH: "Reservationen och den länkade betalningen har olika belopp.",
   UNCONFIRMED_PAYMENT: "Betalningen saknar säkert utförandeunderlag.", PAYMENT_FOR_CANCELLED_INVOICE: "Ett uppdrag är kopplat till en makulerad faktura.",
   INVOICE_STILL_OPEN: "Fakturan ligger fortfarande öppen trots bokförd betalning.", INVOICE_NOT_PROVEN_PAID: "Fakturan är hanterad men betalningen är inte bekräftad.",
+  PAYMENT_STATUS_UNCONFIRMED: "En faktura saknar betalningsstatus. Läs Kommande transaktioner för att kontrollera om den är inlagd för betalning.",
+  UNKNOWN_STATUS: "Betalningsstatus saknas i underlaget.",
+  MISSING_STABLE_ID: "Posten saknar en säker identitet och behöver kopplas till rätt tidigare post.",
+  OBSERVATION_CONFLICT: "Motstridiga uppgifter om samma post behöver kontrolleras.",
+  FUTURE_BOOKING: "En bokförd händelse har ett framtida datum och behöver kontrolleras.",
+  DIRECT_DEBIT_AMOUNT_UNKNOWN: "En autogirodragning saknar känt belopp.",
+  RESERVATION_AMOUNT_UNKNOWN: "En reservation saknar känt belopp.",
+  RULE_DATE_UNKNOWN: "En återkommande kostnad saknar känt datum.",
+  IMPORT_REVIEW_PENDING: "Några avlästa rader återstår att granska under Import.",
+  ROWS_REJECTED: "Några rader kunde inte läsas och ingår inte i avläsningen.",
+  TRUNCATED: "Avläsningen nådde sin gräns och kan ha utelämnat rader.",
+  INVALID_FORECAST_OPTIONS: "Kontrollera datum, period och buffert för beräkningen.",
   PAYMENT_EVIDENCE_MISSING: "Betalningsunderlag saknas.", UNCONFIRMED_DIRECT_DEBIT: "Autogirodragningen behöver bekräftas.",
   UNSUPPORTED_CURRENCY: "Valutan räknas inte in i SEK-prognosen.", COLLECTION_OBSERVATION_CONFLICT: "Motstridiga observationer av samma vy behöver granskas.",
   LINK_CLEARED: "Importen tar uttryckligen bort en tidigare koppling mellan poster.",
@@ -49,7 +63,16 @@ const viewNames = {balances:"Saldo",invoices:"Fakturor",payments:"Betalningar",b
 const typeNames = {balance:"Saldo",invoice:"Faktura",payment:"Betalning",booked_transaction:"Bokförd händelse",direct_debit:"Autogiro",direct_debit_mandate:"Medgivande",recurring_rule:"Återkommande post",reservation:"Reservation"};
 function message(text, error=false) { $("message").textContent=text; $("message").className=error?"error":""; $("message").hidden=false; }
 function clearPreview() { previewEpoch+=1; previewId=null; $("preview").hidden=true; $("preview-json").textContent=""; $("preview-rows").replaceChildren(); }
-function signedOut() { document.dispatchEvent(new Event("finance:signed-out")); overviewEpoch+=1; csrf=""; overview=null; clearPreview(); $("dashboard").hidden=true; $("identity").hidden=true; $("login-panel").hidden=false; for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart"]) $(id).replaceChildren(); }
+function signedOut() {
+  sessionEpoch+=1;overviewEpoch+=1;csrf="";overview=null;
+  document.dispatchEvent(new Event("finance:signed-out"));
+  clearPreview();$("dashboard").hidden=true;$("results").hidden=true;$("identity").hidden=true;$("login-panel").hidden=false;
+  for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart","warnings","coverage-warnings","account"])$(id).replaceChildren();
+  for(const id of ["balance-value","minimum-value","topup-value","action-value","payment-total-value","payment-next-value","payment-estimate-value"])$(id).textContent="—";
+  for(const id of ["balance-info","topup-info","payment-next-info","payment-summary","scenario-summary","warnings-summary","username"])$(id).textContent="";
+  $("warnings-panel").hidden=true;$("message").hidden=true;$("message").textContent="";
+  $("import-form").reset();$("account-form").reset();
+}
 async function api(path, options={}) {
   const method=options.method || "GET";
   const headers={...(options.headers || {})};
@@ -61,10 +84,46 @@ async function api(path, options={}) {
 }
 function cell(row,text,className="") { const td=document.createElement("td"); td.textContent=text; td.className=className; row.append(td); return td; }
 function noRows(tbody,columns,label) { if(!tbody.children.length) { const tr=document.createElement("tr");const td=cell(tr,label);td.colSpan=columns;tbody.append(tr); } }
-function warningText(warning) { const code=typeof warning==="string"?warning:warning.code;const label=labels[code] || String(code).toLowerCase().replaceAll("_"," ");return warning.view_type?`${viewNames[warning.view_type] || warning.view_type}: ${label}`:label; }
-function warningsInto(target,values) { target.replaceChildren();for(const warning of values || []) { const li=document.createElement("li");li.textContent=warningText(warning);target.append(li); } }
+function warningText(warning) {
+  const value=typeof warning==="string"?{code:warning}:warning || {};
+  const count=value.count || 1;
+  let label=labels[value.code] || "En uppgift i underlaget behöver kontrolleras.";
+  if(value.code==="PAYMENT_STATUS_UNCONFIRMED" && count>1)label=`${count} fakturor saknar betalningsstatus. Läs Kommande transaktioner för att kontrollera vilka som är inlagda för betalning.`;
+  else if(value.code==="INVOICE_NOT_PROVEN_PAID" && count>1)label=`${count} hanterade fakturor saknar bekräftad betalning.`;
+  else if(count>1)label+=` Gäller ${count} poster.`;
+  return value.view_type?`${viewNames[value.view_type] || "Underlag"}: ${label}`:label;
+}
+function groupWarnings(values) {
+  const groups=new Map();
+  for(const warning of values || []) {
+    const value=typeof warning==="string"?{code:warning}:warning;
+    if(!value || typeof value.code!=="string")continue;
+    const key=JSON.stringify([value.code,value.view_type || null]);
+    if(!groups.has(key))groups.set(key,{code:value.code,view_type:value.view_type,records:new Set()});
+    if(value.record_id)groups.get(key).records.add(value.record_id);
+  }
+  return [...groups.values()].map(({records,...value})=>({...value,count:Math.max(1,records.size)}));
+}
+function warningsInto(target,values) { target.replaceChildren();for(const warning of groupWarnings(values)) { const li=document.createElement("li");li.textContent=warningText(warning);target.append(li); } }
+const informationWarnings=new Set([
+  "MISSING_COLLECTION","COLLECTION_COVERAGE_UNVERIFIED","PAYMENT_STATUS_UNCONFIRMED","UNKNOWN_STATUS",
+  "FUNDING_DEADLINE_UNKNOWN","PARTIAL_EXTENSION_OBSERVATION","LOCAL_FINGERPRINT_IDENTITY",
+  "PLAN_CURRENCY_ASSUMED","ACCOUNT_MAPPING_CONFIRMED","SYNTHETIC_EXAMPLE",
+]);
+function renderOverviewWarnings(values,provisional) {
+  const warnings=values || [], attention=[], information=[];
+  for(const warning of warnings)(informationWarnings.has(typeof warning==="string"?warning:warning.code)?information:attention).push(warning);
+  warningsInto($("warnings"),attention);warningsInto($("coverage-warnings"),information);
+  $("attention-warning-group").hidden=!attention.length;
+  $("coverage-warning-group").hidden=!information.length;
+  $("warnings-panel").hidden=!provisional && !warnings.length;
+  $("warnings-panel").classList.toggle("has-attention",Boolean(attention.length));
+  $("warnings-summary").textContent=provisional
+    ? "Beräkningen utgår från det som har lästs in. Kostnader som saknas i underlaget kan tillkomma."
+    : "Beräkningen utgår från det importerade underlaget.";
+}
 function minorInput() { const value=$("buffer").value.trim().replace(",",".");if(!/^\d+(\.\d{1,2})?$/.test(value)) throw new Error("Ange bufferten i kronor, med högst två decimaler.");const [whole,fraction=""]=value.split(".");return String(BigInt(whole)*100n+BigInt(fraction.padEnd(2,"0"))); }
-async function loadAccounts() { const data=await api("/api/accounts");const selected=$("account").value;$("account").replaceChildren();for(const item of data.accounts){const option=document.createElement("option");option.value=item.id;option.textContent=item.alias;$("account").append(option);}if(data.accounts.some(a=>a.id===selected))$("account").value=selected;$("empty-account").hidden=!!data.accounts.length;$("results").hidden=!data.accounts.length;return data.accounts.length; }
+async function loadAccounts() { const generation=sessionEpoch,data=await api("/api/accounts");if(generation!==sessionEpoch || !csrf)return 0;const selected=$("account").value;$("account").replaceChildren();for(const item of data.accounts){const option=document.createElement("option");option.value=item.id;option.textContent=item.alias;$("account").append(option);}if(data.accounts.some(a=>a.id===selected))$("account").value=selected;$("empty-account").hidden=!!data.accounts.length;return data.accounts.length; }
 async function refresh() {
   const requestEpoch=++overviewEpoch;
   document.dispatchEvent(new CustomEvent("finance:account",{detail:{id:$("account").value}}));
@@ -118,7 +177,7 @@ function renderPaymentSchedule() {
     cell(tr,money(item.outgoing_minor),"number");cell(tr,money(item.estimated_minor),"number");cell(tr,money(item.cumulative_outgoing_minor),"number");body.append(tr);
   }
   noRows(body,4,"Inga kända daterade betalningar i perioden.");
-  $("payment-summary").textContent=schedule?.provisional?"Summan är preliminär. Poster med okänt belopp eller datum behöver klarläggas och kan öka betalningsbehovet.":"Summan omfattar de planerade utbetalningarna i det importerade underlaget. Insättningar är inte avdragna.";
+  $("payment-summary").textContent=schedule?.provisional?"Summan gäller kända utbetalningar i det inlästa underlaget. Ytterligare kostnader kan tillkomma.":"Summan omfattar de planerade utbetalningarna i det importerade underlaget. Insättningar är inte avdragna.";
 }
 function renderOverview() {
   const paymentsOnly=overview.view_mode==="payments_only";
@@ -132,7 +191,7 @@ function renderOverview() {
   $("action-value").textContent=String((overview.invoices || []).filter(i=>i.action_required).length);
   const shownWarnings=paymentsOnly?paymentWarnings():overview.warnings;
   const provisional=paymentsOnly?overview.payment_schedule?.provisional:overview.provisional;
-  $("warnings-panel").hidden=!provisional && !(shownWarnings || []).length;warningsInto($("warnings"),shownWarnings);
+  renderOverviewWarnings(shownWarnings,provisional);
   $("scenario-notice").hidden=$("as-of").value===today&&!overview.synthetic_only;$("scenario-notice").textContent=`${overview.synthetic_only?"Påhittad testekonomi. ":""}Beräkningen utgår från visningsdatum ${$("as-of").value}.`;
   renderInvoices();if(paymentsOnly)renderPaymentSchedule();else renderScenario();const events=$("event-rows");events.replaceChildren();
   const paymentIds=new Set((overview.payment_schedule?.daily || []).flatMap(item=>item.event_ids || []));
@@ -140,9 +199,9 @@ function renderOverview() {
   for(const event of overview.events || []){if(paymentsOnly&&!paymentIds.has(event.event_id))continue;const tr=document.createElement("tr");cell(tr,event.label || typeNames[event.kind] || event.kind);cell(tr,event.at?instant(event.at):day(event.date));cell(tr,`${paymentsOnly?"":event.direction==="in"?"+":"−"}${money(event.amount_minor)}`,"number");cell(tr,event.estimated?"Uppskattning":"Observerad uppgift");events.append(tr);}noRows(events,4,"Inga kända kommande betalningar eller kontohändelser i perioden.");
   const unknown=$("unknown-rows");unknown.replaceChildren();$("unknown-panel").hidden=!(overview.unknown_items || []).length;for(const item of overview.unknown_items || []){const tr=document.createElement("tr");cell(tr,item.counterparty || typeNames[item.record_type] || "Okänd post");cell(tr,recordMoney(item),"number");cell(tr,warningText(item));unknown.append(tr);}
   const observations=$("observations");observations.replaceChildren();const entries=Array.isArray(overview.last_observations)?overview.last_observations:Object.entries(overview.last_observations || {}).map(([view_type,value])=>typeof value==="object"?{view_type,...value}:{view_type,observed_at:value});
-  for(const observation of entries){const item=document.createElement("div");item.className="observation";item.textContent=viewNames[observation.view_type] || observation.view_type || "Underlag";const time=document.createElement("small");time.textContent=instant(observation.observed_at);item.append(time);const coverage=document.createElement("small");coverage.textContent=({complete:"Fullständigt inom urvalet",partial:"Delvis inläst",failed:"Inläsning misslyckades",unknown:"Okänd täckning"})[observation.coverage] || "Okänd täckning";item.append(coverage);const owner=document.createElement("small");owner.textContent=`${bankName(observation.source)}${observation.source_user_alias?` · ${observation.source_user_alias}`:""}`;item.append(owner);observations.append(item);}
+  for(const observation of entries){const item=document.createElement("div");item.className="observation";item.textContent=viewNames[observation.view_type] || observation.view_type || "Underlag";const time=document.createElement("small");time.textContent=instant(observation.observed_at);item.append(time);const coverage=document.createElement("small");coverage.textContent=({complete:"Fullständigt inom urvalet",unverified:"Hela listans täckning är inte bekräftad",incomplete:"Delvis inläst",partial:"Delvis inläst",failed:"Inläsning misslyckades",unknown:"Okänd täckning"})[observation.coverage_detail || observation.coverage] || "Okänd täckning";item.append(coverage);if(Number.isInteger(observation.rows_observed)){const rows=document.createElement("small");rows.textContent=`${observation.rows_observed} ${observation.rows_observed===1?"rad":"rader"} avlästa`;item.append(rows);}const owner=document.createElement("small");owner.textContent=`${bankName(observation.source)}${observation.source_user_alias?` · ${observation.source_user_alias}`:""}`;item.append(owner);observations.append(item);}
 }
-async function signedIn() { const session=await api("/api/session");csrf=session.csrf;today=session.today;$("username").textContent=session.username;$("identity").hidden=false;$("login-panel").hidden=true;$("dashboard").hidden=false;document.dispatchEvent(new CustomEvent("finance:signed-in",{detail:{username:session.username}}));if(!$("as-of").value)$("as-of").value=new URLSearchParams(location.search).get("as_of") || today;if(await loadAccounts())await refresh(); }
+async function signedIn() { const generation=++sessionEpoch;$("results").hidden=true;const session=await api("/api/session");if(generation!==sessionEpoch)return;csrf=session.csrf;today=session.today;$("username").textContent=session.username;$("identity").hidden=false;$("login-panel").hidden=true;$("dashboard").hidden=false;document.dispatchEvent(new CustomEvent("finance:signed-in",{detail:{username:session.username}}));if(!$("as-of").value)$("as-of").value=new URLSearchParams(location.search).get("as_of") || today;const count=await loadAccounts();if(generation===sessionEpoch && count)await refresh(); }
 async function safely(action) { try {$("message").hidden=true;await action();}catch(error){message(error.message,true);} }
 $("login-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{const data=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("login-user").value,password:$("login-password").value})});$("login-password").value="";csrf=data.csrf;await signedIn();});});
 $("logout").addEventListener("click",()=>safely(async()=>{await api("/api/logout",{method:"POST",body:"{}"});signedOut();}));

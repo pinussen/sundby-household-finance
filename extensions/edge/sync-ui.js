@@ -11,10 +11,10 @@ const MESSAGES = Object.freeze({
   NOT_CONNECTED: 'Spara panelens adress och importnyckel under Koppla panelen först.',
   INVALID_UPLOAD: 'Läsresultatet kunde inte verifieras för överföring. Läs listan på nytt.',
   UPLOAD_TOO_LARGE: 'Läsresultatet är för stort för överföring. Inga fler rader kan skickas i detta underlag.',
-  IMPORT_KEY_REJECTED: 'Panelen godkände inte importnyckeln. Skapa en ny nyckel i panelen och spara kopplingen igen.',
+  IMPORT_KEY_REJECTED: 'Panelen godkände inte importnyckeln. Kontrollera giltigheten under Kopplingar i panelen. Där kan du hämta din nyckel igen eller ersätta en utgången nyckel.',
   UPLOAD_CONFLICT: 'Panelen har ett annat underlag med samma överförings-ID. Läs listan på nytt innan du skickar igen.',
   UPLOAD_REJECTED: 'Panelen avvisade läsresultatet. Kontrollera att panelen stöder den här tilläggsversionen.',
-  SYNC_VIEW_MISMATCH: 'Den sparade nyckeln gäller en annan bankvy. Skapa en nyckel för Betalningsuppdrag i panelen, med samma räkningsplan och källperson samt kontots lokala namn. Spara den under Koppla panelen och skicka igen.',
+  SYNC_VIEW_MISMATCH: 'Den sparade nyckeln gäller bara en bankvy. Ersätt den med en gemensam nyckel för fakturor och betalningar under Kopplingar i panelen. Spara den här och skicka igen.',
   TRY_LATER: 'Panelen tar inte emot fler underlag just nu. Vänta en stund och försök igen med samma läsresultat.',
   NETWORK_FAILED: 'Panelen kunde inte nås säkert. Underlaget kan ha tagits emot utan kvitto. Försök igen med samma läsresultat.',
   UPLOAD_TIMEOUT: 'Panelens kvitto dröjde för länge. Underlaget kan ha tagits emot. Försök igen med samma läsresultat.',
@@ -58,7 +58,7 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
       ? `Mottagare: ${current.origin}` : 'Ingen panel är kopplad ännu.';
     ui['token-hint'].textContent = current.configured
       ? 'En importnyckel finns sparad. Lämna fältet tomt för att behålla den till samma adress.'
-      : 'Skapa en separat importnyckel i panelen. Klistra aldrig in en banknyckel eller bankkod här.';
+      : 'Hämta din importnyckel under Kopplingar i panelen. En gemensam nyckel fungerar för både fakturor och kommande betalningar.';
   }
   function resetReceipt() {
     receipt = null;
@@ -91,9 +91,9 @@ export function createSyncUi({ document, client = createPanelSyncClient(),
     ui['send-section'].hidden = false;
     const upcoming = observation.schema_version === 'sundby-seb-read-v3';
     status('send-status', current.connected
-      ? (upcoming ? 'Det här är inlagda betalningar. Använd en kopplingsnyckel för Betalningsuppdrag och det konto som visas i banken. Panelen känner igen tidigare poster.'
+      ? (upcoming ? 'Det här är inlagda betalningar. Samma gemensamma kopplingsnyckel används som för fakturorna. Kontrollera att kontot som visas i banken hör till kopplingen.'
         : 'Panelen sparar nya rader och känner igen sådant som redan finns. Bara osäkra matchningar behöver granskas.')
-      : (upcoming ? 'Koppla panelen med en nyckel för Betalningsuppdrag för att importera dessa rader.'
+      : (upcoming ? 'Koppla panelen med en gemensam nyckel för fakturor och betalningar för att importera dessa rader.'
         : 'Koppla panelen nedan för att importera dessa rader.'));
     updateButtons();
   }

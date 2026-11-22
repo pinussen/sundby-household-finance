@@ -1,6 +1,6 @@
 # Importkontrakt och första tekniska prov
 
-Version 0.11, 2026-11-22, för panelpaket 0.7.0 och Edge-tillägg 0.4.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** SEB-läsningen och VM-kopplingen i 0.5.0/0.2.0 är godkända av användaren. Nytt är v3-underlag för SEB:s identifierade kommande inrikes utbetalningar; tidigare fakturaimport och igenkänning behålls. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
+Version 0.12, 2026-11-22, för panelpaket 0.8.0 och Edge-tillägg 0.5.0. **Fil- och bildimport granskas; tilläggets kompletta entydiga rader importeras automatiskt.** Nytt är gemensamma återhämtningsbara kopplingsnycklar och sparad effektiv vy per överföring; observationsformaten v1/v2/v3 är oförändrade. JSON nedan är helt syntetiska exempel på projektets eget format. Kontraktet gäller både SQLite och PostgreSQL. Faktisk provstatus finns i [DESIGN.md](DESIGN.md).
 
 ## 1. Beslut för nästa bankimportetapp
 
@@ -30,7 +30,7 @@ Sparningen binds till bildjobb, ägare och senaste förhandsgranskning. En äldr
 
 ### Alternativ avläsning i desktopwebben
 
-[Edge-tillägget 0.4.0](EDGE_EXTENSION.md) läser den redan provade SEB-vyn efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor. **Skicka till panelen** startar automatisk import och igenkänning enligt avsnitt 6. Observationsformaten `sundby-seb-read-v1`/`v2`/`v3` är inte giltiga filer för vanlig JSON-import. Plan och källkontext binds till nyckeln. Lokala matchningar ersätter det tidigare kravet att välja ny eller befintlig post för varje rad.
+[Edge-tillägget 0.5.0](EDGE_EXTENSION.md) läser den redan provade SEB-vyn efter vanlig bankinloggning och visar tillåtna fält och kontrollsummor. **Skicka till panelen** startar automatisk import och igenkänning enligt avsnitt 6. Observationsformaten `sundby-seb-read-v1`/`v2`/`v3` är inte giltiga filer för vanlig JSON-import. Plan och källkontext binds till nyckeln. Lokala matchningar ersätter det tidigare kravet att välja ny eller befintlig post för varje rad.
 
 Edge på datorn är valt som första lokala mål. `activeTab` ger tillfällig åtkomst efter en användarhandling och kombineras med `scripting`. Ett isolerat skript läser huvudramens DOM, inklusive öppna skugg-DOM-rötter och deras tilldelade slot-innehåll. Inbäddade ramars dokument och stängda skugg-DOM-rötter läses inte. Detta stöds av [Chromes dokumentation om activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) och [content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). Användaren har återrapporterat att det avgränsade lokala SEB-läsprovet med 0.1.2 lyckas. Detta avslutar det provet, men fastställer inte fullständig listtäckning, alla fälts betydelse, betalningsstatus eller bankidentitet.
 
@@ -203,13 +203,17 @@ Första implementationen stoppar filen vid struktur-/schemafel i stället för a
 
 ## 6. Direktöverföring från Edge till panelen
 
-Automatiken infördes i panel 0.6.0 och tillägg 0.3.0. Panel 0.7.0 och tillägg 0.4.0 lägger till v3 för kommandevyn. Flödet är **avläsning → användarstartad överföring → automatisk igenkänning/import → granskning endast av tvetydiga rader**. Nyckeln har begränsad skrivrätt för validerade observationer inom sin plan och källomfattning. Den kan inte läsa planer, ekonomiposter, utkast eller kandidater och kan inte granska kvarvarande rader. Ingen bankbetalning eller banksession ingår. Den redan återrapporterat fungerande VM-transporten är ett avslutat prov.
+Automatiken infördes i panel 0.6.0 och tillägg 0.3.0. Panel 0.7.0 och tillägg 0.4.0 lade till v3 för kommandevyn. Panel 0.8.0 ger en gemensam nyckel för båda vyerna. Flödet är **avläsning → användarstartad överföring → automatisk igenkänning/import → granskning endast av tvetydiga rader**. Nyckeln har begränsad skrivrätt för validerade observationer inom sin plan och källomfattning. Den kan inte läsa planer, ekonomiposter, utkast eller kandidater och kan inte granska kvarvarande rader. Ingen bankbetalning eller banksession ingår. Den redan återrapporterat fungerande VM-transporten är ett avslutat prov.
 
 ### Parning och behörighet
 
-Panelens inloggade användare skapar en nyckel med exakt `account_id`, `source="seb"`, `source_user_alias`, `source_account_alias` och `view_type="invoices"|"payments"`. Källkontoalias får vara null för en personlig fakturainkorg och krävs för betalningar. Servern binder identiteten till panelens användare, aldrig till ett användarnamn i uppladdningsbody. Samma lokala alias ska återanvändas för samma källperson/konto.
+Panelens inloggade användare skapar en nyckel med `account_id`, `source="seb"`, `source_user_alias`, `source_account_alias`, `view_type="invoices"|"payments"|"both"` samt valfritt `name` (1–80 tecken). Gemensam nyckel kräver kontoalias för betalningar och har ett separat valfritt `invoice_source_account_alias`, normalt null för fakturainkorgen. Om fakturainkorgen redan har kontoalias måste det matcha betalningsaliaset; olika verkliga konton hör till olika planer. Servern binder identiteten till panelens användare, aldrig till ett användarnamn i uppladdningsbody. Samma lokala alias ska återanvändas.
 
-Nyckeln är `hf_sync_` följt av 43 slumpmässiga base64url-tecken (256 bitars slump). Rånyckeln visas en gång och lagras inte på servern; där sparas SHA-256-hash, scope, utgångstid och återkallelse. Den gäller i 90 dagar. Högst fem aktiva nycklar och 25 behållna nyckelposter tillåts per användare. Återkallning stoppar nya överföringar och återförsök; ägarens redan mottagna utkast går fortfarande att granska.
+För `both` används den gamla v1/v2-observationen som fakturaunderlag och v3 som betalningsunderlag. Den effektiva vyn och källkontoaliaset sparas per utkast och används genom import, granskning och matchning. Äldre nycklar fortsätter välja sin ursprungliga vy för v1/v2. Befintliga fingeravtryck återanvänds eftersom matchningens omfattning fortfarande består av plan, bank, källperson, effektivt kontoalias och posttyp, aldrig av nyckel-ID.
+
+Tokenformatet är oförändrat: `hf_sync_` följt av 43 base64url-tecken. Från 0.8.0 härleds nya nycklar med HMAC-SHA-256 från en 256-bitars privat installationshemlighet, nyckelpostens ID och en slumpnonce. Tokenhash och återhämtningsmetadata ligger i vald databas; installationshemligheten finns i `extension-sync.key` under privat datakatalog. Båda krävs för återhämtning efter installationens återläsning. Äldre slumpmässiga hashnycklar fortsätter fungera men kan inte visas igen. Se [integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050).
+
+Nyckeln gäller i 90 dagar. Högst fem aktiva nycklar och 25 behållna nyckelposter tillåts per användare. Listan innehåller även namn, senaste framgångsrika observation/återförsök (`last_used_at`), återhämtningsbarhet och eventuell efterföljare. Återkallning stoppar nya överföringar och återförsök; ägarens redan mottagna utkast går fortfarande att granska.
 
 Tillägget sparar endast panelens HTTPS-origin och nyckeln i `chrome.storage.local`, med `TRUSTED_CONTEXTS`; bankrader ligger endast i popupens minne före överföring. **Spara koppling** begär användarens valfria behörighet till vald HTTPS-värd. Behörighetsmönstret kan täcka fler portar på den värden, men fetch binds till den exakta lokalt valda origin inklusive port. Undersökvägar, inbäddade lösenord, query/fragment och icke-HTTPS-adresser avvisas. **Glöm koppling** tar bort lokala inställningar och försöker ta bort värdbehörigheten. Misslyckad behörighetsrensning ger en varning om att kontrollera tilläggets behörigheter i Edge. Återkallning på servern är en separat knapp i panelen.
 
@@ -219,7 +223,9 @@ Anropet går från popupens egen kontext, aldrig från bankens content script. D
 
 | Operation | Endpoint och krav |
 |---|---|
-| Lista/skapa nycklar | `GET/POST /api/extension-sync/capabilities`; personlig panelinloggning, POST kräver HTTPS och vanlig origin/CSRF. Rånyckeln returneras bara vid skapande. |
+| Lista/skapa nycklar | `GET/POST /api/extension-sync/capabilities`; personlig panelinloggning, POST kräver HTTPS och vanlig origin/CSRF. Listan saknar råtoken; skapande returnerar `{capability, token}`. |
+| Visa nyckel igen | `POST /api/extension-sync/capabilities/{id}/reveal`, body `{}`; ägarens panelinloggning, HTTPS och origin/CSRF. Bara aktiv återhämtningsbar nyckel. Returnerar `{capability, token}`, aldrig masterhemligheten. Svar får inte cachas. |
+| Ersätt med gemensam nyckel | `POST /api/extension-sync/capabilities/{id}/replace`, valfritt `name` och `source_account_alias`; ägarens panelinloggning, HTTPS och origin/CSRF. Plan/källperson/fakturainkorgens omfattning ärvs; betalningsalias krävs om det saknades. Befintligt icke-null kontoalias får inte ändras, även när föregångaren är en fakturanyckel. Atomisk spärr av föregångaren och en enda efterföljare; upprepat ersättningsanrop ger `SYNC_CAPABILITY_REPLACED` (409). |
 | Återkalla nyckel | `DELETE /api/extension-sync/capabilities/{id}`; ägarens panelinloggning och CSRF. |
 | Lämna in avläsning | `POST /api/extension-sync/observations`; HTTPS, exakt en `Authorization: Bearer ...`, ingen Cookie-header, JSON-body med exakt `{upload_id, observation}`. Ingen cookieautentisering; entydiga rader kan importeras automatiskt. |
 | Lista/läs utkast | `GET /api/extension-sync/drafts?account_id=...` respektive `GET /api/extension-sync/drafts/{id}`; endast ägarens panelinloggning. Listan innehåller bara väntande, giltiga utkast. |
@@ -231,7 +237,7 @@ Observationen valideras mot `sundby-seb-read-v1`/`seb-dom-probe-v1` eller v2-par
 
 V3-paret `sundby-seb-read-v3`/`seb-dom-probe-v3` använder i stället exakt `view_type="payments"` och det obligatoriska extra rotfältet `evidence_scope="seb_upcoming_domestic"`. Radfält är samma som v2. Varje v3-rad kräver mottagartext, positiv absolut öressträng, giltigt visat datum, `date_kind="bank_payment_date"`, `payment_state="scheduled"` och `status_original=null`. Referens får vara null eller uttrycklig text; den nya läsaren öppnar inga detaljer och lämnar den null. Inga riktnings-, konto- eller saldofält tillåts i raden. Endast uttryckligt negativa bankbelopp kan bli v3-utbetalningar; inkomster/nollbelopp utelämnas med varning. Den specifikt identifierade vyn ger statusunderlaget, inte en påhittad radetikett. Proveniensen bevaras som fast antagandetext och samlingsbeskrivning, inte som en uppskattningsregel.
 
-V3 kräver en nyckel med `view_type="payments"` och lokalt källkontoalias. Annan nyckel ger `SYNC_VIEW_MISMATCH` (HTTP 400) före ekonomisk import. V1/v2 får inte innehålla `evidence_scope` och behåller exakt tidigare regler. V3 kan inte hävda bokförd, misslyckad eller annan radstatus. Klient och server validerar samma kontrakt; det är inte kryptografiskt bevis från banken.
+V3 kräver en nyckel med `view_type="payments"` eller `"both"` och lokalt källkontoalias. Annan nyckel ger `SYNC_VIEW_MISMATCH` (HTTP 400) före ekonomisk import. V1/v2 får inte innehålla `evidence_scope` och behåller exakt tidigare regler. V3 kan inte hävda bokförd, misslyckad eller annan radstatus. Klient och server validerar samma kontrakt; det är inte kryptografiskt bevis från banken.
 
 Extra fält, dubbla JSON-nycklar, felaktiga datatyper och påhittade bank-ID:n avvisas. Godkända textfält renderas som text. Hela uppladdningen är högst 256 KiB; framtida observationer utöver fem minuters klockmarginal avvisas. Inga råa siddata eller autentiseringsfält ingår.
 
@@ -259,7 +265,7 @@ Bara tvetydiga rader behålls som granskningsunderlag med ursprungliga radnummer
 
 Automatisk matchning och import sker under databasens gemensamma lås och i samma transaktion på båda motorerna. Lokal identitet, ekonomipost, koppling, kvitto och matchningsmetadata ska sparas tillsammans. Granskningscommit binder också ägare, preview och revision i samma transaktion. Den vanliga `/api/import/commit` får inte kringgå tilläggsflödets kontroll.
 
-Högst 20 väntande utkast, 1 000 behållna överföringsposter och 30 autentiserade uppladdningsförsök per minut och nyckel tillåts. Felaktigt innehåll med giltig nyckel räknas mot minutgränsen. Kvarvarande underlag kan granskas i sju dagar och rensas vid commit, borttagning eller utgång. Begränsad återförsöksmetadata behålls till nyckelns utgång plus sju dagar. Gallring körs vid start, periodiskt och vid skrivoperationer.
+Högst 20 väntande utkast, 1 000 behållna överföringsposter och 30 autentiserade uppladdningsförsök per minut och nyckel tillåts. Felaktigt innehåll med giltig nyckel räknas mot minutgränsen. Kvarvarande underlag kan granskas i sju dagar och rensas vid commit, borttagning eller utgång. Begränsad återförsöksmetadata behålls till nyckelns utgång eller återkallelse plus sju dagar, det som inträffar först. Gallring körs vid start, periodiskt och vid skrivoperationer.
 
 Sparade ekonomiposter och deras lokala matchningar hör till databasens ordinarie privata bevarande och överlever nyckelns utgång. De omfattas inte av utkastens sjudagarsfrist; annars skulle nya avläsningar skapa dubletter igen. Backup innehåller matchningarna och följer installationens separata skydds-/gallringspolicy.
 

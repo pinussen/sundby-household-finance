@@ -81,6 +81,103 @@ def test_unapproved_invoice_is_a_real_planning_need():
     assert result["scenarios"]["registered"]["end_balance_minor"] == 1_000_000
 
 
+def test_new_invoices_without_status_have_one_truthful_warning_each_and_keep_their_costs():
+    bills = []
+    for index, amount in enumerate((10101, 20202, 30303), 1):
+        bill = invoice(f"invented-unconfirmed-{index}", amount)
+        bill.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+                    warnings=["UNKNOWN_STATUS"], counterparty=f"Fiktiv Statusrad {index}")
+        bills.append(bill)
+    result = overview([balance(), *bills])
+    assert result["end_balance_minor"] == 1_000_000 - 60606
+    assert result["provisional"] is True
+    assert all(row["status"] == "status_unknown" and row["label"] == "Betalningsstatus saknas"
+               and row["action_required"] is True for row in result["invoices"])
+    assert all(row["warnings"] == ["PAYMENT_STATUS_UNCONFIRMED"] for row in result["invoices"])
+    assert len(result["warnings"]) == 3
+    assert not ({"UNKNOWN_STATUS", "MATCH_REVIEW_REQUIRED", "INVOICE_NOT_PROVEN_PAID"} & codes(result))
+
+
+@pytest.mark.parametrize("extra", [
+    {"warnings": ["UNKNOWN_STATUS", "OBSERVATION_CONFLICT"]},
+    {"match_state": "needs_review"},
+    {"source_record_id": None, "warnings": ["UNKNOWN_STATUS", "MISSING_STABLE_ID"]},
+])
+def test_real_identity_or_observation_problems_are_not_softened_to_missing_status(extra):
+    bill = invoice()
+    bill.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+                warnings=["UNKNOWN_STATUS"])
+    bill.update(extra)
+    result = overview([balance(), bill])
+    assert result["invoices"][0]["status"] == "needs_review"
+    assert result["invoices"][0]["action_required"] is True
+    assert "MATCH_REVIEW_REQUIRED" in codes(result)
+    assert result["end_balance_minor"] == 700_000
+
+
+@pytest.mark.parametrize("payment_evidence", [None, "scheduled", "booked"])
+def test_broken_link_is_not_softened_by_unknown_status_or_a_different_payment(payment_evidence):
+    bill = invoice()
+    bill.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+                warnings=["UNKNOWN_STATUS"], linked_payment_id="invented-missing-payment")
+    rows = [balance(), bill]
+    if payment_evidence == "scheduled":
+        rows.append(payment())
+    elif payment_evidence == "booked":
+        rows.append(transaction(linked_payment_id=None))
+    result = overview(rows)
+    shown = result["invoices"][0]
+    assert shown["status"] == "needs_review"
+    assert shown["action_required"] is True
+    assert "LINK_TARGET_MISSING" in shown["warnings"]
+    assert bill["linked_payment_id"] == "invented-missing-payment"
+    # Known payments still determine cash needs; only the misleading badge
+    # and resolution of this separate relationship conflict are prevented.
+    assert result["end_balance_minor"] == (1_000_000 if payment_evidence == "booked" else 700_000)
+
+
+@pytest.mark.parametrize("target_values", [{"currency": "EUR"}, {"direction": "in"}])
+def test_invalid_link_currency_or_direction_is_not_just_missing_payment_status(target_values):
+    bill = invoice()
+    bill.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+                warnings=["UNKNOWN_STATUS"], linked_payment_id="invented-wrong-target")
+    target = payment("invented-wrong-target", linked_invoice_id=None, **target_values)
+    result = overview([balance(), bill, target])
+    shown = result["invoices"][0]
+    assert shown["status"] == "needs_review"
+    assert shown["action_required"] is True
+    assert "LINK_CURRENCY_OR_DIRECTION_MISMATCH" in shown["warnings"]
+    assert shown["remaining_minor"] == 300_000
+
+
+@pytest.mark.parametrize("state,warning,status", [
+    ("unknown", "PAYMENT_STATUS_UNCONFIRMED", "status_unknown"),
+    ("handled", "INVOICE_NOT_PROVEN_PAID", "needs_review"),
+])
+def test_missing_invoice_status_is_not_described_as_an_observed_handled_invoice(state, warning, status):
+    bill = invoice()
+    bill.update(invoice_state=state, payment_state="unknown", needs_review=True, warnings=["UNKNOWN_STATUS"])
+    result = overview([balance(), bill])
+    shown = result["invoices"][0]
+    assert shown["status"] == status
+    assert shown["warnings"] == [warning]
+    assert shown["action_required"] is True
+    assert result["end_balance_minor"] == 700_000
+
+
+def test_missing_amount_or_date_still_requires_review_beyond_the_status_label():
+    amount = invoice("invented-missing-amount", None)
+    amount.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+                  warnings=["UNKNOWN_STATUS", "UNKNOWN_AMOUNT"])
+    day = invoice("invented-missing-date")
+    day.update(invoice_state="unknown", payment_state="unknown", needs_review=True,
+               warnings=["UNKNOWN_STATUS"], invoice_due_date=None, funds_required_by=None)
+    result = overview([balance(), amount, day])
+    assert all(row["status"] == "needs_review" and row["action_required"] for row in result["invoices"])
+    assert {"AMOUNT_UNKNOWN", "DATE_UNKNOWN", "PAYMENT_STATUS_UNCONFIRMED"} <= codes(result)
+    assert result["provisional"] is True
+
+
 @pytest.mark.parametrize("state,label", [("scheduled", "Signerad"), ("booked", "Betald")])
 def test_invoice_status_label_is_visible_without_inventing_a_payment(state, label):
     bill = invoice()
@@ -94,6 +191,12 @@ def test_invoice_status_label_is_visible_without_inventing_a_payment(state, labe
     assert shown["remaining_minor"] == 300_000
     assert result["end_balance_minor"] == 700_000
     assert "PAYMENT_EVIDENCE_MISSING" in shown["warnings"]
+    # The automatic import also records its unknown invoice lifecycle. That
+    # must not add generic unknown/matching warnings on top of this precise one.
+    bill.update(invoice_state="unknown", needs_review=True, warnings=["UNKNOWN_STATUS"])
+    imported = overview([balance(), bill])["invoices"][0]
+    assert imported["status"] == "needs_review"
+    assert imported["warnings"] == ["PAYMENT_EVIDENCE_MISSING"]
 
 
 @pytest.mark.parametrize("invoice_state", ["unknown", "handled"])
@@ -108,6 +211,7 @@ def test_actual_signed_order_covers_invoice_even_when_invoice_label_is_unknown(i
     assert shown["remaining_minor"] == 300_000
     assert shown["unscheduled_minor"] == 0
     assert result["end_balance_minor"] == 700_000
+    assert not ({"UNKNOWN_STATUS", "PAYMENT_STATUS_UNCONFIRMED", "MATCH_REVIEW_REQUIRED"} & codes(result))
     partial = overview([balance(), bill, payment(amount=250_000)])
     assert partial["invoices"][0]["status"] == "needs_review"
     assert partial["invoices"][0]["unscheduled_minor"] == 50_000
@@ -443,6 +547,66 @@ def test_fresh_balance_does_not_hide_stale_invoice_coverage():
     assert len(result["last_observations"]) == len(views)
 
 
+@pytest.mark.parametrize("state,flags,detail,code", [
+    ("partial", ["PARTIAL_EXTENSION_OBSERVATION"], "unverified", "COLLECTION_COVERAGE_UNVERIFIED"),
+    ("unknown", [], "unverified", "COLLECTION_COVERAGE_UNVERIFIED"),
+    ("partial", [], "incomplete", "INCOMPLETE_COLLECTION"),
+    ("failed", [], "failed", "COLLECTION_READ_FAILED"),
+    ("complete", [], "complete", None),
+])
+def test_coverage_distinguishes_uncertified_totals_from_known_incomplete_or_failed_reads(state, flags, detail, code):
+    views = collections()
+    observed_rows = 0 if state == "failed" else 3
+    for item in views:
+        if item["view_type"] == "invoices":
+            item["coverage"] = {
+                "state": state, "rows_observed": observed_rows,
+                "displayed_total": observed_rows if state == "complete" else None,
+                "pagination_state": "complete" if state == "complete" else "unknown",
+            }
+            item["warnings"] = flags
+    result = build_overview([balance(), invoice()], views, as_of=DAY)
+    seen = next(item for item in result["last_observations"] if item["view_type"] == "invoices")
+    assert seen["coverage"] == state
+    assert seen["coverage_detail"] == detail
+    assert seen["rows_observed"] == observed_rows
+    invoice_warnings = {item["code"] for item in result["warnings"] if item.get("view_type") == "invoices"}
+    assert invoice_warnings == ({code} if code else set())
+    assert result["end_balance_minor"] == 700_000
+    assert result["provisional"] is (state != "complete")
+
+
+@pytest.mark.parametrize("extra_flags,extra_coverage", [
+    (["TRUNCATED"], {}),
+    (["ROWS_REJECTED"], {}),
+    (["IMPORT_REVIEW_PENDING"], {}),
+    ([], {"pagination_state": "partial"}),
+    ([], {"displayed_total": 4}),
+])
+def test_concrete_omissions_remain_incomplete_even_for_extension_observations(extra_flags, extra_coverage):
+    views = collections()
+    for item in views:
+        if item["view_type"] == "invoices":
+            item["coverage"] = {"state": "partial", "rows_observed": 3, "displayed_total": None,
+                                "pagination_state": "unknown", **extra_coverage}
+            item["warnings"] = ["PARTIAL_EXTENSION_OBSERVATION", *extra_flags]
+    result = build_overview([balance(), invoice()], views, as_of=DAY)
+    seen = next(item for item in result["last_observations"] if item["view_type"] == "invoices")
+    assert seen["coverage_detail"] == "incomplete"
+    assert "INCOMPLETE_COLLECTION" in codes(result)
+    assert "COLLECTION_COVERAGE_UNVERIFIED" not in codes(result)
+    assert result["provisional"] is True
+    assert result["end_balance_minor"] == 700_000
+
+
+def test_invalid_display_row_counts_are_not_forwarded_as_counts_or_private_text():
+    for invalid in (True, -1, 3.5, "invented-non-count-marker"):
+        views = collections()
+        views[0]["coverage"]["rows_observed"] = invalid
+        result = build_overview([balance(), invoice()], views, as_of=DAY)
+        assert result["last_observations"][0]["rows_observed"] is None
+
+
 @pytest.mark.parametrize("scope,expected_code", [
     ({"date_from": "2030-11-25", "date_to": "2030-12-31"}, "COVERAGE_STARTS_AFTER_PLAN"),
     ({"status_filter": "open"}, "FILTERED_COLLECTION"),
@@ -531,6 +695,10 @@ def test_conflicting_cancellation_does_not_remove_a_known_cost():
     result = overview([balance(), bill])
     assert result["invoices"][0]["status"] == "needs_review"
     assert result["end_balance_minor"] == 700_000
+    bill.update(payment_state="unknown", warnings=["UNKNOWN_STATUS"])
+    still_unconfirmed = overview([balance(), bill])
+    assert still_unconfirmed["invoices"][0]["status"] == "needs_review"
+    assert still_unconfirmed["end_balance_minor"] == 700_000
 
 
 def test_cautious_view_uses_upper_estimate_and_omits_uncertain_income():

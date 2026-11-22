@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.4.0');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.5.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -137,7 +137,7 @@ test('upcoming domestic payments show their source and scheduled meaning without
   assert.equal(row.cells[1].querySelector('.cell-detail').textContent, 'Betalningsdatum');
   assert.equal(row.cells[2].firstChild.textContent, '1\u00a0234,56');
   assert.match(document.getElementById('coverage-notes').textContent, /Insättningar och nollbelopp ingår inte/);
-  assert.match(document.getElementById('send-status').textContent, /nyckel för Betalningsuppdrag/);
+  assert.match(document.getElementById('send-status').textContent, /gemensam nyckel för fakturor och betalningar/);
   assert.equal(document.getElementById('send-section').hidden, false);
   await popup.read();
   assert.equal(context.hidden, true);

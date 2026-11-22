@@ -38,10 +38,13 @@ class DatabaseError(RuntimeError):
 
 
 class Database:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, *, runtime_dir: Path | None = None):
         # Direct engine access is a low-level API. The application should use
         # session() and upgrade_database() to keep public errors neutral.
         self.engine = engine
+        # A PostgreSQL installation also needs private local application files.
+        # This path comes from validated Settings, never from an upload.
+        self.runtime_dir = runtime_dir
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -112,4 +115,4 @@ def create_database(settings: DatabaseSettings) -> Database:
             finally:
                 connection.autocommit = previous
 
-    return Database(engine)
+    return Database(engine, runtime_dir=settings.data_dir)

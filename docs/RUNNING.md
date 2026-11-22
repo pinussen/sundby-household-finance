@@ -12,7 +12,7 @@ python3 -m venv .venv
 python -m pip install '.[postgres]'
 ```
 
-`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Automatisk tilläggsimport i 0.6.0 kräver migration `0004_automatic_sync`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
+`postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Nyckelhantering i 0.8.0 kräver migration `0005_managed_sync_keys`**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
 
 ## 2. Välj en separat testdatakatalog
 
@@ -81,17 +81,31 @@ Databasschemat uppgraderas uttryckligen med `household-finance db-upgrade`, med 
 
 <a id="panelöverföring-i-050-och-edge-020"></a>
 
-## Kommande utbetalningar i 0.7.0 och Edge 0.4.0
+## Kopplingar och flikar i 0.8.0 och Edge 0.5.0
 
-Uppdatera panelens paket till **0.7.0** i tjänstens befintliga Pythonmiljö med samma privata konfiguration och databas, och starta om tjänsten. **Ingen ny migration tillkommer efter 0.6.0.** Om installationen är äldre måste `household-finance db-upgrade` först ha fört schemat till `0004_automatic_sync`. Kör inte demo-init i en riktig installation. Användarna loggar in igen efter tjänsteomstart.
+Driftansvarig uppdaterar panelpaketet till **0.8.0** i tjänstens befintliga Pythonmiljö efter konsekvent privat backup och stoppad tjänst. Använd samma privata konfiguration och valda databas. Kör **`household-finance db-upgrade`** till `0005_managed_sync_keys`, och starta sedan tjänsten. Migrationen bevarar befintliga nycklar, importer och matchningar i både SQLite och PostgreSQL. Kör inte demo-init i en riktig installation. Användarna loggar in igen efter omstart.
 
-Byt tilläggets filer till **0.4.0** och välj Reload/Uppdatera i Edge. Den befintliga fakturanyckeln fungerar fortsatt för fakturor. För den separata vyn **Kommande transaktioner · Inrikes** skapas en ny nyckel av typen **Betalningsuppdrag** i panelen, för samma plan och källperson samt kontots lokala alias. Den sparas under tilläggets Koppla panelen. Tillägget har en aktiv nyckel i taget; fakturanyckeln ska behållas privat för senare fakturaläsning. Fel nyckeltyp ger ett tydligt fel och ingen betalningsimport.
+Den nya panelen har **Översikt, Räkningar, Import och Kopplingar**. Under Kopplingar visas nycklarnas namn, omfattning, giltighet, skapandetid och senaste användning. En ny gemensam nyckel fungerar för fakturor och kommande betalningar. Ersätt helst den befintliga fakturanyckeln där: plan, källperson och fakturainkorgens tidigare omfattning följer med, medan kontots lokala namn anges för betalningsvyn om det tidigare saknades. Ett befintligt icke-null kontoalias behålls; olika verkliga konton ska ligga i olika planer. Ersättningen spärrar den gamla nyckeln atomiskt. Riktigt kontonummer behövs inte i nyckelformuläret.
 
-Läs den nya vyn med en enda synlig kontolista och välj Skicka till panelen. Entydigt matchade fakturor ska visa **Inlagd för betalning** utan extra kostnad. Avgifter och lånedebiteringar utan matchande faktura räknas som egna kommande utgifter. En ny avläsning ska känna igen samma poster. Om namn/datum eller identitet inte stämmer entydigt finns bara dessa rader kvar att granska. Inkomster, saldo och bokförd historik ingår inte i den nya läsningen.
+Nya nycklar kan hämtas igen av sin inloggade ägare. Äldre nycklar som enbart har hashvärde behöver ersättas en gång för detta stöd. Ett återförsök av samma ersättning skapar inte flera efterföljare; hämta listan och visa efterföljarens nyckel om svaret försvann. En ny nyckel behövs inte vid varje tilläggsuppdatering. Nycklar gäller fortsatt i 90 dagar; en utgången eller återkallad nyckel kan ersättas så länge dess metadata finns kvar.
 
-Kodproven använder påhittade DOM-strukturer och isolerade databaser. Bilden av den nya vyn bevisar inte dess roller, komponentstruktur eller origin; detta återstår i användarens lokala prov. **Ingen VM-ändring eller bankåtkomst har utförts genom repoarbetet.** Den redan godkända fakturaimporten och HTTPS-kopplingen behöver inget nytt grundprov.
+Återhämtningen använder den privata filen **`extension-sync.key`** i `HOUSEHOLD_FINANCE_DATA_DIR`, skapad med rättighet `0600` när första återhämtningsbara nyckeln utfärdas. Den filen ska ingå i krypterad backup tillsammans med den valda databasen, även när PostgreSQL kör separat. En saknad, felaktig eller osäker fil ersätts inte tyst. Återställ den korrekta filen från privat backup; annars går det inte att visa eller utfärda återhämtningsbara nycklar. Befintliga giltiga uppladdningsnycklar kontrolleras fortsatt med sina hashvärden. Se [integritetsguiden](PRIVACY.md#tillaggsnycklar-och-utkast-i-050).
+
+Byt filerna i samma tilläggskatalog till **Edge 0.5.0** och välj Reload/Uppdatera. Spara den gemensamma nyckeln i tillägget en gång. Den används sedan för båda vyerna. Om kopplingen försvinner vid en ominstallation kan samma giltiga nyckel hämtas igen under Kopplingar. Paneladressen ändras inte.
+
+Saknad betalningsstatus visas samlat och på svenska. Tillägget kan inte bevisa att banken har laddat hela listan; det innebär inte i sig att en viss faktura saknas. En avvisad eller trunkerad läsning och riktiga konflikter visas fortsatt som något att kontrollera. Beräkningen förblir preliminär när underlag saknas.
+
+<a id="kommande-utbetalningar-i-070-och-edge-040"></a>
+
+### Läs kommande utbetalningar
+
+Öppna **Kommande transaktioner · Inrikes** med en enda synlig kontolista och välj Skicka till panelen. Entydigt matchade fakturor ska visa **Inlagd för betalning** utan extra kostnad. Avgifter och lånedebiteringar utan matchande faktura räknas som egna kommande utgifter. En ny avläsning ska känna igen samma poster. Om namn/datum eller identitet inte stämmer entydigt finns bara dessa rader kvar att granska. Inkomster, saldo och bokförd historik ingår inte i läsningen.
+
+Kodproven använder påhittade DOM-strukturer och isolerade databaser. Den verkliga kommandevyns struktur återstår i användarens lokala prov. **Ingen VM-ändring eller bankåtkomst har utförts genom repoarbetet.** Den redan godkända fakturaimporten och HTTPS-kopplingen behöver inget nytt grundprov.
 
 ## Automatisk import i 0.6.0 och Edge 0.3.0
+
+Detta avsnitt beskriver föregående uppdatering. För aktuell version används 0.8.0-stegen ovan.
 
 Driftansvarig utför uppdateringen i den egna miljön. Efter konsekvent privat backup och stoppad tjänst installeras panelpaket 0.6.0 i tjänstens befintliga Pythonmiljö. Kör sedan följande med installationens befintliga privata konfiguration, vald databas och rätt tjänste-/migreringsbehörighet:
 
@@ -163,6 +177,6 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 
 ## Vad som återstår i den egna miljön
 
-Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen och därefter fakturaimport i en färsk installation. Dessa avgränsade prov är avslutade. Nästa lokala prov gäller Kommande transaktioner · Inrikes i 0.7.0/0.4.0: en avläst utbetalning ska kopplas till en befintlig faktura utan dubbelkostnad, och avgifter/lån ska bli egna utgifter. Ingen ny migration tillkommer efter 0.6.0. Utvecklingsproven har inte uppdaterat den verkliga VM:n. Generella krav på privat HTTPS och provad backup gäller fortsatt; utvecklingstesterna verifierar inte installationens återläsning.
+Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen och fakturaimport i en färsk installation. Dessa prov är avslutade. Aktuell kodleverans är 0.8.0/0.5.0 med migration `0005_managed_sync_keys`, återhämtningsbara gemensamma nycklar, flikar och tydligare underlagsstatus. Det verkliga provet av Kommande transaktioner återstår. Utvecklingsproven har inte uppdaterat den verkliga VM:n och verifierar inte installationens backup/återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.

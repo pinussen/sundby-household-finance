@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Panelsynk 0.4.0</span>
+        <span class="probe-label">Panelsynk 0.5.0</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
@@ -83,17 +83,17 @@
 
       <details id="connection-details" class="connection-details">
         <summary>Koppla panelen</summary>
-        <p>Skapa en importnyckel i din panel och ange panelens adress här.</p>
+        <p>Hämta din importnyckel under Kopplingar i panelen. En gemensam nyckel räcker för både fakturor och kommande betalningar.</p>
         <label for="panel-origin">Panelens HTTPS-adress</label>
         <input id="panel-origin" type="url" inputmode="url" maxlength="2048" placeholder="https://panel.example.test" autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
         <label for="import-token">Importnyckel från panelen</label>
         <input id="import-token" type="password" maxlength="51" placeholder="hf_sync_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="token-hint" disabled>
-        <p id="token-hint" class="section-note">Skapa en separat importnyckel i panelen. Klistra aldrig in en banknyckel eller bankkod här.</p>
+        <p id="token-hint" class="section-note">Använd panelens importnyckel. Klistra aldrig in en banknyckel eller bankkod här.</p>
         <div class="actions">
           <button id="save-connection" class="button button-primary" type="button" disabled>Spara koppling</button>
           <button id="forget-connection" class="button button-secondary" type="button" disabled>Glöm koppling</button>
         </div>
-        <p class="section-note connection-privacy">Adressen och importnyckeln sparas i den här webbläsarprofilen. Glöm koppling tar bort dem här; återkalla nyckeln i panelen för att spärra den.</p>
+        <p class="section-note connection-privacy">Adressen och importnyckeln sparas i den här webbläsarprofilen. Om kopplingen försvinner kan du hämta nyckeln igen i panelen. Glöm koppling tar bort den här; Återkalla i panelen spärrar den.</p>
       </details>
       <p id="connection-status" class="read-status" role="status" aria-live="polite" aria-atomic="true"></p>
 

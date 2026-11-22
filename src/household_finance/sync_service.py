@@ -6,24 +6,26 @@ Scope is set during personal pairing, never by an uploaded bank observation.
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import re
 import secrets
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from .image_review import ReviewProfile, _build_reviewed_batch, _candidates_in_session, _review
 from .import_models import ImportPreview, ImportReceipt
 from .import_schema import ImportError, canonical_json
 from .import_service import _commit_in_session, _preview_in_session, _receipt_result
 from .models import Account
-from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, remember_review
+from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, capture_coverage_warnings, remember_review
 from .sync_models import SyncDraft, SyncState, UploadCapability
+from .sync_keys import RECOVERY_VERSION, derive_token, load_master, master_check
 from .sync_schema import (
     MAX_SYNC_BYTES, MAX_SYNC_ROWS, UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE,
-    CapabilityInput, SyncError, UploadInput, parse_input,
+    CapabilityInput, CapabilityReplacement, RevealInput, SyncError, UploadInput, parse_input,
 )
 
 
@@ -69,7 +71,12 @@ def _public_capability(capability):
         "id": capability.id, "account_id": capability.account_id,
         "source": capability.source, "source_user_alias": capability.source_user_alias,
         "source_account_alias": capability.source_account_alias,
+        "invoice_source_account_alias": capability.invoice_source_account_alias,
         "view_type": capability.view_type,
+        "name": capability.name,
+        "last_used_at": capability.last_used_at.isoformat() if capability.last_used_at else None,
+        "recoverable": capability.recovery_version == RECOVERY_VERSION and capability.recovery_nonce is not None,
+        "replaced_by_id": capability.replaced_by_id,
         "created_at": capability.created_at.isoformat(),
         "expires_at": capability.expires_at.isoformat(),
         "revoked_at": capability.revoked_at.isoformat() if capability.revoked_at else None,
@@ -99,9 +106,10 @@ def _purge(session, now):
     session.flush()
     # Idempotency tombstones outlive usable tokens. Once the token has expired
     # and its final draft has expired, there is no valid upload that can replay it.
-    old_capabilities = session.scalars(select(UploadCapability).where(
+    old_capabilities = session.scalars(select(UploadCapability).where(or_(
         UploadCapability.expires_at <= now - DRAFT_LIFETIME,
-    )).all()
+        UploadCapability.revoked_at <= now - DRAFT_LIFETIME,
+    ))).all()
     for capability in old_capabilities:
         drafts = session.scalars(select(SyncDraft).where(
             SyncDraft.capability_id == capability.id,
@@ -110,13 +118,6 @@ def _purge(session, now):
             _forget_preview(session, draft)
             session.delete(draft)
         session.flush()
-        session.delete(capability)
-    # Revocation of a never-used key need not consume history capacity.
-    unused_revoked = session.scalars(select(UploadCapability).where(
-        UploadCapability.revoked_at.is_not(None),
-        ~select(SyncDraft.id).where(SyncDraft.capability_id == UploadCapability.id).exists(),
-    )).all()
-    for capability in unused_revoked:
         session.delete(capability)
     session.flush()
     return count
@@ -129,35 +130,123 @@ def purge_expired(database):
         return _purge(session, _now())
 
 
+def _master(session, database, *, creating=False):
+    state = session.get(SyncState, 1)
+    if state is None:
+        raise SyncError("SYNC_SCHEMA_NOT_READY", 503)
+    master = load_master(database.runtime_dir, allow_create=creating and state.recovery_key_check is None)
+    check = master_check(master)
+    if state.recovery_key_check is None:
+        if not creating:
+            raise SyncError("SYNC_KEY_UNAVAILABLE", 503)
+        state.recovery_key_check = check
+    elif not secrets.compare_digest(state.recovery_key_check, check):
+        raise SyncError("SYNC_KEY_UNAVAILABLE", 503)
+    return master
+
+
+def _new_capability(session, database, context, actor, now):
+    master = _master(session, database, creating=True)
+    identifier, nonce = str(uuid4()), secrets.token_hex(32)
+    token = derive_token(master, identifier, nonce, RECOVERY_VERSION)
+    capability = UploadCapability(
+        id=identifier, token_hash=sha256(token.encode()).hexdigest(), actor=actor,
+        **context, recovery_nonce=nonce, recovery_version=RECOVERY_VERSION,
+        created_at=now, expires_at=now + CAPABILITY_LIFETIME,
+        window_started_at=now, window_uploads=0,
+    )
+    session.add(capability)
+    return {"capability": _public_capability(capability), "token": token}
+
+
+def _capacity(session, actor, now, *, replacing=None):
+    active_query = select(func.count()).select_from(UploadCapability).where(
+        UploadCapability.actor == actor, UploadCapability.revoked_at.is_(None),
+        UploadCapability.expires_at > now,
+    )
+    if replacing is not None:
+        active_query = active_query.where(UploadCapability.id != replacing.id)
+    active = session.scalar(active_query)
+    total = session.scalar(select(func.count()).select_from(UploadCapability).where(
+        UploadCapability.actor == actor,
+    ))
+    if active >= MAX_ACTIVE_CAPABILITIES:
+        raise SyncError("SYNC_CAPABILITY_LIMIT", 429)
+    if total >= MAX_RETAINED_CAPABILITIES:
+        raise SyncError("SYNC_HISTORY_LIMIT", 429)
+
+
 def issue_capability(database, payload, actor):
-    """Return a random upload-only secret once; retain only its SHA-256 hash."""
+    """Issue a recoverable upload-only key; never store its plaintext token."""
     _actor(actor)
     context = parse_input(payload, CapabilityInput, maximum=8192)
     now = _now()
-    token = "hf_sync_" + secrets.token_urlsafe(32)
     with database.session() as session:
         _lock(session)
         _purge(session, now)
         if session.get(Account, context.account_id) is None:
             raise SyncError("ACCOUNT_NOT_FOUND", 404)
-        active = session.scalar(select(func.count()).select_from(UploadCapability).where(
-            UploadCapability.actor == actor, UploadCapability.revoked_at.is_(None),
-            UploadCapability.expires_at > now,
-        ))
-        total = session.scalar(select(func.count()).select_from(UploadCapability).where(
-            UploadCapability.actor == actor,
-        ))
-        if active >= MAX_ACTIVE_CAPABILITIES:
-            raise SyncError("SYNC_CAPABILITY_LIMIT", 429)
-        if total >= MAX_RETAINED_CAPABILITIES:
-            raise SyncError("SYNC_HISTORY_LIMIT", 429)
-        capability = UploadCapability(
-            id=str(uuid4()), token_hash=sha256(token.encode()).hexdigest(), actor=actor,
-            **context.model_dump(), created_at=now, expires_at=now + CAPABILITY_LIFETIME,
-            window_started_at=now, window_uploads=0,
-        )
-        session.add(capability)
-        return {"capability": _public_capability(capability), "token": token}
+        _capacity(session, actor, now)
+        return _new_capability(session, database, context.model_dump(), actor, now)
+
+
+def _owned_capability(session, capability_id, actor):
+    row = session.scalar(select(UploadCapability).where(
+        UploadCapability.id == capability_id, UploadCapability.actor == actor,
+    ))
+    if row is None:
+        raise SyncError("SYNC_CAPABILITY_NOT_FOUND", 404)
+    return row
+
+
+def reveal_capability(database, capability_id, actor):
+    """Return the owner's active key only after verifying its private master."""
+    _actor(actor)
+    with database.session() as session:
+        _lock(session)
+        row = _owned_capability(session, capability_id, actor)
+        if row.revoked_at is not None or row.expires_at <= _now():
+            raise SyncError("SYNC_CAPABILITY_INACTIVE", 409)
+        if row.recovery_nonce is None or row.recovery_version is None:
+            raise SyncError("SYNC_KEY_NOT_RECOVERABLE", 409)
+        master = _master(session, database)
+        token = derive_token(master, row.id, row.recovery_nonce, row.recovery_version)
+        if not secrets.compare_digest(sha256(token.encode()).hexdigest(), row.token_hash):
+            raise SyncError("SYNC_KEY_UNAVAILABLE", 503)
+        return {"capability": _public_capability(row), "token": token}
+
+
+def replace_capability(database, capability_id, payload, actor):
+    """Atomically retire one key and create a combined successor in its scope."""
+    _actor(actor)
+    value = parse_input(payload, CapabilityReplacement, maximum=8192)
+    now = _now()
+    with database.session() as session:
+        _lock(session)
+        _purge(session, now)
+        previous = _owned_capability(session, capability_id, actor)
+        if previous.replaced_by_id is not None:
+            raise SyncError("SYNC_CAPABILITY_REPLACED", 409)
+        alias = previous.source_account_alias
+        if "source_account_alias" in value.model_fields_set:
+            if alias is not None and value.source_account_alias != alias:
+                raise SyncError("SYNC_SCOPE_CHANGE_DENIED")
+            alias = value.source_account_alias
+        if alias is None:
+            raise SyncError("SYNC_SOURCE_ACCOUNT_REQUIRED")
+        context = {
+            "account_id": previous.account_id, "source": previous.source,
+            "source_user_alias": previous.source_user_alias, "view_type": "both",
+            "source_account_alias": alias,
+            "invoice_source_account_alias": previous.source_account_alias if previous.view_type == "invoices"
+                else previous.invoice_source_account_alias,
+            "name": value.name if "name" in value.model_fields_set else previous.name,
+        }
+        _capacity(session, actor, now, replacing=previous)
+        result = _new_capability(session, database, context, actor, now)
+        previous.revoked_at = previous.revoked_at or now
+        previous.replaced_by_id = result["capability"]["id"]
+        return result
 
 
 def list_capabilities(database, actor):
@@ -174,11 +263,7 @@ def revoke_capability(database, capability_id, actor):
     _actor(actor)
     with database.session() as session:
         _lock(session)
-        row = session.scalar(select(UploadCapability).where(
-            UploadCapability.id == capability_id, UploadCapability.actor == actor,
-        ))
-        if row is None:
-            raise SyncError("SYNC_CAPABILITY_NOT_FOUND", 404)
+        row = _owned_capability(session, capability_id, actor)
         if row.revoked_at is None:
             row.revoked_at = _now()
         return {"ok": True}
@@ -218,6 +303,46 @@ def _upload_reply(draft, *, replayed):
     return result
 
 
+@dataclass(frozen=True)
+class _EffectiveScope:
+    id: str
+    actor: str
+    account_id: str
+    source: str
+    source_user_alias: str
+    source_account_alias: str | None
+    view_type: str
+
+
+def _scope(capability, view_type, source_account_alias):
+    if view_type not in {"invoices", "payments"} or (view_type == "payments" and source_account_alias is None):
+        raise SyncError("SYNC_VIEW_MISMATCH")
+    return _EffectiveScope(capability.id, capability.actor, capability.account_id,
+                           capability.source, capability.source_user_alias, source_account_alias, view_type)
+
+
+def _observation_scope(capability, observation):
+    upcoming = observation.get("evidence_scope") == UPCOMING_SCOPE
+    if upcoming and capability.view_type not in {"payments", "both"}:
+        raise SyncError("SYNC_VIEW_MISMATCH")
+    if capability.view_type == "both":
+        # Version 3 identifies the upcoming payments view. Versions 1 and 2
+        # retain the invoice reading used by the combined extension workflow.
+        view = "payments" if upcoming else "invoices"
+        alias = capability.source_account_alias if upcoming else capability.invoice_source_account_alias
+    else:
+        view, alias = capability.view_type, capability.source_account_alias
+    return _scope(capability, view, alias)
+
+
+def _draft_scope(draft, capability):
+    if draft.resolved_view_type is None:
+        # Old single-view drafts remain understandable after migration. Never
+        # guess the type of a combined draft if its resolved context is absent.
+        return _scope(capability, capability.view_type, capability.source_account_alias)
+    return _scope(capability, draft.resolved_view_type, draft.resolved_source_account_alias)
+
+
 def receive_observation(database, token, payload):
     """Import recognised rows atomically; save only unresolved rows for review."""
     if not isinstance(token, str) or not re.fullmatch(TOKEN_PATTERN, token):
@@ -235,10 +360,7 @@ def receive_observation(database, token, payload):
             with session.begin_nested():
                 parsed = parse_input(payload, UploadInput)
                 observation = parsed.observation.model_dump(mode="json", exclude_unset=True)
-                if observation.get("evidence_scope") == UPCOMING_SCOPE and (
-                    capability.view_type != "payments" or capability.source_account_alias is None
-                ):
-                    raise SyncError("SYNC_VIEW_MISMATCH")
+                scope = _observation_scope(capability, observation)
                 observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
                 if observed_at > now + timedelta(minutes=5):
                     raise SyncError("SYNC_OBSERVATION_IN_FUTURE")
@@ -261,13 +383,16 @@ def receive_observation(database, token, payload):
                         payload_hash=digest, status="needs_review", observation=observation,
                         rows_observed=len(observation["records"]), observed_at=observed_at,
                         received_at=now, expires_at=now + DRAFT_LIFETIME,
+                        resolved_view_type=scope.view_type,
+                        resolved_source_account_alias=scope.source_account_alias,
                     )
                     session.add(draft)
-                    automatically_import(session, capability, draft)
+                    automatically_import(session, scope, draft)
                     pending = session.scalar(actor_drafts.where(SyncDraft.status == "needs_review"))
                     if pending > MAX_PENDING_DRAFTS:
                         raise SyncError("SYNC_DRAFT_LIMIT", 429)
                     result = _upload_reply(draft, replayed=False)
+                capability.last_used_at = now
         except ImportError as error:
             failure = _review_error(error)
         except SyncError as error:
@@ -294,6 +419,7 @@ def _active_draft(draft, now):
 
 
 def _draft_summary(draft, capability):
+    capability = _draft_scope(draft, capability)
     return {
         "id": draft.id, "bank": capability.source, "account_id": capability.account_id,
         "source_user_alias": capability.source_user_alias,
@@ -343,7 +469,7 @@ def draft_candidates(database, draft_id, actor, record_type):
     with database.session() as session:
         draft, capability = _owned_draft(session, draft_id, actor)
         _active_draft(draft, _now())
-        allowed = {"invoice"} if capability.view_type == "invoices" else {"invoice", "payment"}
+        allowed = {"invoice"} if _draft_scope(draft, capability).view_type == "invoices" else {"invoice", "payment"}
         if record_type not in allowed:
             raise SyncError("SYNC_VIEW_UNSUPPORTED")
         try:
@@ -384,6 +510,8 @@ def preview_draft(database, draft_id, payload, actor):
                 session, _draft_summary(draft, capability), payload,
                 batch_id=_batch_id(draft), captured_at=draft.observed_at, profile=SYNC_PROFILE,
             )
+            for collection in batch["collections"]:
+                collection.setdefault("warnings", []).extend(capture_coverage_warnings(draft.observation))
             if draft.observation.get("evidence_scope") == UPCOMING_SCOPE:
                 for collection in batch["collections"]:
                     collection["coverage"]["reason"] = UPCOMING_REASON
@@ -434,7 +562,7 @@ def commit_draft(database, draft_id, preview_id, actor):
             result = _commit_in_session(session, preview_id, actor)
         except ImportError as error:
             raise _review_error(error) from None
-        remember_review(session, capability, draft, preview)
+        remember_review(session, _draft_scope(draft, capability), draft, preview)
         counts = _summary(draft)
         unresolved = counts["needs_review"]
         counts["new"] += result["counts"]["new"]

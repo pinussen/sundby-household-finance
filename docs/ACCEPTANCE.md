@@ -1,6 +1,6 @@
 # Acceptansfall för första panelen
 
-2026-11-22. **Acceptansspecifikation för design v0.12, panel 0.7.0 och Edge 0.4.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Fakturaimporten har därefter bekräftats; kommande utbetalningar har ett nytt avgränsat fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
+2026-11-22. **Acceptansspecifikation för design v0.13, panel 0.8.0 och Edge 0.5.0.** Alla belopp och identiteter nedan är syntetiska. Tidigare panel-, bild-, DOM- och VM-transportprov har godkänts av användaren. Fakturaimporten har därefter bekräftats; kommande utbetalningar har ett nytt avgränsat fall nedan; faktisk provstatus redovisas i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Inga verkliga ekonomidata används i utvecklingsproven.
 
 ## 1. En känd faktura som inte godkänts
 
@@ -142,6 +142,22 @@ Fel fakturanyckel ger HTTP 400 SYNC_VIEW_MISMATCH utan ekonomisk import. V3 med 
 
 Faktiskt bankprov: användaren provar just den nya vyn. Ett syntetiskt DOM-test eller en skärmbild är inte bevis att bankens aktuella roller, struktur eller origin stämmer med läsaren.
 
+## 22. Återanvändbar gemensam nyckel
+
+Skapa en namngiven gemensam nyckel i en syntetisk installation. Läs fakturor (v1/v2) och kommande betalningar (v3) med samma token, återöppna tillägget och visa samma token igen efter ny personlig panelinloggning. Kontrollera att listan saknar råtoken och att annan panelanvändare, bearer-only-anrop, fel origin/CSRF, HTTP och otillåtna fält inte kan hämta nyckeln.
+
+Uppgradera en syntetisk 0004-databas med äldre aktiva nycklar, matchningar och granskningsutkast till `0005_managed_sync_keys`. Ersätt äldre faktura-/betalningsnycklar. Förväntat: gammal token spärras atomiskt, exakt en efterföljare skapas, effektiv vy/kontoalias och tidigare matchningar bevaras, väntande utkast kan fortfarande granskas. Upprepad ersättning får ingen ytterligare efterföljare. Upprepad avläsning skapar inga nya ekonomiska kopior och korsar inte en annan kontoomfattning.
+
+Prova saknad/felaktig masterfil och osäkra filrättigheter. Ingen fil får skrivas över tyst och inga hemligheter får finnas i fel, listor eller loggar. Redan giltiga uppladdningstoken ska fortsätta kontrolleras med sin hash. Nycklar som har gått ut eller återkallats visas inte som användbara hemligheter. Kör mot SQLite och isolerad PostgreSQL.
+
+## 23. Flikar och begripliga underlagsmeddelanden
+
+Öppna Översikt, Räkningar, Import och Kopplingar med mus och tangentbord. En utkastlänk ska öppna Import. Växling behåller osparade formulärfält, men döljer/rensar visad hemlig nyckel när Kopplingar lämnas. Utloggning rensar ekonomi och nyckeltext; fördröjda svar efter konto-/sessionsbyte får inte återställa gammalt innehåll.
+
+Läs flera helt syntetiska fakturor utan bankstatus. Förväntat: en samlad svensk upplysning med antal och fakturarader märkta Betalningsstatus saknas, utan påhittad matchkonflikt eller hanterad-status. Verkligt hanterade fakturor, trasiga länkar och motstridig betalningsevidens ska fortsatt vara kontrollfall. Samma feltyp för flera poster grupperas med korrekt antal.
+
+Ej inläst vy visas som Inte inläst ännu. En normal partiell DOM-avläsning utan bevis om saknade rader visas som obekräftad täckning. Trunkering, avvisade rader, väntande importgranskning och känd ofullständig paginering ska inte döljas som normal avläsning. Prognosbelopp, preliminär status och kravet på faktisk betalningsevidens är oförändrade.
+
 ## Automatiserad verifiering i repot
 
 | Område | Testunderlag |
@@ -154,12 +170,14 @@ Faktiskt bankprov: användaren provar just den nya vyn. Ett syntetiskt DOM-test 
 | Autentiserade bild-endpoints och skydd mot kringgående av granskningen | `tests/test_image_web.py` |
 | Databasens transaktioner, typer och privata konfiguration | `tests/test_database.py` och `tests/test_config.py` |
 | Nycklar, gränser, återförsök, granskning, ägare, gallring och transaktionsrollback | `tests/test_sync_service.py` mot båda motorerna |
+| Gemensam återhämtningsbar nyckel, ersättning, masterfil, scopes och migration 0005 | `tests/test_sync_managed_keys.py` mot båda motorerna |
+| Verklig JS-läsare/serializer, separata eller gemensam nyckel, HTTP, status och prognos | `tests/test_sync_upcoming_integration.py` mot båda motorerna |
 | Automatisk import, avgränsning, multiplicitet, återkommande OCR och status | `tests/test_sync_matching_edges.py` och `tests/test_sync_automatic.py` mot båda motorerna |
 | HTTP-behörighet, 200-radersgräns och verklig JS-läsare/klient genom automatisk import | `tests/test_sync_web.py` mot båda motorerna; Node/jsdom krävs för JS-kedjan |
 | Tilläggets läsning, nätgräns, lokal konfiguration och återförsök | `extensions/edge/tests/`, körs med `npm test` |
 | Panelens explicita granskningsval, nyckelrensning och sena svar | `tests/browser/*.test.mjs`, körs med Node efter tilläggets testberoenden installerats |
 
-Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.7.0/0.4.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
+Webb-/autentiseringstesterna verifierar också att oinloggad åtkomst nekas, användarna ser samma konto, en lokal räkningsplan kan skapas med alias, granskningen hör till rätt användare och ändringsanrop behöver rätt sessions-/CSRF-skydd. Paket 0.3.0 hade 225 godkända tester utan överhoppade fall och dess VM-prov är uttryckligen godkänt av användaren. Aktuell samlad provstatus för 0.8.0/0.5.0 finns i [DESIGN.md](DESIGN.md#2-leveranskontrakt-och-projektstatus). Syntetiska utvecklingsprov ersätter inte verifiering av installationens återläsning eller verkliga bankvyer.
 
 ## Verifieringsordning under implementation
 

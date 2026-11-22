@@ -37,6 +37,12 @@ Grundens separata `BalanceSnapshot`-tabell finns kvar, men JSON-importen använd
 
 Schema-versionen beskriver tabellerna. Importformatets `schema_version` beskriver JSON-kontraktet. Dessa är separata versioner. Se [IMPORT_CONTRACT.md](IMPORT_CONTRACT.md).
 
+## Nyckelhantering i 0.8.0
+
+Migration `0005_managed_sync_keys` lägger till gemensam vyomfattning, namn, senaste användning, återhämtningsnonce/version, ersättningsrelation och beständig kontroll av installationshemligheten. Utkast får en sparad effektiv vy och kontoomfattning så samma gemensamma nyckel kan lämna både fakturor och betalningar. Tidigare nycklar, utkast och privata matchningar bevaras. Migrationen ska köras uttryckligen i båda motorerna.
+
+Tokenhash autentiserar uppladdningar. Återhämtning av nya token använder även `extension-sync.key` i den privata datakatalogen; den filen lagras inte i PostgreSQL eller Git. Backup av en separat databas måste därför kombineras med rätt privata lokala fil. Läs [datagräns och återhämtning](PRIVACY.md#tillaggsnycklar-och-utkast-i-050).
+
 ## Privat konfiguration
 
 Paketet läser processens miljövariabler. Det laddar inte automatiskt en `.env`-fil från checkouten. [`.env.example`](../.env.example) innehåller bara en mall; verkliga värden placeras utanför repot, exempelvis i en privat tjänstekonfiguration.

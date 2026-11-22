@@ -20,6 +20,7 @@ LABELS = {
     "scheduled": "Inlagd för betalning",
     "booked": "Genomförd",
     "failed": "Misslyckad",
+    "status_unknown": "Betalningsstatus saknas",
     "needs_review": "Behöver kontrolleras",
     "cancelled": "Makulerad",
 }
@@ -71,6 +72,37 @@ def _id(record) -> str:
 
 def _trusted(record) -> bool:
     return not record.get("needs_review") and record.get("match_state") != "needs_review"
+
+
+def _status_only_review(record) -> bool:
+    """Missing bank status is not evidence of an identity/matching conflict."""
+    return (bool(record.get("needs_review")) and bool(record.get("source_record_id"))
+            and record.get("match_state") != "needs_review"
+            and set(record.get("warnings", [])) == {"UNKNOWN_STATUS"})
+
+
+def _coverage_detail(collection) -> str:
+    """Separate known omissions from an observer that cannot certify a total.
+
+    Browser observations have historically used partial even when every
+    visible row was captured. That marker alone never proved missing rows.
+    """
+    coverage = collection.get("coverage", {})
+    state = coverage.get("state", "unknown")
+    if state == "failed":
+        return "failed"
+    flags = set(collection.get("warnings", []))
+    rows, total = coverage.get("rows_observed"), coverage.get("displayed_total")
+    known_omission = (coverage.get("pagination_state") == "partial"
+                     or bool(flags & {"TRUNCATED", "ROWS_REJECTED", "IMPORT_REVIEW_PENDING"})
+                     or type(rows) is int and type(total) is int and 0 <= rows < total)
+    if known_omission:
+        return "incomplete"
+    if state == "complete":
+        return "complete"
+    if state == "partial" and "PARTIAL_EXTENSION_OBSERVATION" not in flags:
+        return "incomplete"
+    return "unverified"
 
 
 def _when(record) -> tuple[date | None, datetime | None, str | None]:
@@ -274,14 +306,22 @@ def build_overview(
         seen_views.add(view)
         observed = _instant(collection.get("observed_at"))
         coverage = collection.get("coverage", {})
+        coverage_detail = _coverage_detail(collection)
+        row_count = coverage.get("rows_observed")
         last_observations.append({
             "view_type": view, "source": collection.get("source"),
             "source_user_alias": collection.get("source_user_alias"),
             "observed_at": observed.isoformat() if observed else None,
             "coverage": coverage.get("state", "unknown"), "scope": collection.get("scope", {}),
+            "coverage_detail": coverage_detail,
+            "rows_observed": row_count if type(row_count) is int and row_count >= 0 else None,
         })
-        if coverage.get("state") != "complete":
+        if coverage_detail == "incomplete":
             warn("INCOMPLETE_COLLECTION", view_type=view)
+        elif coverage_detail == "unverified":
+            warn("COLLECTION_COVERAGE_UNVERIFIED", view_type=view)
+        elif coverage_detail == "failed":
+            warn("COLLECTION_READ_FAILED", view_type=view)
         if observed is None or cutoff - observed > timedelta(hours=max_age_hours):
             warn("STALE_COLLECTION", view_type=view)
         if observed and observed > cutoff:
@@ -305,10 +345,15 @@ def build_overview(
         key = _id(record)
         by_id[key] = record
         groups[record.get("record_type")].append(record)
-        if record.get("needs_review") or record.get("match_state") == "needs_review":
+        if ((record.get("needs_review") or record.get("match_state") == "needs_review")
+                and not _status_only_review(record)):
             warn("MATCH_REVIEW_REQUIRED", record)
         for code in record.get("warnings", []):
             if isinstance(code, str):
+                # Invoice warnings are made specific below after considering
+                # linked payment evidence, without repeating a generic label.
+                if code == "UNKNOWN_STATUS" and record.get("record_type") == "invoice":
+                    continue
                 warn(code, record)
         observed = _instant(record.get("observed_at"))
         if observed and observed > cutoff:
@@ -489,6 +534,13 @@ def build_overview(
         linked = linked_payments[key]
         settled, scheduled = settled_by_invoice[key], scheduled_by_invoice[key]
         state = invoice.get("invoice_state", "unknown")
+        # Relational validation may have removed an invalid link on our copy
+        # without changing the stored import warnings. Its conflict must not
+        # become a harmless missing-status label, or be resolved by a different
+        # payment merely covering the same amount.
+        link_problem = any(warning.get("record_id") == key and warning["code"] in {
+            "LINK_TARGET_MISSING", "LINK_CURRENCY_OR_DIRECTION_MISMATCH", "CONFLICTING_LINKS",
+        } for warning in warnings)
         if state == "cancelled" and not _trusted(invoice):
             state = "unknown"
         status = "action_required"
@@ -519,7 +571,8 @@ def build_overview(
         # that order (or with only partial coverage), keep the review warning.
         if state in {"handled", "unknown"} and remaining != 0 and unscheduled != 0:
             status, action = "needs_review", True
-            warn("INVOICE_NOT_PROVEN_PAID", invoice)
+            if state == "handled":
+                warn("INVOICE_NOT_PROVEN_PAID", invoice)
         # Import marks an omitted invoice status for review. A separately
         # linked, trusted payment can answer that one question, but must never
         # resolve an identity conflict, a disputed link or a cancelled invoice.
@@ -530,6 +583,7 @@ def build_overview(
             and invoice.get("payment_state") == "unknown"
             and invoice.get("match_state") != "needs_review"
             and set(invoice.get("warnings", [])) == {"UNKNOWN_STATUS"}
+            and not link_problem
         )
         if (not _trusted(invoice) and not payment_resolves_missing_label
                 or any(not _trusted(p) for p in linked)
@@ -543,6 +597,25 @@ def build_overview(
         if invoice.get("payment_state") in {"scheduled", "booked"} and not linked and not settled:
             status, action = "needs_review", True
             warn("PAYMENT_EVIDENCE_MISSING", invoice)
+        specific_status_warning = any(warning.get("record_id") == key and warning["code"] in {
+            "INVOICE_NOT_PROVEN_PAID", "PAYMENT_EVIDENCE_MISSING",
+        } for warning in warnings)
+        if status == "needs_review" and not specific_status_warning:
+            if state == "unknown" or invoice.get("payment_state") == "unknown":
+                warn("PAYMENT_STATUS_UNCONFIRMED", invoice)
+            elif "UNKNOWN_STATUS" in invoice.get("warnings", []):
+                warn("UNKNOWN_STATUS", invoice)
+        # This normal intake state asks for a later bank-status observation,
+        # not a manual identity decision. Keep its cost and action flag intact.
+        if (status == "needs_review" and _status_only_review(invoice)
+                and invoice.get("payment_state") == "unknown"
+                and invoice.get("invoice_state", "unknown") in {"unknown", "open"}
+                and value is not None and invoice.get("currency", "SEK") == "SEK"
+                and _when(invoice)[0] is not None
+                and not linked and not settled
+                and not link_problem
+                and key not in uncertain_settlement):
+            status = "status_unknown"
         active = [p for p in linked if p.get("payment_state") == "scheduled" and
                   (_amount(p) or 0) > settled_by_payment[_id(p)]]
         if len(active) > 1 or (value is not None and settled + scheduled > value):

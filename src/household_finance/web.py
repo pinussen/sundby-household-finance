@@ -70,13 +70,8 @@ class ImageUploadInput(BaseModel):
     view_type: Literal["invoices", "payments", "direct_debits", "booked_transactions", "balances"]
 
 
-class SyncCapabilityInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
-    account_id: str = Field(min_length=1, max_length=36)
-    source: Literal["seb"]
-    source_user_alias: Identifier
-    source_account_alias: Identifier | None = None
-    view_type: Literal["invoices", "payments"]
+class SyncCapabilityInput(sync_service.CapabilityInput):
+    pass
 
 
 def _public_image_job(job):
@@ -241,7 +236,8 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     @app.get("/assets/{name}")
     def asset(name: str):
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
-                 "extension-sync.js": "application/javascript", "app.css": "text/css"}
+                 "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
+                 "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
         return Response(files("household_finance").joinpath("static", name).read_bytes(), media_type=types[name])
@@ -405,6 +401,24 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     @app.delete("/api/extension-sync/capabilities/{capability_id}")
     def sync_revoke(capability_id: str, user=Depends(current_user)):
         return _reply(sync_service.revoke_capability(database, capability_id, user["username"]))
+
+    @app.post("/api/extension-sync/capabilities/{capability_id}/reveal")
+    async def sync_reveal(capability_id: str, request: Request, user=Depends(current_user)):
+        if not config.secure_cookie:
+            raise WebError("SYNC_HTTPS_REQUIRED", 403)
+        sync_service.parse_input(await _body(request, 8192), sync_service.RevealInput, maximum=8192)
+        return _reply(await run_in_threadpool(
+            sync_service.reveal_capability, database, capability_id, user["username"],
+        ))
+
+    @app.post("/api/extension-sync/capabilities/{capability_id}/replace")
+    async def sync_replace(capability_id: str, request: Request, user=Depends(current_user)):
+        if not config.secure_cookie:
+            raise WebError("SYNC_HTTPS_REQUIRED", 403)
+        raw = await _body(request, 8192)
+        return _reply(await run_in_threadpool(
+            sync_service.replace_capability, database, capability_id, raw, user["username"],
+        ), 201)
 
     @app.post("/api/extension-sync/observations")
     async def sync_receive(request: Request):

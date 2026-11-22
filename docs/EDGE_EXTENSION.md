@@ -1,24 +1,24 @@
 # Koppla Edge-tillägget till panelen
 
-Tillägg **0.4.0** och panel **0.7.0**, 2026-11-22. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → se resultatet**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
+Tillägg **0.5.0** och panel **0.8.0**, 2026-11-22. Koden finns i [`extensions/edge/`](../extensions/edge/). Flödet är **Läs SEB-listan → Skicka till panelen → se resultatet**. Skärmbilder och OCR behövs inte för den stödda SEB-listan.
 
-Användaren har bekräftat både SEB-läsningen och kopplingen till VM:n i 0.5.0/0.2.0. Även fakturaimporten i en installation utan demodata har därefter bekräftats. Nytt är läsning av **Kommande transaktioner · Inrikes** och koppling av utbetalningar till befintliga fakturor. Bara tvetydiga rader behöver granskas. Denna uppdatering har inte installerats på den verkliga VM:n genom repoarbetet. [Designen](DESIGN.md#automatisk-import-paket-060-och-tillägg-030) skiljer kodprov från återrapporterade driftprov.
+Användaren har bekräftat SEB-läsningen, kopplingen till VM:n och fakturaimport i en installation utan demodata. Nytt i denna uppdatering är gemensamma återhämtningsbara nycklar, flikar och tydligare underlagsstatus. Läsaren för **Kommande transaktioner · Inrikes** finns sedan 0.4.0; dess verkliga bankprov är inte återrapporterat. Uppdateringen har inte installerats på den verkliga VM:n genom repoarbetet. [Designen](DESIGN.md#2-leveranskontrakt-och-projektstatus) skiljer kodprov från driftprov.
 
 ## Förbered panelen
 
-Driftansvarig uppdaterar panelen till 0.7.0 och startar om tjänsten med installationens befintliga privata konfiguration. Databasen ska redan ha migration `0004_automatic_sync` från 0.6.0; uppgradering från äldre version behöver **`household-finance db-upgrade`**. Ingen ny migration tillkommer i 0.7.0. Se [körguiden](RUNNING.md) för uppdateringen.
+Driftansvarig uppdaterar panelen till **0.8.0**, kör **`household-finance db-upgrade`** till `0005_managed_sync_keys` och startar om tjänsten med samma privata konfiguration och databas. Befintliga importer, nycklar och matchningar bevaras. Se [körguiden](RUNNING.md#kopplingar-och-flikar-i-080-och-edge-050).
 
 Edge-datorn ska kunna öppna panelens privata HTTPS-adress med ett certifikat som webbläsaren litar på. `https://panel.example.test` är bara en dokumentationsplatshållare. Ange installationens faktiska adress lokalt. Adressen ska vara en origin, eventuellt med port, utan undersökväg, frågeparametrar eller fragment. Privat DNS, VPN, reverse proxy och eventuell nätverksbehörighet i Edge hör till installationen.
 
 ## Koppla en gång
 
-**En befintlig fungerande koppling kan behållas.** Uppdateringen kräver ingen ny nyckel eller ny paneladress. Följande gäller första kopplingen.
+**Äldre nycklar fungerar fortsatt inom sin tidigare vy.** För en gemensam nyckel för båda vyerna ersätter du den äldre nyckeln under **Kopplingar**. Det görs en gång; tilläggsuppdateringar kräver sedan inga nya nycklar.
 
-I panelen väljer du räkningsplan och öppnar **Avläsningar från SEB → Koppla webbläsartillägget**. Ange samma lokala namn för källpersonen som vid tidigare import, välj **E-fakturor** eller **Betalningsuppdrag**, och ange bankkontots lokala namn om vyn visar betalningar. Fakturainkorgen kan sakna källkontoalias. Välj **Skapa kopplingsnyckel**. Panelens adress och nyckeln visas för kopiering; rånyckeln kan inte hämtas igen efteråt.
+I panelen väljer du räkningsplan och fliken **Kopplingar**. Ge kopplingen ett namn, använd samma lokala källperson som vid tidigare import och ange bankkontots lokala namn för betalningsvyn. Välj gemensam nyckel för fakturor och betalningar. Adressen och nyckeln visas för kopiering. Nya giltiga nycklar kan visas igen efter personlig inloggning; äldre hashnycklar måste ersättas för detta stöd. Listan visar antal aktiva, namn, omfattning, skapandetid, senaste användning och giltighet. Kontonummer behövs inte.
 
 I tilläggets **Koppla panelen** anger du adressen och nyckeln och väljer **Spara koppling**. Godkänn Edges tillåtelse till just panelens webbplats. Att spara kopplingen skickar inga bankrader och provar inte nyckeln mot servern; den kontrolleras när du skickar en avläsning. Adress och nyckel ligger därefter lokalt i den aktuella webbläsarprofilen.
 
-En nyckel gäller i 90 dagar och får lämna in avläsningar som kan importeras automatiskt inom den plan, källperson och vy som valdes. Den kan inte läsa paneldata eller betala något i banken. Skapa en ny nyckel för ändrad avgränsning. Tillägget har en aktiv koppling i taget. **Återkalla** i panelen stoppar den gamla nyckeln. **Glöm koppling** i tillägget tar bort den lokala kopplingen och försöker ta bort webbplatsbehörigheten. Om Edge inte tar bort behörigheten visas en varning och den kan tas bort i Edges tilläggsinställningar. Detta ersätter inte serverns återkallelse.
+En nyckel gäller i 90 dagar och får lämna in avläsningar som kan importeras automatiskt inom den plan, källperson och de vyer som valdes. Den kan inte läsa paneldata eller betala något i banken. Skapa en ny nyckel för ändrad avgränsning. Tillägget har en aktiv koppling i taget. **Återkalla** i panelen stoppar den gamla nyckeln. **Glöm koppling** i tillägget tar bort den lokala kopplingen och försöker ta bort webbplatsbehörigheten. Om Edge inte tar bort behörigheten visas en varning och den kan tas bort i Edges tilläggsinställningar. Detta ersätter inte serverns återkallelse.
 
 ## Använd kopplingen
 
@@ -26,7 +26,7 @@ Logga in i banken som vanligt och öppna den SEB-lista som nyckeln avser. Öppna
 
 Kvittot visar hur många rader som är **nya**, **uppdaterade**, **redan kända** eller **behöver granskas**. När allt är hanterat leder **Öppna panelen** till den vanliga översikten. Det krävs inget ny-/befintligval för varje rad.
 
-Bara tvetydiga rader ligger under **Avläsningar från SEB**. **Granska osäkra rader** öppnar dem efter vanlig personlig inloggning. Rader som redan importerats finns kvar om du tar bort de återstående granskningsraderna. Ett väntande underlag kan granskas i högst sju dagar.
+Bara tvetydiga rader ligger under **Import → Avläsningar från SEB**. **Granska osäkra rader** öppnar dem efter vanlig personlig inloggning. Rader som redan importerats finns kvar om du tar bort de återstående granskningsraderna. Ett väntande underlag kan granskas i högst sju dagar.
 
 ### Så känns poster igen
 
@@ -42,9 +42,9 @@ Vid nätverksfel kan importen ha lyckats utan att svaret kom tillbaka. Samma öp
 
 Lägg de uppackade filerna på datorn där Edge körs. På `edge://extensions` slår du på **Utvecklarläge**, väljer **Läs in okomprimerat / Load unpacked** och pekar ut katalogen med `manifest.json`, enligt [Microsofts anvisning](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading). Node och Python behövs inte för tillägget.
 
-Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.4.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
+Vid uppdatering ersätter du filerna i den befintliga tilläggskatalogen och väljer tilläggets **Uppdatera / Reload** på `edge://extensions`. Versionen ska visa **0.5.0**. Körpaketet innehåller åtta filer: `manifest.json`, `popup.html`, `popup.css`, `popup.js`, `capture.js`, `reader.js`, `panel-sync.js` och `sync-ui.js`.
 
-Uppdatera panelen till 0.7.0 och därefter tillägget till 0.4.0. Enbart byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Tidigare v1/v2-avläsningar och nycklar stöds fortsatt. Kommandevyn använder ett nytt v3-underlag som kräver panel 0.7.0.
+Uppdatera panelen och databasschemat till **0.8.0** och därefter tillägget till **0.5.0**. Byte av ZIP-filer på Edge-datorn uppdaterar inte panelen i VM:n. Tidigare v1/v2/v3-avläsningar och nycklar stöds fortsatt. Om kopplingen försvinner vid ominstallation hämtar du samma giltiga nyckel igen under Kopplingar; nya nycklar sparas återhämtningsbart på serversidan enligt integritetsguiden.
 
 ## Vad läsaren faktiskt vet
 
@@ -71,7 +71,7 @@ Manifest V3 använder `activeTab`, `scripting` och `storage`. `activeTab` ger ti
 
 Läsaren kör i `ISOLATED` och huvudramen. DOM-behörigheten är tekniskt inte en särskild läsbehörighet; skrivskyddet följer av kod och prov. Läsaren klickar inte, ändrar inga formulär, läser inga inloggningsfält och gör inga bankanrop. Öppna komponenter läses via [`Element.shadowRoot`](https://developer.mozilla.org/en-US/docs/Web/API/Element/shadowRoot) och [`HTMLSlotElement.assignedNodes()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLSlotElement/assignedNodes).
 
-Bankrader ligger i popupens minne före överföring. Ekonomiposter, lokala matchningar och återstående granskningsutkast lagras privat i vald SQLite eller PostgreSQL. Tilläggets beständiga lagring innehåller bara panelens origin och separat nyckel, avgränsat med `TRUSTED_CONTEXTS`. Det är inte kryptering mot datorns användare eller administratörer. Nyckeln ger ingen bankåtkomst; servern behåller endast dess hash. Rensning av popupens referenser är ingen garanti om fysisk radering ur datorns minne.
+Bankrader ligger i popupens minne före överföring. Ekonomiposter, lokala matchningar och återstående granskningsutkast lagras privat i vald SQLite eller PostgreSQL. Tilläggets beständiga lagring innehåller bara panelens origin och separat nyckel, avgränsat med `TRUSTED_CONTEXTS`. Det är inte kryptering mot datorns användare eller administratörer. Nyckeln ger ingen bankåtkomst. Servern sparar hash och återhämtningsmetadata i databasen samt en separat privat installationshemlighet i `extension-sync.key`; se [datagränsen](PRIVACY.md#tillaggsnycklar-och-utkast-i-050). Rensning av popupens referenser är ingen garanti om fysisk radering ur datorns minne.
 
 Popupen skickar utan cookies eller referrer, vägrar omdirigeringar och har tids-/storleksgränser. Banktext renderas med `textContent`. Rå HTML, banksessioner, bank-URL:er och bankens autentiseringsuppgifter skickas aldrig. Bankrader skrivs inte till logg, fil, urklipp eller beständig tilläggslagring av denna kod. Panelens **Kopiera nyckeln** kopierar bara den visade uppladdningsnyckeln efter användarklick.
 
@@ -79,7 +79,7 @@ Plattformsstödet beskrivs i [Chromiums nätverksdokumentation](https://develope
 
 ## Utvecklingsprov och kvarvarande arbete
 
-Kör `npm ci` och `npm test` i `extensions/edge` med Node 24. `jsdom` är bara testberoende. Panelens formulärprov körs från reporoten med `node --test tests/browser/extension-sync.test.mjs` efter samma beroendeinstallation. Serversviten körs enligt körguiden. Det sammanhängande kontraktsprovet använder verklig JS-läsare och transportkod mot ett syntetiskt HTTP-test, SQLite och isolerad PostgreSQL. Faktiska resultat redovisas i [designen](DESIGN.md).
+Kör `npm ci` och `npm test` i `extensions/edge` med Node 24. `jsdom` är bara testberoende. Panelens formulär-, flik- och underlagsprov körs från reporoten med `node --test tests/browser/*.test.mjs` efter samma beroendeinstallation. Serversviten körs enligt körguiden. Det sammanhängande kontraktsprovet använder verklig JS-läsare och transportkod mot ett syntetiskt HTTP-test, SQLite och isolerad PostgreSQL. Faktiska resultat redovisas i [designen](DESIGN.md).
 
 Vid ett nytt avläsningsfel kan **Teknisk lässtatus** visa sex begränsade strukturantal och en gränsflagga utan banktext eller HTML. Räknarna omfattar huvuddokumentet och öppna komponenter, inte iframedokument. De är strukturantal, inte antal fakturor. Diagnostiken rensas med läsresultatet.
 
@@ -91,10 +91,10 @@ SEB:s dokumentation skiljer osignerade uppdrag från signerade kommande betalnin
 
 Tillägg 0.4.0 har en separat läsare för **Kommande transaktioner · Inrikes**. Kombinationen av identifierad vy och exakt kolumnstruktur ger underlag för **Inlagd för betalning**. Det betyder en kommande kontohändelse, inte att varje rad har signerats manuellt eller redan bokförts. En entydig utbetalning kopplas till fakturan, medan avgifter och lån utan motsvarande faktura ligger kvar som egna utgifter. Ingen faktura skapas från dessa fristående rader. Olika mottagarnamn men samma belopp/datum kräver granskning; namn gissas inte ihop.
 
-Den nya vyn använder en **Betalningsuppdrag**-nyckel för rätt plan, källperson och lokalt källkontoalias. En fakturanyckel avvisas före import. Tillägget sparar fortfarande bara en aktiv koppling. **Behandlade e-fakturor ska inte skickas med en betalningsnyckel.**
+Vyn använder den gemensamma nyckeln för fakturor och betalningar, med rätt plan, källperson och lokalt källkontoalias. Äldre Betalningsuppdrag-nycklar fungerar också; en äldre nyckel som bara gäller fakturor avvisas före import. Tillägget behöver bara en aktiv koppling för de två vyerna. En behandlad e-faktura är inte i sig betalningsbevis.
 
 Läsaren tar bara negativa belopp, omvandlar dem till exakt utbetalningsbelopp och märker partiell täckning. Positiva och nollbelopp ignoreras med varning. Kolumnen Saldo och kontoblockets kontonummer/saldorubriker läses inte som ekonomiposter. Flera kvalificerade synliga kontolistor eller ofullständigt strukturindex ger fel. Okänd DOM ger inget lyckat tomt resultat.
 
 Syntetiska tester verifierar kodens regler; användarens skärmbild visar endast allmän struktur. Faktisk avläsning av den nya vyn återstår hos användaren. **Kontots historik har ännu ingen läsare.** Bokförd och matchad betalning krävs fortsatt för status Genomförd; försvunna rader är inget sådant bevis.
 
-Nordea-DOM, särskild autogiro-/saldoläsare och installation på mobil ingår inte i 0.4.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.
+Nordea-DOM, särskild autogiro-/saldoläsare och installation på mobil ingår inte i 0.5.0; Nordea finns kvar i panelens bildimport. Bankinloggning, signering och betalning görs fortsatt i banken.
