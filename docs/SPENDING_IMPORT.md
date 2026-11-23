@@ -1,6 +1,6 @@
 # Faktiska utgifter och kreditkortstransaktioner
 
-Planeringsunderlag, 2026-11-23. Tillhör design 0.15. **Planerat, inte implementerat:** panel 0.9.0 och Edge 0.6.0 har ännu ingen särskild kortutgiftsvy, kortutdragsimport eller schemalagd API-hämtning. Inga verkliga konton, avtal eller bankanslutningar har skapats i denna analys.
+Planeringsunderlag, 2026-11-23. Tillhör design 0.15. **Första kodgrunden implementerad i panel 0.10.0:** separata finansiella konton, provider-neutral version-1-import av bokförda transaktioner, lokala handlarregler/manuell kategorisering samt en fristående utgiftsflik. Ingen verklig bankkoppling, OAuth, utdragsläsare, automatisk hämtning eller renderad transaktionsrapport finns ännu.
 
 ## Mål och avgränsning
 
@@ -70,7 +70,11 @@ Leverantörens appnyckel och samtyckes-/sessionsuppgifter lagras i privata drift
 
 Visa senaste lyckade hämtning, täckt period och om anslutningen kräver åtgärd. Ett fel lämnar tidigare uppgifter kvar med korrekt ålder. Inga transaktionsrader, tokens, personuppgifter eller anslutningsparametrar får hamna i loggar, Git, testdata eller felmeddelanden. Syntetiska fristående fixtures används för utveckling; lokala formatprov stannar utanför repot.
 
-## Första kodleverans: fasta kriterier
+## Första kodleverans: status och fasta kriterier
+
+Den smala första vertikala skivan lägger till Alembic-migration `0007_spending_foundation`, SQLAlchemy-modeller och `household_finance.spending` med versionerad import (version 1). Stabilt käll-ID per separat finansiellt konto ger idempotens över transporter; två olika stabila ID:n bevarar identiska tvillingköp. Belopp konverteras via Decimal till heltalsören. Bokförda köp/avgifter/ränta kräver negativt belopp, returer positivt; överföring och kortbetalning sparas men utesluts från utgiftssummering. Ogiltiga batchar valideras före transaktion och rullas tillbaka. Merchant-regler och manuell kategori lagras separat; omläsning lämnar manuella rättningar intakta. Verifiering blockerad av miljön: pytest kan starta men SQLAlchemy/Alembic saknas; PostgreSQL serverbinärer saknas. Syntaxkompilering och git diff-kontroll passerar.
+
+Vyn är för närvarande en oberoende flik med förklarande text, inte en färdig rapport/filimportvy. Importfunktionen är ett internt provider-neutralt API, inte anslutning till Enable Banking. Transaktionskälla, kontoalias och exempel är syntetiska i testen. Befintliga räkningsläsare/prognos ändras inte.
 
 1. **Verifierad källa.** Visa separat om rätt SEB-kortkonto, dess bokförda köp och historik går att nå. Sandbox eller vanlig bankkontotäckning räcker inte som bevis. Om åtkomsten saknas dokumenteras begränsningen och en verifierad filväg väljs; svensk Amex-API-åtkomst utlovas inte.
 2. **Gemensam transaktionsmodell.** En versionerad import för bokförda köp, returer, avgifter och betalningstyper fungerar med både SQLite och PostgreSQL. Valuta, datum och ursprung bevaras. Kortkonton förändrar inte befintliga räkningsplaner.
