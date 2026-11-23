@@ -1,6 +1,6 @@
 # Sundby – gemensam hushållsekonomi
 
-Designversion **0.14**, panelpaket **0.9.0**, Edge-tillägg **0.6.0**, 2026-11-22. Användaren har nu bekräftat läsning av SEB:s kommande uppdrag, omläsning av fakturor utan dubbletter samt ny avläsning efter godkännande av resterande fakturor. Den verkliga SEB-kedjan och den senaste paneluppdateringen fungerar och ska inte provas om som ett nytt krav. Nästa uttryckligen beställda etapp är **Kivra och Nordea i samma Edge-tillägg**. De två nya tjänsternas verkliga DOM är ännu inte observerad.
+Designversion **0.15**, panelpaket **0.9.0**, Edge-tillägg **0.6.0**, 2026-11-23. Användaren har bekräftat läsning av SEB:s kommande uppdrag, omläsning av fakturor utan dubbletter samt ny avläsning efter godkännande av resterande fakturor. Den verkliga SEB-kedjan och den senaste paneluppdateringen fungerar och ska inte provas om som ett nytt krav. **Kivra och Nordea i samma Edge-tillägg** är kodlevererade enligt nedan; de två nya tjänsternas verkliga DOM är ännu inte observerad. Nytt beställt pipelineområde är **faktiska utgifter och kreditkortstransaktioner, i första hand SEB och Amex**. Dess anslutningsanalys och avgränsade plan finns i [SPENDING_IMPORT.md](SPENDING_IMPORT.md); funktionen är ännu inte implementerad.
 
 ## 1. Syfte och beslutad inriktning
 
@@ -16,7 +16,15 @@ Den gemensamma överblicken är skild från personlig bankbehörighet. En delad 
 
 Design, användargodkänd sanering av historiska författaruppgifter, databasgrund och en sammanhängande körbar testversion är genomförda. Användaren ansvarar för den verkliga körningen. Utvecklingsproven använder endast syntetiska data och isolerade databaser; ingen bank eller befintlig hushållsdatabas kontaktas. Driftunderlag finns i [RUNNING.md](RUNNING.md) och [DEPLOYMENT.md](DEPLOYMENT.md).
 
-### Aktuell etapp: tre tjänster i samma tillägg, 0.9.0/0.6.0
+### Tillagt i pipelinen: faktiska utgifter och kreditkort
+
+Målet är att kunna följa vad hushållet faktiskt köper, med automatisk transaktionshämtning där en verifierad anslutning finns. Kortköpen hör till utgiftsanalysen; betalningen av kortfakturan hör till räkningskontots kassaflöde. De får inte bli två konsumtionskostnader. Kortkonto och räkningsplan måste därför modelleras separat, även när de finns hos samma bank.
+
+Analysleveransen är avgränsad till verifierade åtkomstvägar, en gemensam importmodell, regler mot dubbelräkning och kriterier för nästa kodsteg. Den är dokumenterad i [SPENDING_IMPORT.md](SPENDING_IMPORT.md). SEB:s egna API:er omfattar korttransaktioner men kräver produktionsbehörighet. Enable Bankings personliga läge är kandidat för en första anslutning; just kortproduktens täckning återstår att prova. Svensk Amex via Open Banking kan inte utlovas efter den dokumenterade avvecklingen 2025. Filimport och en framtida läsare i befintligt Edge-tillägg är alternativa transportvägar.
+
+Nästa kodsteg ska först bevisa kortåtkomst och bygga bokförda köp, returer, avgifter, kategoriregler och en separat utgiftsvy. Schemalagd hämtning följer när samtycke, kontoidentitet och idempotens är verifierade. Implementerade räkningsflöden och väntande lokala Kivra-/Nordea-prov behåller sin tidigare status. Detta dokumentsteg ändrar varken appversion, importformat, databas eller drift.
+
+### Senaste kodleverans: tre tjänster i samma tillägg, 0.9.0/0.6.0
 
 1. **En installation, sparad koppling per tjänst.** Tillägget känner igen exakt tillåten HTTPS-origin för SEB, Nordea och Kivra och väljer rätt sparad koppling. Befintlig SEB-lagring och nyckel behålls; nya källor breddar inte äldre nycklars rättigheter. Kopplingar i panelen visar tjänst och nyckeln kan hämtas/ersättas som tidigare.
 2. **Avgränsade läsare med ärlig status.** Kivra- och Nordea-fakturor läses från tydligt märkta tabeller/fält. Nordea-betalningar kräver uttrycklig radstatus; Kommande uppdrag är inte i sig bevis på godkännande. Kivras Hanterad och Obetald får inte bli bankbevis. Okänd struktur lämnar en begriplig läsdiagnostik, inga uppdiktade värden.
@@ -366,16 +374,26 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 2b: tillägg | Första lokala SEB-läsprov i Edge | Godkänt av användaren med 0.1.2; den vägen har fortsatt bakåtkompatibelt stöd |
 | 2c: panelkoppling | Lokal HTTPS-parning, avgränsad nyckel, beständiga utkast och explicit granskad import | Godkänd av användaren i panel 0.5.0/Edge 0.2.0 |
 | 2d: automatisk import | Igenkänning, beständiga matchningar och granskning bara av avvikelser | Kodprov i 0.6.0/0.3.0 klara; användaren har bekräftat fakturaimport i färsk installation |
-| 2e: kommande utbetalningar | Kommandevy, separat betalningsnyckel, fakturalänk samt fristående avgifter/lån | Kodprov i 0.7.0/0.4.0 klara enligt avsnitt 2; faktisk avläsning av denna nya vy återstår |
-| 2f: kopplingar och överblick | Gemensam återhämtningsbar nyckel, flikar och tydligare underlag | Kod- och verifieringsstatus för 0.8.0/0.5.0 enligt avsnitt 2 |
-| 3: kompletteringar | Möjlig auktoriserad Open Banking-läsning för saldo/transaktioner | Ej valt, beställt eller integrerat |
+| 2e: kommande utbetalningar | Kommandevy, separat betalningsnyckel, fakturalänk samt fristående avgifter/lån | Kodlevererad; faktisk läsning och omläsning efter godkännanden bekräftad av användaren |
+| 2f: kopplingar och överblick | Gemensam återhämtningsbar nyckel, flikar och tydligare underlag | Kodlevererad; paneluppdateringen bekräftad av användaren |
+| 2g: flera tjänster | Kivra och Nordea i samma Edge-tillägg, källbundna sparade kopplingar och faktura-/betalningslänkning | Kodverifierad 0.9.0/0.6.0; första faktiska Kivra-/Nordea-läsningen återstår |
+| 3a: transaktionsåtkomst | Verifiera privat API-anslutning till rätt SEB-kortprodukt; fastställ alternativ för Amex | Beställt pipelineområde; dokumenterad analys, ingen verklig anslutning skapad |
+| 3b: faktiska utgifter | Separata finansiella konton, köp/returer/avgifter, idempotent import och lokala kategoriregler | Planerad enligt [SPENDING_IMPORT.md](SPENDING_IMPORT.md); inte implementerad |
+| 3c: automatisk hämtning | Schemalagd läsning, samtyckesförnyelse och tydlig aktualitet för verifierat stödda konton | Planerad efter 3a/3b; Amex fil-/Edge-adapter provas separat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
-Panelen i 0.3.0, SEB-bildavläsningen efter rättningen och det avgränsade **Edge-läsprovet 0.1.2** är återrapporterade som lyckade av användaren. De godkända proven behöver inte göras om. Även panelkoppling och fakturaimport är därefter bekräftade enligt [importkontraktet](IMPORT_CONTRACT.md#6-direktöverföring-från-edge-till-panelen). Nästa praktiska steg är uppdatering till 0.8.0/0.5.0 med migration och gemensam nyckel; avläsning av kommandevyn återstår fortfarande, och Nordea-DOM-läsaren är senare arbete.
+Panelen, SEB-bildavläsningen, Edge-läsningen, panelkopplingen, automatisk fakturaimport och kommande uppdrag är återrapporterade som lyckade av användaren enligt avsnitt 2. Dessa godkända prov behöver inte göras om. Nästa lokala prov av den senaste kodleveransen gäller Kivra och Nordea i 0.9.0/0.6.0. Utgiftsimporten ovan är ett separat planerat område och ändrar inte denna verifieringsstatus.
 
-De bredare bankproven kvarstår: en ny e-faktura och en redan signerad framtida betalning i vardera SEB och Nordea, med status, datum, identiteter och listtäckning enligt [insamling och prov](MOBILE_IMPORT.md). De utvidgar inte den avgränsade rättningen i 0.4.1. Dokumentera bara fältnamn, allmän struktur och generell provstatus; incheckade exempel ska vara helt oberoende syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. Inga nya betalningar, avtal eller behörigheter behöver skapas för observationen.
+Återstående bankprov gäller nytillkomna vyer och källor: faktisk Kivra-/Nordea-läsning enligt den senaste kodleveransen, och senare korttransaktionsåtkomst enligt utgiftsplanen. Redan bekräftade SEB-prov ska inte göras om. Dokumentera bara fältnamn, allmän struktur och generell provstatus; incheckade exempel ska vara helt oberoende syntetiska. Verkliga observationer, bilder och OCR-text stannar lokalt utanför Git. En ny API-anslutning kräver eget uttryckligt samtycke i den lokala installationen.
+
+## Ändrat i v0.15
+
+- Faktiska utgifter och kreditkortstransaktioner tillagda som beställt pipelineområde, med källbelagd anslutningsanalys i [SPENDING_IMPORT.md](SPENDING_IMPORT.md).
+- Separat konsumtionsanalys och kontokassaflöde; kortfakturans betalning ska inte räknas som ett nytt köp.
+- Avgränsad ordning: verifierad åtkomst, gemensam transaktionsgrund och därefter schemalagd hämtning. SEB-korttäckning hos vald förmedlare är fortfarande en öppen verifieringspunkt; Amex Open Banking-stöd utlovas inte.
+- Etapptabellen rättad så att redan bekräftade SEB-prov inte återkommer som öppna krav. App, tillägg och databas är oförändrade.
 
 ## Ändrat i v0.13
 
