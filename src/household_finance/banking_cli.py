@@ -192,6 +192,8 @@ def main(argv=None):
         settings = Settings.from_env()
         settings.prepare_runtime()
         directory = _private_path(settings.data_dir / "enable-banking", settings.code_roots)
+        if directory != settings.data_dir / "enable-banking":
+            raise ValueError("BANKING_SESSION_DIRECTORY_INVALID")
         _private_dir(directory)
         # Serializes connects, renewals and imports in the one private installation.
         fd = os.open(directory / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -211,7 +213,7 @@ def main(argv=None):
             except FileNotFoundError:
                 session = None
             if args.command == "status":
-                print(json.dumps({"connected": session is not None,
+                print(json.dumps({"connected": session is not None and _expiry(session["valid_until"]) > datetime.now(timezone.utc),
                                   "valid_until": session["valid_until"] if session else None,
                                   "accounts": dict(Counter(a["kind"] for a in session["accounts"])) if session else {}}))
                 return 0

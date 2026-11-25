@@ -34,6 +34,7 @@ from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
 from . import sync_service
+from .spending import classify_transaction, monthly_details
 
 
 COOKIE = "household_session"
@@ -68,6 +69,12 @@ class ImageUploadInput(BaseModel):
     source_user_alias: Identifier
     source_account_alias: Identifier | None = None
     view_type: Literal["invoices", "payments", "direct_debits", "booked_transactions", "balances"]
+
+
+class SpendingClassificationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    event_type: Literal["purchase", "refund", "fee", "interest", "transfer", "card_payment", "unknown"] | None = None
+    category: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class SyncCapabilityInput(sync_service.CapabilityInput):
@@ -237,6 +244,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     def asset(name: str):
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
                  "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
+                 "spending.js": "application/javascript",
                  "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
@@ -266,6 +274,27 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         response = _reply({"ok": True})
         response.delete_cookie(COOKIE, path="/", secure=config.secure_cookie, httponly=True, samesite="strict")
         return response
+
+    @app.get("/api/spending")
+    def spending_report(month: str, _user=Depends(current_user)):
+        if not re.fullmatch(r"\d{4}-\d{2}", month):
+            raise WebError("INVALID_MONTH")
+        try:
+            start = date.fromisoformat(month + "-01")
+            return _reply(monthly_details(database, start.year, start.month))
+        except ValueError:
+            raise WebError("INVALID_SPENDING_REPORT") from None
+
+    @app.post("/api/spending/{transaction_id}/classification")
+    def spending_classification(transaction_id: str, body: SpendingClassificationInput,
+                                _user=Depends(current_user)):
+        if not re.fullmatch(r"[0-9a-f-]{36}", transaction_id):
+            raise WebError("INVALID_REQUEST")
+        try:
+            classify_transaction(database, transaction_id, body.event_type, body.category)
+        except ValueError:
+            raise WebError("INVALID_SPENDING_CLASSIFICATION") from None
+        return _reply({"ok": True})
 
     @app.get("/api/accounts")
     def accounts(_user=Depends(current_user)):

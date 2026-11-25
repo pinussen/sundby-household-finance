@@ -234,3 +234,26 @@ def test_local_plan_shows_payments_without_balance_then_accepts_balance(panel):
     assert overview["payment_schedule"] is None
     assert overview["balance"]["amount_minor"] == "1000000"
     assert overview["top_up"]["amount_minor"] == "545000"
+
+def test_spending_report_is_private_and_classification_survives_import(panel):
+    from household_finance.spending import import_booked
+    client, _, database, _, _ = panel
+    payload = {"version": 1, "account": {"alias":"synthetic-card", "kind":"card", "currency":"SEK"},
+               "transactions":[{"source_id":"invented-001","merchant":"Invented Shop","booked_on":"2030-01-01",
+                                "amount":"-12.34","currency":"SEK","type":"unknown"}]}
+    import_booked(database,payload)
+    assert client.get("/api/spending?month=2030-01").status_code == 401
+    headers = login(client)
+    response = client.get("/api/spending?month=2030-01")
+    assert response.status_code == 200
+    row = response.json()["rows"][0]
+    assert row["amount_minor"] == "-1234" and row["event_type"] == "unknown"
+    url = "/api/spending/" + row["id"] + "/classification"
+    assert client.post(url,json={"event_type":"purchase","category":"Invented category"}).status_code == 403
+    assert client.post(url,headers=headers,json={"event_type":"refund","category":None}).status_code == 400
+    assert client.post(url,headers=headers,json={"event_type":"purchase","category":"Invented category"}).status_code == 200
+    import_booked(database,payload)
+    row = client.get("/api/spending?month=2030-01").json()["rows"][0]
+    assert row["event_type"] == "purchase" and row["category"] == "Invented category"
+    assert client.post(url,headers=headers,json={"event_type":None,"category":None}).status_code == 200
+    assert client.get("/api/spending?month=2030-01").json()["rows"][0]["event_type"] == "unknown"

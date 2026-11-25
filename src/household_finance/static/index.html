@@ -9,6 +9,7 @@
   <script src="/assets/panel-tabs.js" defer></script>
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
+  <script src="/assets/spending.js" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span> Ekonomikontroll</a><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></header>
@@ -55,7 +56,16 @@
         <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
       </section>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>
-        <section class="panel"><h2>Månadens kortutgifter</h2><p>Utgiftsrapporten är separat från räkningsprognosen. Versionerad provider-neutral importkärna finns; datadriven panelvisning och användarstyrd filimport återstår.</p><label>Månad<input id="spending-month" type="month"></label><p class="muted small">Endast bokförda köp, returer, avgifter och ränta räknas som utgifter. Kortfakturabetalningar och överföringar exkluderas.</p></section>
+        <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Köp, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>
+          <label>Månad<input id="spending-month" type="month"></label>
+          <label>Konto<select id="spending-account"><option value="">Alla konton</option></select></label>
+          <button id="spending-reload" type="button">Uppdatera</button>
+          <p id="spending-status" role="status" class="muted small"></p>
+          <h3>Nettoutgift per kategori och valuta</h3>
+          <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Valuta</th><th class="number">Nettoutgift</th></tr></thead><tbody id="spending-summary"></tbody></table></div>
+          <h3>Bokförda transaktioner</h3><p class="muted small">Granska särskilt okända poster. En manuell klassificering bevaras vid ny hämtning.</p>
+          <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th class="number">Belopp</th><th>Typ</th><th>Kategori</th><th>Ändra</th></tr></thead><tbody id="spending-rows"></tbody></table></div>
+        </section>
       </section>
       <section id="tab-bills" class="tab-panel" role="tabpanel" aria-labelledby="tab-bills-button" tabindex="0" hidden>
         <section class="panel"><div class="section-heading"><h2>Fakturor</h2><label>Visa<select id="invoice-filter"><option value="all">Alla fakturor</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallodag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
