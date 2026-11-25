@@ -139,7 +139,7 @@ def test_invoice_labels_cannot_manufacture_payment_status(storage, source):
 
 
 @pytest.mark.parametrize("label,state", [
-    (None, "scheduled"), ("Kommande", "scheduled"), ("Obetald", "not_scheduled"),
+    (None, "scheduled"), ("Kommande?", "scheduled"), ("Obetald", "not_scheduled"),
     ("Hanterad", "booked"), ("Betald", "scheduled"), ("Schemalagd", "unknown"),
     ("Inte betald", "unknown"), ("Signerad kanske", "scheduled"),
 ])
@@ -435,9 +435,14 @@ def test_provider_migration_preserves_existing_keys_pending_previews_and_matches
     assert get_draft(database, job["id"], ACTOR)["preview_id"] == preview["preview_id"]
     assert upload(database, issued, payload(later=2))["summary"]["unchanged"] == 1
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0006_provider_sources"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0008_manual_spending_type"
         assert session.get(UploadCapability, issued["capability"]["id"]).source == "seb"
         assert session.get(ImportPreview, preview["preview_id"]) is not None
     if database.engine.dialect.name == "sqlite":
         with database.engine.connect() as connection:
             assert list(connection.execute(text("PRAGMA foreign_key_check"))) == []
+
+@pytest.mark.parametrize("label,state", [("Kommande","scheduled"),("Osignerade","draft"),("Avvisade","failed"),
+                                          ("Förberedd – ej signerad","draft"),("Inlagd för betalning","scheduled")])
+def test_nordea_outgoing_labels_accepted_by_server(label, state):
+    parse_input(provider("nordea", "payments", status_original=label, payment_state=state), UploadInput)

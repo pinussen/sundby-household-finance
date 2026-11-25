@@ -43,6 +43,7 @@ class SpendingTransaction(Base):
     category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(12), nullable=False, default="booked")
     manual_category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    manual_event_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
 class SpendingRule(Base):
@@ -106,7 +107,7 @@ def import_booked(database, payload: dict) -> dict:
         except (KeyError, TypeError, ValueError):
             raise ValueError("INVALID_DATE") from None
         currency = row.get("currency", "SEK")
-        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        if currency != account_currency or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
             raise ValueError("INVALID_CURRENCY")
         if source_id in seen:
             raise ValueError("DUPLICATE_SOURCE_ID_IN_BATCH")
@@ -161,12 +162,70 @@ def set_manual_category(database, transaction_id: str, category: str | None) -> 
         tx.manual_category = category
         if category is not None:
             tx.category = category
+        else:
+            rules = list(session.scalars(select(SpendingRule)))
+            tx.category = next((r.category for r in rules if r.merchant_pattern.casefold() in tx.merchant.casefold()), None)
 
 
-def monthly_spending(database, year: int, month: int) -> list[dict]:
-    if not 1 <= month <= 12:
+EXPENSE_TYPES = {"purchase", "refund", "fee", "interest"}
+EVENT_TYPES = EXPENSE_TYPES | {"transfer", "card_payment", "unknown"}
+
+
+def effective_event_type(tx):
+    event = tx.manual_event_type or tx.event_type
+    if (event not in EVENT_TYPES
+            or (event in {"purchase", "fee", "interest"} and tx.amount_minor >= 0)
+            or (event == "refund" and tx.amount_minor <= 0)):
+        return "unknown"
+    return event
+
+
+def classify_transaction(database, transaction_id, event_type=None, category=None):
+    if event_type is not None and event_type not in EVENT_TYPES:
+        raise ValueError("INVALID_EVENT_TYPE")
+    if category is not None and (not isinstance(category, str) or not category.strip()
+                                 or len(category) > 100 or any(ord(c) < 32 for c in category)):
+        raise ValueError("INVALID_CATEGORY")
+    with database.session() as session:
+        tx = session.get(SpendingTransaction, transaction_id)
+        if tx is None:
+            raise ValueError("TRANSACTION_NOT_FOUND")
+        if (event_type in {"purchase", "fee", "interest"} and tx.amount_minor >= 0
+                or event_type == "refund" and tx.amount_minor <= 0):
+            raise ValueError("INVALID_DIRECTION")
+        tx.manual_event_type = event_type
+        tx.manual_category = category.strip() if category is not None else None
+        if tx.manual_category is None:
+            rules = list(session.scalars(select(SpendingRule)))
+            tx.category = next((r.category for r in rules if r.merchant_pattern.casefold() in tx.merchant.casefold()), None)
+        else:
+            tx.category = tx.manual_category
+
+
+def monthly_details(database, year: int, month: int) -> dict:
+    if not 1 <= month <= 12 or not 1 <= year <= 9998:
         raise ValueError("INVALID_MONTH")
     start, end = date(year, month, 1), date(year + (month == 12), month % 12 + 1, 1)
     with database.session() as session:
-        rows = session.execute(select(SpendingTransaction, FinancialAccount.alias).join(FinancialAccount).where(SpendingTransaction.booked_on >= start, SpendingTransaction.booked_on < end)).all()
-        return [{"account": alias, "merchant": tx.merchant, "date": tx.booked_on.isoformat(), "amount_minor": tx.amount_minor, "currency": tx.currency, "event_type": tx.event_type, "category": tx.manual_category or tx.category} for tx, alias in rows if tx.event_type in {"purchase", "refund", "fee", "interest"}]
+        accounts = list(session.scalars(select(FinancialAccount).order_by(FinancialAccount.alias)))
+        rows = session.execute(
+            select(SpendingTransaction, FinancialAccount)
+            .join(FinancialAccount)
+            .where(SpendingTransaction.booked_on >= start, SpendingTransaction.booked_on < end)
+            .order_by(SpendingTransaction.booked_on.desc(), SpendingTransaction.id)
+            .limit(10001)
+        ).all()
+        if len(rows) > 10000:
+            raise ValueError("SPENDING_REPORT_TOO_LARGE")
+        return {"accounts": [{"id": a.id, "alias": a.alias, "kind": a.kind, "currency": a.currency} for a in accounts],
+                "rows": [{"id": tx.id, "account_id": acct.id, "account": acct.alias, "merchant": tx.merchant,
+                          "date": tx.booked_on.isoformat(), "amount_minor": tx.amount_minor, "currency": tx.currency,
+                          "event_type": effective_event_type(tx), "provider_event_type": tx.event_type,
+                          "manual_event_type": tx.manual_event_type, "manual_category": tx.manual_category,
+                          "category": tx.manual_category or tx.category}
+                         for tx, acct in rows]}
+
+
+def monthly_spending(database, year: int, month: int) -> list[dict]:
+    return [{key: row[key] for key in ("account", "merchant", "date", "amount_minor", "currency", "event_type", "category")}
+            for row in monthly_details(database, year, month)["rows"] if row["event_type"] in EXPENSE_TYPES]
