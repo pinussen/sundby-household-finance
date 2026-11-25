@@ -186,17 +186,23 @@
     }
     const outgoing = source === "nordea" && /^\/payments\/outgoing\/?$/u.test(location.pathname);
     const tabStates = new Map([["osignerade", "draft"], ["kommande", "scheduled"], ["avvisade", "failed"]]);
+    // A visible tab can include a numeric badge. Strip only a complete
+    // trailing integer from these three allowlisted labels, not arbitrary text.
+    function paymentTabLabel(value) {
+      const match = labelText(value || "").match(/^(osignerade|kommande|avvisade)(?:\s*\(?[0-9]{1,6}\)?)?$/u);
+      return match ? match[1] : null;
+    }
     function selectedPaymentTab(container) {
       if (!outgoing) return null;
-      const scope = closest(container, 'main,[role="main"]');
-      if (!scope) return null;
-      const selected = descendants(scope, '[role="tab"][aria-selected="true"]').filter(node => visible(node) && !closest(node, EXCLUDED));
+      const scope = closest(container, 'main,[role="main"]') || document.body;
+      const selected = descendants(scope, '[role="tab"][aria-selected="true"],[aria-current="page"],button[aria-pressed="true"]')
+        .filter(node => visible(node) && !closest(node, EXCLUDED) && paymentTabLabel(text(node, 90, true)));
       if (selected.length !== 1) return null;
-      const tab = selected[0], state = tabStates.get(labelText(text(tab, 90, true) || ""));
+      const tab = selected[0], label = paymentTabLabel(text(tab, 90, true)), state = tabStates.get(label);
       if (!state) return null;
       const panel = closest(container, '[role="tabpanel"]');
       if (panel && tab.getAttribute("aria-controls") && panel.id !== tab.getAttribute("aria-controls")) return null;
-      return {state, label: text(tab, 90, true)};
+      return {state, label: {osignerade:"Osignerade",kommande:"Kommande",avvisade:"Avvisade"}[label]};
     }
     function contexts(container) {
       const candidates = new Set();
@@ -240,13 +246,25 @@
       return cells.some(cell => ["colspan", "rowspan", "aria-colspan", "aria-rowspan"]
         .some(attr => ![null, "1"].includes(cell.getAttribute(attr))));
     }
-    function readFields(mapping, cells) {
+    function payeeCellText(cell) {
+      const full = text(cell, 200);
+      // Some Nordea rows show the recipient plus a separate bankgiro line.
+      // Only remove a distinct trailing numeric bankgiro/postgiro-shaped
+      // sibling; never reinterpret it as OCR or include it in the output.
+      const parts = childrenOf(cell).filter(node => node.nodeType === 1 && visible(node) && !node.matches('button,[role="button"]'));
+      if (parts.length === 2) {
+        const first = text(parts[0], 200), second = text(parts[1], 60);
+        if (first && second && /^[0-9]{3,4}-[0-9]{1,4}$/u.test(second) && full === first + " " + second) return first;
+      }
+      return full;
+    }
+    function readFields(mapping, cells, tab = null) {
       const fields = new Map();
       for (const [index, field] of mapping.entries()) {
         if (!field) continue;
         if (fields.has(field.field)) return null;
         const maximum = field.field === "counterparty" ? 200 : field.field === "status" ? 300 : field.field === "reference" ? 160 : 100;
-        fields.set(field.field, { ...field, value: text(cells[index], maximum) });
+        fields.set(field.field, { ...field, value: tab && field.field === "counterparty" ? payeeCellText(cells[index]) : text(cells[index], maximum) });
       }
       return fields;
     }
@@ -258,12 +276,25 @@
       const view = [...context][0];
       const tab = view === "payments" ? selectedPaymentTab(table) : null;
       if (outgoing && view === "payments" && !tab) continue;
-      let mapping = null, recognized = false;
+      let mapping = null, recognized = false, groupSeen = false, dataSeen = false;
       for (const row of descendants(table, ROWS).filter(node => closest(node, TABLES) === table && visible(node))) {
         scannedRows += 1;
         if (scannedRows > 1000) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
         const cells = cellsFor(row, table);
         if (!cells.length || cells.length > 16) continue;
+        // Nordea inserts a single account heading above the actual data.
+        // A full-width cell is a structural boundary, not a transaction.
+        // Do not read its text (which can contain the account ID and balance).
+        // A second group, a separator after data, or an arbitrary span fails closed.
+        if (mapping && tab && cells.length === 1 && hasSpans(cells)) {
+          const cell = cells[0];
+          const colspan = cell.getAttribute("colspan") || cell.getAttribute("aria-colspan");
+          const rowspan = cell.getAttribute("rowspan") || cell.getAttribute("aria-rowspan");
+          if (groupSeen || dataSeen || colspan !== String(mapping.length) || (rowspan && rowspan !== "1"))
+            return fail("MULTIPLE_ACCOUNT_LISTS");
+          groupSeen = true;
+          continue;
+        }
         const header = closest(row, "thead") !== null
           || cells.every(cell => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
         if (header) {
@@ -277,12 +308,13 @@
           continue;
         }
         if (!mapping) continue;
+        dataSeen = true;
         // Keep scanning headers in every table after the output limit so a
         // second account cannot be hidden behind a long first list.
         if (candidates.length >= MAX_ROWS) { truncated = true; continue; }
         if (hasSpans(cells) && source === "nordea" && view === "payments") return fail("MULTIPLE_ACCOUNT_LISTS");
         if (cells.length !== mapping.length || hasSpans(cells)) { rejected += 1; continue; }
-        const fields = readFields(mapping, cells), record = fields && makeRecord(fields, view, tab);
+        const fields = readFields(mapping, cells, tab), record = fields && makeRecord(fields, view, tab);
         if (record) candidates.push({ record, view, layout: table.tagName === "TABLE" ? "table" : "roles", table });
         else rejected += 1;
       }
@@ -323,17 +355,22 @@
     // Alternate Kivra details: only explicit adjacent label/value leaves in one
     // invoice scope. Never traverse document previews or read unlabelled text.
     if (source === "kivra" && !matchedTables.length && !candidates.length && rejected === 0) {
+      // Cards must expose their own explicitly labelled amount, due date and
+      // recipient. Never associate a shared total with any card.
+      const cardSelector = 'article,li,[role="listitem"]';
+      const paymentOverview = [...headingValues.values()].includes("betalning");
       const groups = new Map();
       for (const node of elements) {
         if (!node.matches("div,span,p,strong,label") || !visible(node) || closest(node, EXCLUDED + ',dl,table,[role="table"],[role="grid"],[role="document"],iframe,object,embed')) continue;
         if (childrenOf(node).some(child => child.nodeType === 1)) continue;
         const field = descriptor(text(node, 100));
         if (!field) continue;
-        const scope = closest(node, SECTIONS);
-        if (!scope || contexts(scope).size !== 1 || !contexts(scope).has("invoices")) continue;
+        const card = paymentOverview ? closest(node, cardSelector) : null;
+        const scope = card || closest(node, SECTIONS);
+        if (!scope || (!card && (contexts(scope).size !== 1 || !contexts(scope).has("invoices")))) continue;
         const siblings = childrenOf(parentOf(node)).filter(child => child.nodeType === 1 && visible(child));
         const next = siblings[siblings.indexOf(node) + 1];
-        if (!next || !next.matches("div,span,p,strong") || childrenOf(next).some(child => child.nodeType === 1)) continue;
+        if (!next || !next.matches("div,span,p,strong") || descendants(next, '[role="document"],iframe,object,embed,table,input,textarea').length) continue;
         if (siblings.length !== 2) continue;
         const value = text(next, field.field === "counterparty" ? 200 : field.field === "reference" ? 160 : 100);
         if (!value || descriptor(value)) continue;
@@ -342,15 +379,22 @@
         if (group.fields.has(field.field)) group.ambiguous = true;
         group.fields.set(field.field, {...field, value});
       }
-      if (groups.size === 1) {
-        const [scope, group] = [...groups][0];
-        const record = !group.ambiguous && makeRecord(group.fields, "invoices");
-        if (record) candidates.push({record, view: "invoices", layout: "details", table: scope});
+      const scopes = [...groups.keys()];
+      const separateCards = paymentOverview && scopes.every(scope => scope.matches(cardSelector))
+        && scopes.every((scope, index) => scopes.every((other, j) => index === j || (!contains(scope, other) && !contains(other, scope))));
+      if (groups.size === 1 || separateCards) {
+        for (const [scope, group] of groups) {
+          const record = !group.ambiguous && makeRecord(group.fields, "invoices");
+          if (record && candidates.length < MAX_ROWS) candidates.push({record, view: "invoices", layout: "details", table: scope});
+          else if (record) truncated = true;
+          else rejected++;
+        }
       }
     }
     if (textLimitReached) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
     if (!candidates.length) {
       if (matchedTables.length === 1 && selectedPaymentTab(matchedTables[0]) && rejected === 0) return fail("NO_OUTGOING_PAYMENTS");
+      if (source === "kivra" && [...headingValues.values()].includes("betalning")) return fail("OPEN_KIVRA_INVOICE");
       return fail("LIST_NOT_RECOGNIZED");
     }
     if (rejected) warnings.add("ROWS_REJECTED");

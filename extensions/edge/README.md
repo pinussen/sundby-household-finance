@@ -1,4 +1,4 @@
-# Ekonomikontroll – till panelen 0.6.0
+# Ekonomikontroll – till panelen 0.7.0
 
 Samma Edge-tillägg läser SEB, Nordea och Kivra. Öppna sidan efter din vanliga inloggning, välj **Läs den öppna sidan** och därefter **Skicka till panelen**. Raderna visas först lokalt i popupen. Betalningar godkänns hos banken eller Kivra.
 
@@ -47,3 +47,7 @@ Avlästa rader sparas inte i tilläggets beständiga lagring. Efter användarens
 Valfri HTTPS-behörighet begärs endast för den konfigurerade panelvärden. Varje anrop är dessutom låst till exakt sparad origin och `/api/extension-sync/observations`, utan cookies eller omdirigeringar. Ingen bakgrundssynk eller automatisk överföring startas när tillägget öppnas.
 
 Läs [datagräns och verifieringsstatus](../../docs/EDGE_EXTENSION.md). Utvecklartester använder helt uppfunna data: Node 24, `npm ci`, sedan `npm test`. De nio runtimefilerna behöver inga externa JavaScript-bibliotek vid användning.
+
+
+## 0.7.0 – lokalt omprov
+Nordea: numrerade flikar och en enda fullbreddsrubrik för kontot stöds; en andra kontogrupp avvisas. Kivra: enskilda fakturakort måste ha egna märkta belopp, datum och mottagare. Om betalningsöversikten inte har dessa, öppna en enskild faktura i inkorgen. Inga verkliga DOM-prov är verifierade ännu.
