@@ -42,3 +42,14 @@ def test_adapter_keeps_only_booked_stable_ids_and_supported_currency():
     row = payload["transactions"][0]
     assert row["source_id"] == adapt_transactions(entries[:1], alias="synthetic", kind="card")["transactions"][0]["source_id"]
     assert row["amount"] == "-12.34" and row["type"] == "purchase"
+
+def test_actual_book_status_direction_and_generic_payment():
+    base = {"status":"BOOK","entry_reference":"synthetic-1","booking_date":"2033-04-17",
+            "transaction_amount":{"amount":"12.34","currency":"SEK"},
+            "credit_debit_indicator":"DBIT","transaction_type":"payment"}
+    credit = dict(base, entry_reference="synthetic-2", credit_debit_indicator="CRDT")
+    missing = dict(base, entry_reference="synthetic-3", credit_debit_indicator=None)
+    rows = adapt_transactions([base, base, credit, missing], alias="synthetic")["transactions"]
+    assert [(r["amount"],r["type"]) for r in rows] == [("-12.34","unknown"),("12.34","unknown")]
+    with pytest.raises(ValueError, match="CONFLICTING_ENTRY_REFERENCE"):
+        adapt_transactions([base, dict(base, credit_debit_indicator="CRDT")], alias="synthetic")

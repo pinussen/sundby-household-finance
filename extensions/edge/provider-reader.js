@@ -19,8 +19,8 @@
   const MAX_MINOR = 9223372036854775807n;
   const PAYMENT_STATUSES = new Map([
     ["ej inlagd för betalning", "not_scheduled"],
-    ...["ej signerad", "osignerad", "väntar på signering", "att signera"].map(x => [x, "draft"]),
-    ...["signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning", "schemalagd"].map(x => [x, "scheduled"]),
+    ...["förberedd – ej signerad", "förberedd - ej signerad", "ej signerad", "osignerad", "väntar på signering", "att signera"].map(x => [x, "draft"]),
+    ...["inlagd för betalning", "signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning", "schemalagd"].map(x => [x, "scheduled"]),
     ...["bokförd", "betald", "genomförd", "utförd"].map(x => [x, "booked"]),
     ...["misslyckad", "avvisad", "kunde inte genomföras"].map(x => [x, "failed"]),
     ...["avbruten", "makulerad", "annullerad"].map(x => [x, "cancelled"]),
@@ -184,8 +184,23 @@
       const value = text(heading, 90, true);
       if (value) headingValues.set(heading, labelText(value));
     }
+    const outgoing = source === "nordea" && /^\/payments\/outgoing\/?$/u.test(location.pathname);
+    const tabStates = new Map([["osignerade", "draft"], ["kommande", "scheduled"], ["avvisade", "failed"]]);
+    function selectedPaymentTab(container) {
+      if (!outgoing) return null;
+      const scope = closest(container, 'main,[role="main"]');
+      if (!scope) return null;
+      const selected = descendants(scope, '[role="tab"][aria-selected="true"]').filter(node => visible(node) && !closest(node, EXCLUDED));
+      if (selected.length !== 1) return null;
+      const tab = selected[0], state = tabStates.get(labelText(text(tab, 90, true) || ""));
+      if (!state) return null;
+      const panel = closest(container, '[role="tabpanel"]');
+      if (panel && tab.getAttribute("aria-controls") && panel.id !== tab.getAttribute("aria-controls")) return null;
+      return {state, label: text(tab, 90, true)};
+    }
     function contexts(container) {
       const candidates = new Set();
+      if (selectedPaymentTab(container)) candidates.add("payments");
       // Closest semantic section wins. A navigation label or sibling invoice
       // section cannot qualify an unrelated financial table.
       for (let scope = closest(container, SECTIONS) || document.body; scope; scope = closest(parentOf(scope), SECTIONS)) {
@@ -200,19 +215,20 @@
       }
       return candidates;
     }
-    function makeRecord(fields, view) {
+    function makeRecord(fields, view, tab = null) {
       const payee = fields.get("counterparty"), amount = fields.get("amount"), date = fields.get("date");
       if (!payee?.value || !amount?.value || !date?.value) return null;
       const displayed = parseDate(date.value);
       const money = parseAmount(amount.value, [amount.currency, fields.get("currency")?.value], view === "payments");
       if (!displayed || !money) return null;
-      const status = fields.get("status")?.value || null;
-      const state = view === "payments" ? PAYMENT_STATUSES.get(labelText(status || "")) : "unknown";
-      if (view === "payments" && (!state || date.kind !== "bank_payment_date")) return null;
+      const explicitStatus = fields.get("status")?.value || null;
+      const status = explicitStatus || tab?.label || null;
+      const state = view === "payments" ? (explicitStatus ? PAYMENT_STATUSES.get(labelText(explicitStatus)) : tab?.state) : "unknown";
+      if (view === "payments" && (!state || (tab && state !== tab.state) || (date.kind !== "bank_payment_date" && !(tab && date.kind === "unknown")))) return null;
       if (view === "invoices" && date.kind === "unknown") return null;
       if (!money.currency) warnings.add("CURRENCY_UNKNOWN");
       return { row_index: 0, counterparty: payee.value, ...money, displayed_date: displayed,
-        date_kind: date.kind, status_original: status, payment_state: state,
+        date_kind: tab && view === "payments" && date.kind === "unknown" ? "bank_payment_date" : date.kind, status_original: status, payment_state: state,
         source_record_id: null, reference: fields.get("reference")?.value || null };
     }
     const candidates = [], matchedTables = [];
@@ -240,6 +256,7 @@
       const context = contexts(table);
       if (context.size !== 1) continue;
       const view = [...context][0];
+      const tab = view === "payments" ? selectedPaymentTab(table) : null;
       let mapping = null, recognized = false;
       for (const row of descendants(table, ROWS).filter(node => closest(node, TABLES) === table && visible(node))) {
         scannedRows += 1;
@@ -253,7 +270,7 @@
           const fields = proposed.filter(Boolean).map(field => field.field);
           mapping = ["counterparty", "amount", "date"].every(field => fields.includes(field))
             && fields.length === new Set(fields).size
-            && (view !== "payments" || fields.includes("status")) ? proposed : null;
+            && (view !== "payments" || fields.includes("status") || tab) ? proposed : null;
           if (mapping && recognized) return fail("MULTIPLE_ACCOUNT_LISTS");
           if (mapping) recognized = true;
           continue;
@@ -264,7 +281,7 @@
         if (candidates.length >= MAX_ROWS) { truncated = true; continue; }
         if (hasSpans(cells) && source === "nordea" && view === "payments") return fail("MULTIPLE_ACCOUNT_LISTS");
         if (cells.length !== mapping.length || hasSpans(cells)) { rejected += 1; continue; }
-        const fields = readFields(mapping, cells), record = fields && makeRecord(fields, view);
+        const fields = readFields(mapping, cells), record = fields && makeRecord(fields, view, tab);
         if (record) candidates.push({ record, view, layout: table.tagName === "TABLE" ? "table" : "roles", table });
         else rejected += 1;
       }
@@ -302,8 +319,39 @@
       }
       if (qualified > 1 || lists.length > 25) return fail("LIST_NOT_RECOGNIZED");
     }
+    // Alternate Kivra details: only explicit adjacent label/value leaves in one
+    // invoice scope. Never traverse document previews or read unlabelled text.
+    if (source === "kivra" && !matchedTables.length && !candidates.length && rejected === 0) {
+      const groups = new Map();
+      for (const node of elements) {
+        if (!node.matches("div,span,p,strong,label") || !visible(node) || closest(node, EXCLUDED + ',dl,table,[role="table"],[role="grid"],[role="document"],iframe,object,embed')) continue;
+        if (childrenOf(node).some(child => child.nodeType === 1)) continue;
+        const field = descriptor(text(node, 100));
+        if (!field) continue;
+        const scope = closest(node, SECTIONS);
+        if (!scope || contexts(scope).size !== 1 || !contexts(scope).has("invoices")) continue;
+        const siblings = childrenOf(parentOf(node)).filter(child => child.nodeType === 1 && visible(child));
+        const next = siblings[siblings.indexOf(node) + 1];
+        if (!next || !next.matches("div,span,p,strong") || childrenOf(next).some(child => child.nodeType === 1)) continue;
+        if (siblings.length !== 2) continue;
+        const value = text(next, field.field === "counterparty" ? 200 : field.field === "reference" ? 160 : 100);
+        if (!value || descriptor(value)) continue;
+        if (!groups.has(scope)) groups.set(scope, {fields: new Map(), ambiguous: false});
+        const group = groups.get(scope);
+        if (group.fields.has(field.field)) group.ambiguous = true;
+        group.fields.set(field.field, {...field, value});
+      }
+      if (groups.size === 1) {
+        const [scope, group] = [...groups][0];
+        const record = !group.ambiguous && makeRecord(group.fields, "invoices");
+        if (record) candidates.push({record, view: "invoices", layout: "details", table: scope});
+      }
+    }
     if (textLimitReached) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
-    if (!candidates.length) return fail("LIST_NOT_RECOGNIZED");
+    if (!candidates.length) {
+      if (matchedTables.length === 1 && selectedPaymentTab(matchedTables[0]) && rejected === 0) return fail("NO_OUTGOING_PAYMENTS");
+      return fail("LIST_NOT_RECOGNIZED");
+    }
     if (rejected) warnings.add("ROWS_REJECTED");
     if (truncated) warnings.add("TRUNCATED");
     const view = candidates[0].view;

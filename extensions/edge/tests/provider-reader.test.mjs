@@ -177,3 +177,26 @@ test("new provider contract rejects incorrect evidence, type, source and manufac
     assert.equal(validateReadResult(changed).ok, false);
   }
 });
+
+test("Nordea selected outgoing tab provides bounded status and date evidence", () => {
+  for (const [tab, state] of [["Osignerade","draft"],["Kommande","scheduled"],["Avvisade","failed"]]) {
+    const html = table({heading:"Betalningar",dateLabel:"Datum"})
+      .replace("<h1>Betalningar</h1>", '<div role="tablist"><button role="tab" aria-selected="true">'+tab+'</button></div>')
+      .replace("<th>Status</th>","").replace("<td>Obetald</td>","");
+    const result = inspect(html, origins.nordea+"/payments/outgoing");
+    assert.equal(result.ok,true);
+    assert.equal(result.observation.records[0].payment_state,state);
+    assert.equal(inspect(html, origins.nordea+"/other").ok,false);
+    const empty = html.replace(/<tbody>.*?<\/tbody>/u,"<tbody></tbody>");
+    assert.equal(inspect(empty, origins.nordea+"/payments/outgoing").error,"NO_OUTGOING_PAYMENTS");
+  }
+});
+test("Kivra adjacent labelled fields preserve OCR and ignore document preview", () => {
+  const pair=(label,value)=>"<div><span>"+label+"</span><span>"+value+"</span></div>";
+  const html="<main><h1>Faktura</h1>"+pair("Avsändare","Exempel AB")+pair("Belopp","125,50 SEK")+pair("Förfallodag","2033-04-17")+pair("OCR","000123")+pair("Status","Ohanterad")+'<div role="document">'+pair("Belopp","999,00 SEK")+"</div></main>";
+  const result=inspect(html);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].reference,"000123");
+  assert.equal(result.observation.records[0].amount_minor,"12550");
+  assert.equal(inspect(html.replace("</main>",pair("Belopp","20,00 SEK")+"</main>")).ok,false);
+});

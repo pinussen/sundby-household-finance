@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
-from urllib.parse import urljoin
+import re
 
 import httpx
 
@@ -77,17 +77,17 @@ class EnableBankingClient:
         return payload
 
     def transactions(self, account: dict, *, max_pages: int = 500) -> list[dict]:
-        """Follow provider next_id cursors with loop/page bounds; no partial success."""
+        """Follow continuation_key cursors with loop/page bounds; no partial success."""
         if (not isinstance(account, dict) or not isinstance(account.get("uid"), str)
-                or not isinstance(account.get("session_id"), str)):
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", account["uid"])):
             raise ValueError("INVALID_ACCOUNT")
         rows, cursor, seen = [], None, set()
         for _ in range(max_pages):
-            params = {"session_id": account["session_id"]}
+            params = {}
             if cursor:
                 params["continuation_key"] = cursor
             page = self._get(f"/accounts/{account['uid']}/transactions", params)
-            batch = page.get("transactions", [])
+            batch = page.get("transactions")
             if not isinstance(batch, list):
                 raise RuntimeError("ENABLE_BANKING_INVALID_RESPONSE")
             rows.extend(batch)
@@ -103,7 +103,7 @@ class EnableBankingClient:
 def _event(item: dict) -> str:
     # Intentionally conservative: generic unknown bookings are not categorized as spending.
     kind = str(item.get("transaction_type", "")).casefold()
-    if kind in {"card", "purchase", "payment"}:
+    if kind in {"card", "purchase"}:
         return "purchase"
     return "unknown"
 
@@ -111,8 +111,9 @@ def _event(item: dict) -> str:
 def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", currency: str = "SEK") -> dict:
     """Map only booked rows; require stable entry_reference (never transaction_id fallback)."""
     mapped = []
+    seen = {}
     for item in items:
-        if not isinstance(item, dict) or not isinstance(item.get("status"), str) or item["status"].casefold() not in {"booked", "booking"}:
+        if not isinstance(item, dict) or not isinstance(item.get("status"), str) or item["status"].casefold() not in {"book", "booked", "booking"}:
             continue
         reference = item.get("entry_reference")
         amount = item.get("transaction_amount")
@@ -127,10 +128,23 @@ def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", cur
             continue
         if not curr or curr != currency or not numeric.is_finite() or numeric == 0:
             continue
+        direction = item.get("credit_debit_indicator")
+        if direction in {"DBIT", "CRDT"}:
+            numeric = -abs(numeric) if direction == "DBIT" else abs(numeric)
+        elif item["status"].casefold() == "book" or direction is not None:
+            continue
+        if abs(numeric) > Decimal("90000000000000") or numeric * 100 != (numeric * 100).to_integral_value():
+            continue
         # Namespaced hash avoids exposing provider IDs while remaining stable for the source entry.
         source_id = hashlib.sha256(("enable-banking:" + reference).encode()).hexdigest()
         remittance = item.get("remittance_information") or []
         merchant = next((x.strip() for x in remittance if isinstance(x, str) and x.strip()), "Okänd mottagare")
-        mapped.append({"source_id": source_id, "merchant": merchant[:200], "booked_on": booked.isoformat(),
-                       "amount": str(numeric), "currency": curr, "type": _event(item)})
+        row = {"source_id": source_id, "merchant": merchant[:200], "booked_on": booked.isoformat(),
+               "amount": str(numeric), "currency": curr, "type": _event(item) if numeric < 0 else "unknown"}
+        if source_id in seen:
+            if seen[source_id] != row:
+                raise ValueError("CONFLICTING_ENTRY_REFERENCE")
+            continue
+        seen[source_id] = row
+        mapped.append(row)
     return {"version": 1, "transport": "enable-banking", "account": {"alias": alias, "kind": kind, "currency": currency}, "transactions": mapped}
