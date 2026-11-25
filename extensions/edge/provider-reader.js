@@ -357,11 +357,20 @@
     // separate details heading. Bind by structural ownership, not page text
     // or coordinates. Never use the received date as a payment due date.
     function kivraDetail() {
-      const excluded = EXCLUDED + ',[role="document"],iframe,object,embed,table,[role="table"],[role="grid"]';
-      const eligible = node => visible(node) && !closest(node, excluded);
+      // Kivra renders the actual invoice summary and details in an ASIDE.
+      // Only this adapter may opt in to one such panel, identified by an
+      // exact visible Fakturadetaljer heading. Other ASIDEs and document
+      // preview regions remain excluded, including inside the chosen panel.
+      const excluded = 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"],[role="document"],iframe,object,embed,table,[role="table"],[role="grid"]';
+      const baseEligible = node => visible(node) && !closest(node, excluded);
+      const matchingHeadings = (tag, label) => elements.filter(n => n.tagName === tag && baseEligible(n) && labelText(text(n,90,true) || "") === label);
+      const detailCandidates = matchingHeadings("H2","fakturadetaljer");
+      const panel = detailCandidates.length === 1 ? closest(detailCandidates[0],"aside") : null;
+      const eligible = node => baseEligible(node) && (!closest(node,"aside") || closest(node,"aside") === panel);
       const kids = node => childrenOf(node).filter(n => n.nodeType === 1 && visible(n));
-      const headings = (tag, label) => [...headingValues].filter(([n,v]) => n.tagName === tag && v === label && eligible(n)).map(([n]) => n);
+      const headings = (tag, label) => matchingHeadings(tag,label).filter(eligible);
       const titles = headings("H1","faktura"), details = headings("H2","fakturadetaljer");
+      if (detailCandidates.length > 1) return {recognized:true,record:null};
       if (!titles.length || !details.length) return {recognized:false};
       const invalid = {recognized:true, record:null};
       if (titles.length !== 1 || details.length !== 1) return invalid;
@@ -383,7 +392,7 @@
       // between the invoice title and the details heading.
       const afterTitle = tree.get(title).index;
       const beforeDetails = tree.get(detail).index;
-      const between = node => eligible(node) && tree.get(node).index > afterTitle && tree.get(node).index < beforeDetails;
+      const between = node => eligible(node) && (!panel || contains(panel,node)) && tree.get(node).index > afterTitle && tree.get(node).index < beforeDetails;
       const summaries = [];
       for (const p of descendants(scope,"p").filter(between)) {
         const siblings = kids(parentOf(p));
