@@ -194,7 +194,7 @@
     }
     function selectedPaymentTab(container) {
       if (!outgoing) return null;
-      const scope = closest(container, 'main,[role="main"]') || document.body;
+      const scope = container.tagName === "NWCC-TABLE3" ? document.body : (closest(container, 'main,[role="main"]') || document.body);
       const selected = descendants(scope, '[role="tab"][aria-selected="true"],[aria-current="page"],button[aria-pressed="true"]')
         .filter(node => visible(node) && !closest(node, EXCLUDED) && paymentTabLabel(text(node, 90, true)));
       if (selected.length !== 1) return null;
@@ -256,6 +256,15 @@
         const first = text(parts[0], 200), second = text(parts[1], 60);
         if (first && second && /^[0-9]{3,4}-[0-9]{1,4}$/u.test(second) && full === first + " " + second) return first;
       }
+      // NWCC recipient content may have an extra wrapper around the two
+      // lines. Remove only an independently rendered numeric giro line.
+      if (cell.tagName === "DIV" && full) {
+        const leaves = descendants(cell, "div,span,p").filter(node => visible(node) && !childrenOf(node).some(child => child.nodeType === 1));
+        const last = leaves[leaves.length - 1];
+        const suffix = last && text(last, 60);
+        if (suffix && /^[0-9]{3,7}-[0-9]{1,4}$/u.test(suffix) && full.endsWith(" " + suffix))
+          return full.slice(0, -suffix.length - 1);
+      }
       return full;
     }
     function readFields(mapping, cells, tab = null) {
@@ -264,7 +273,16 @@
         if (!field) continue;
         if (fields.has(field.field)) return null;
         const maximum = field.field === "counterparty" ? 200 : field.field === "status" ? 300 : field.field === "reference" ? 160 : 100;
-        fields.set(field.field, { ...field, value: tab && field.field === "counterparty" ? payeeCellText(cells[index]) : text(cells[index], maximum) });
+        let cell = cells[index];
+        if (tab && cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "cell") {
+          // The observed component has a SPAN for the responsive column
+          // label and one DIV for its actual value. Never concatenate them.
+          const children = childrenOf(cell).filter(node => node.nodeType === 1);
+          const content = children.filter(node => node.tagName === "DIV" && visible(node));
+          if (content.length !== 1 || children.some(node => !["DIV", "SPAN"].includes(node.tagName))) return null;
+          cell = content[0];
+        }
+        fields.set(field.field, { ...field, value: tab && field.field === "counterparty" ? payeeCellText(cell) : text(cell, maximum) });
       }
       return fields;
     }
@@ -297,7 +315,19 @@
         }
         const header = closest(row, "thead") !== null
           || cells.every(cell => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
+        // Real Nordea desktop: five NWCC-TD3 columnheaders, then two
+        // columnheaders for the account group, then five cells per payment
+        // (first cell is itself a columnheader). The group has no colspan.
+        // Do not read account-group content, and never merge multiple groups.
+        if (table.tagName === "NWCC-TABLE3" && tab && mapping && header
+            && mapping.length === 5 && cells.length === 2
+            && cells.every(cell => cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "columnheader")) {
+          if (groupSeen || dataSeen) return fail("MULTIPLE_ACCOUNT_LISTS");
+          groupSeen = true;
+          continue;
+        }
         if (header) {
+          if (recognized && table.tagName === "NWCC-TABLE3" && tab) return fail("MULTIPLE_ACCOUNT_LISTS");
           const proposed = hasSpans(cells) ? [] : cells.map(cell => descriptor(text(cell, 100, true)));
           const fields = proposed.filter(Boolean).map(field => field.field);
           mapping = ["counterparty", "amount", "date"].every(field => fields.includes(field))
