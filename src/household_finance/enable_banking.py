@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 import stat
 import re
+import logging
 
 import httpx
 
@@ -18,7 +19,9 @@ API = "https://api.enablebanking.com/"
 
 def _private_dir(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(path, 0o700)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise ValueError("SESSION_DIRECTORY_NOT_PRIVATE")
 
 
 def save_session(directory: Path, session: dict) -> Path:
@@ -44,7 +47,9 @@ def save_session(directory: Path, session: dict) -> Path:
 
 def load_session(directory: Path) -> dict:
     path = directory / "enable-banking-session.json"
-    if not path.is_file() or stat.S_IMODE(path.stat().st_mode) & 0o077:
+    _private_dir(directory)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) & 0o077:
         raise ValueError("SESSION_FILE_NOT_PRIVATE")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -56,43 +61,61 @@ def load_session(directory: Path) -> dict:
 
 
 class EnableBankingClient:
-    def __init__(self, token: str, *, transport=None, base_url: str = API):
+    def __init__(self, token, *, transport=None, base_url: str = API):
         if not token:
             raise ValueError("MISSING_AUTH")
         self._token = token
-        self._client = httpx.Client(base_url=base_url, transport=transport, timeout=30)
+        # HTTPX INFO logs include account paths; HTTP core DEBUG can expose headers.
+        for name in ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy"):
+            logging.getLogger(name).setLevel(logging.CRITICAL + 1)
+        self._client = httpx.Client(base_url=base_url, transport=transport, timeout=30, follow_redirects=False, trust_env=False)
 
     def close(self):
         self._client.close()
 
-    def _get(self, path: str, params: dict) -> dict:
+    def _request(self, method: str, path: str, *, params=None, body=None) -> dict:
         try:
-            response = self._client.get(path, headers={"Authorization": f"Bearer {self._token}"}, params=params)
+            token = self._token() if callable(self._token) else self._token
+            response = self._client.request(method, path, headers={"Authorization": f"Bearer {token}"}, params=params, json=body)
             response.raise_for_status()
             payload = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError("ENABLE_BANKING_HTTP_" + str(exc.response.status_code)) from None
         except (httpx.HTTPError, ValueError):
             raise RuntimeError("ENABLE_BANKING_REQUEST_FAILED") from None
         if not isinstance(payload, dict):
             raise RuntimeError("ENABLE_BANKING_INVALID_RESPONSE")
         return payload
 
-    def transactions(self, account: dict, *, max_pages: int = 500) -> list[dict]:
+    def start_authorization(self, body: dict) -> dict:
+        return self._request("POST", "/auth", body=body)
+
+    def exchange_code(self, code: str) -> dict:
+        return self._request("POST", "/sessions", body={"code": code})
+
+    def transactions(self, account: dict, *, date_from=None, date_to=None, max_pages: int = 500) -> list[dict]:
         """Follow continuation_key cursors with loop/page bounds; no partial success."""
         if (not isinstance(account, dict) or not isinstance(account.get("uid"), str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", account["uid"])):
             raise ValueError("INVALID_ACCOUNT")
         rows, cursor, seen = [], None, set()
         for _ in range(max_pages):
-            params = {}
+            params = {"transaction_status": "BOOK"}
+            if date_from is not None:
+                params["date_from"] = date_from.isoformat()
+            if date_to is not None:
+                params["date_to"] = date_to.isoformat()
             if cursor:
                 params["continuation_key"] = cursor
-            page = self._get(f"/accounts/{account['uid']}/transactions", params)
+            page = self._request("GET", f"/accounts/{account['uid']}/transactions", params=params)
             batch = page.get("transactions")
             if not isinstance(batch, list):
                 raise RuntimeError("ENABLE_BANKING_INVALID_RESPONSE")
             rows.extend(batch)
+            if len(rows) > 100000:
+                raise RuntimeError("ENABLE_BANKING_ROW_LIMIT")
             cursor = page.get("continuation_key")
-            if not cursor:
+            if cursor is None or cursor == "":
                 return rows
             if not isinstance(cursor, str) or cursor in seen:
                 raise RuntimeError("ENABLE_BANKING_PAGINATION_LOOP")
@@ -129,7 +152,7 @@ def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", cur
         if not curr or curr != currency or not numeric.is_finite() or numeric == 0:
             continue
         direction = item.get("credit_debit_indicator")
-        if direction in {"DBIT", "CRDT"}:
+        if isinstance(direction, str) and direction in {"DBIT", "CRDT"}:
             numeric = -abs(numeric) if direction == "DBIT" else abs(numeric)
         elif item["status"].casefold() == "book" or direction is not None:
             continue
@@ -137,8 +160,13 @@ def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", cur
             continue
         # Namespaced hash avoids exposing provider IDs while remaining stable for the source entry.
         source_id = hashlib.sha256(("enable-banking:" + reference).encode()).hexdigest()
-        remittance = item.get("remittance_information") or []
-        merchant = next((x.strip() for x in remittance if isinstance(x, str) and x.strip()), "Okänd mottagare")
+        party = item.get("creditor" if numeric < 0 else "debtor")
+        name = party.get("name") if isinstance(party, dict) else None
+        remittance = item.get("remittance_information")
+        if not isinstance(remittance, list):
+            remittance = []
+        merchant = name.strip() if isinstance(name, str) and name.strip() else next((x.strip() for x in remittance if isinstance(x, str) and x.strip()), "Okänd mottagare")
+        merchant = " ".join(merchant.split()) or "Okänd mottagare"
         row = {"source_id": source_id, "merchant": merchant[:200], "booked_on": booked.isoformat(),
                "amount": str(numeric), "currency": curr, "type": _event(item) if numeric < 0 else "unknown"}
         if source_id in seen:

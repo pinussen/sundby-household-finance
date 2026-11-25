@@ -128,8 +128,11 @@ export function validateReadResult(result) {
     const providerPayment = provider && value.view_type === "payments";
     const providerStatus = typeof row?.status_original === "string" ? row.status_original : "";
     const providerState = providerPayment
-      ? (providerStatus.replace(/\s+/gu, " ").trim().toLowerCase() === "schemalagd"
-        ? "scheduled" : stateFromStatus(providerStatus))
+      ? (new Map([
+        ["schemalagd", "scheduled"], ["kommande", "scheduled"], ["inlagd för betalning", "scheduled"],
+        ["osignerade", "draft"], ["förberedd – ej signerad", "draft"], ["förberedd - ej signerad", "draft"],
+        ["avvisade", "failed"]
+      ]).get(providerStatus.replace(/\s+/gu, " ").trim().toLowerCase()) || stateFromStatus(providerStatus))
       : "unknown";
     if (!keysAre(row, fields)
       || row.row_index !== index + 1 || !textOrNull(row.counterparty, 200)

@@ -257,6 +257,7 @@
       if (context.size !== 1) continue;
       const view = [...context][0];
       const tab = view === "payments" ? selectedPaymentTab(table) : null;
+      if (outgoing && view === "payments" && !tab) continue;
       let mapping = null, recognized = false;
       for (const row of descendants(table, ROWS).filter(node => closest(node, TABLES) === table && visible(node))) {
         scannedRows += 1;
