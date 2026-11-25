@@ -1,11 +1,25 @@
-# Enable Banking: lokal, read-only grund
+# Enable Banking – manuell testleverans
 
-Denna leverans lägger till en uttryckligen opt-in klient/adapterskiss, inte en anslutningswizard eller automatisk synk. Ingen lokal sessionsdata skrivs om inte en kallare uttryckligen anropar `save_session`. Då skrivs sessionsmetadata atomiskt under en katalog med 0700 och filen 0600; placera katalogen i installationens privata dataområde, aldrig i repot. Ännu finns ingen callbackserver/state-bindning eller CLI-exponering. Aktivera inte automatisk hämtning.
+Utvecklingsgren, ej driftsatt. API-kontrakt: [Enable Banking API](https://enablebanking.com/docs/api/reference/) och [FAQ](https://enablebanking.com/docs/faq/).
 
-Klientens transaktionsmetod följer Enable Bankings `continuation_key` tills den upphör, avbryter vid loop/sidgräns och returnerar inga partiella sidor som komplett resultat. Överskrid inte API-/samtyckesgränser. Adapter till importversion 1 tar endast bokförda poster med `entry_reference`, ISO-bokföringsdag och exakt SEK-belopp; ID hash-as med en fast namespace. `transaction_id` används inte som stabil reserv. Endast uttrycklig card/purchase/payment-typ blir köp; andra rader blir `unknown` och ska inte summeras. Saknad identitet, saknade fält och annan valuta hoppas över. Ingen faktisk bankdata krävs eller används av testerna.
+Installera paketet inklusive ordinarie produktionsberoenden (httpx ingår nu). OpenSSL krävs. Använd en isolerad testdatabas och privat datakatalog för kodprov; kör befintlig db-upgrade efter säkerhetskopia innan verklig import. Inga betalningar skapas eller signeras av applikationen.
 
-Enable Banking anger i officiell [API reference](https://enablebanking.com/docs/api/reference/) flödet GET /aspsps → POST /auth med state → callback med code/state → POST /sessions, och efter sessionen kontosaldo/transaktioner; sessionssvaret kan visa information bara en gång. API-bas är `https://api.enablebanking.com/`. Leverantörens API ger även möjlighet till betalningar, men denna adapter anropar endast GET-transaktioner och har ingen betalningsmetod. Användarverifierat prov (utanför denna körning): JWT `/application` 200, SEB från `/aspsps`, POST `/auth` callback `https://localhost:8765/callback`, POST `/sessions` 200, två CACC och ett CARD; anrop 200 och första sidor 4/124/20. Inget sessionssvar sparades. Det bevisar inte kortproduktens fulla täckning, historik eller upprepade sidors faktiska innehåll.
+Lokalt, i tjänstekontots miljö med samma Settings som panelen:
 
-Begränsningar: ingen JWT/signering, `/auth`-start, callback state-verifiering/engångsbruk, sessionutbyte, kontoidentitetsmappning, CLI, DB-import eller användargranskning; ingen testad ändrings-/retur-/överföringstypsemantik. Pengavärden parsas exakt med Decimal, men provider-data-validering och eventtaksonomi måste utökas innan produktiv användning. Importera inte verkliga data förrän dessa komponenter och kontoägarskap verifierats. Inget test använder bankdata.
+    export ENABLE_BANKING_KEY_FILE=/absolute/private/application.pem
+    household-finance-banking connect
+    household-finance-banking status
+    household-finance-banking fetch
+    household-finance-banking fetch --commit
+    household-finance-banking fetch --commit
+    household-finance-banking report YYYY-MM
 
-Test: `python3 -m pytest tests/test_enable_banking.py tests/test_spending.py -q` var inte körbart i denna miljö (`pytest` saknas). Syntaxkontroll och diff-whitespace-kontroll kördes. Se commit/branchrapport.
+Application ID kan sättas i privat miljövariabel ENABLE_BANKING_APPLICATION_ID eller anges i terminalen. Registrera https://localhost:8765/callback hos leverantören. Öppna länken lokalt, godkänn med BankID och klistra hela callbackadressen i den interaktiva terminalen; dela aldrig länkarna i chatt eller logg. State kontrolleras, koden används en gång i processen, timeout 15 minuter. Connect begär tio dagars giltighet som standard; faktisk giltighet beror på bank/samtycke. Ny connect förnyar lokala mappningar baserat på leverantörens identification_hash(es). CACC och CARD i SEK stöds; andra konton ignoreras. Bindningar ligger under privat data_dir/enable-banking. Radera inte denna katalog vid ominstallation, eftersom den innehåller kontomappningarna. För närvarande en SEB-anslutning per installation, inte flera hushållsmedlemmars separata anslutningar.
+
+Fetch utan --commit visar endast antal, datumintervall och klassificeringsantal; inga transaktionsrader. Fetch med --commit importerar per konto (inte en enda transaktion över alla konton). Om ett senare konto misslyckas kan tidigare konton redan vara importerade; upprepad körning använder stabila referenser. --from/--to kan anges i ISO-datum. Saknad entry_reference, ogiltig riktning/datum/belopp eller valuta hoppas över och syns i antal. Identiska referenser med olika mappade data i samma hämtning avbryter. Samtycke sparas och hämtning kan upprepas utan BankID tills samtycket upphör. Ingen bakgrundssynk eller webbcallback är aktiverad.
+
+Klassificering är avsiktligt konservativ. API:s verkliga bank_transaction_code och merchant_category_code från SEB behöver lokal observation innan generella debiteringar eller krediter klassas som köp/returer. Okända poster sparas men räknas inte som konsumtion; rapporten kan därför vara ofullständig. CLI-rapporten visar endast klassificerade nettoutgifter, inte fullständig utgiftsvy. Inga verkliga transaktionsdata används i kodtest.
+
+Testa Edge: Nordea tre valda betalningsflikar, tom avvisad lista, verklig Kivra-faktura inklusive OCR och PDF-avgränsning, oförändrad SEB-läsning. Syntetiska DOM-fixtures bevisar inte verkliga sidlayouter. Kvarvarande okända DOM-strukturer kräver lokalt prov. Testa därefter bankflödet enligt kommandona ovan och jämför antal och historik. Ingen release eller produktionstest har godkänts genom denna kodändring.
+
+Tester: kör npm ci && npm test i extensions/edge och pytest i isolerad miljö. Koden är inte testgodkänd förrän faktisk körning rapporterats.

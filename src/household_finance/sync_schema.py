@@ -52,7 +52,11 @@ def status_from_label(value):
 
 def provider_status_from_label(value):
     normal = " ".join((value or "").split()).lower()
-    return "scheduled" if normal == "schemalagd" else status_from_label(value)
+    return {
+        "schemalagd": "scheduled", "kommande": "scheduled", "inlagd för betalning": "scheduled",
+        "osignerade": "draft", "förberedd – ej signerad": "draft", "förberedd - ej signerad": "draft",
+        "avvisade": "failed",
+    }.get(normal, status_from_label(value))
 
 
 class SyncError(ValueError):
