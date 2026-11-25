@@ -293,7 +293,7 @@ test("Kivra detail refuses ambiguous or missing financial evidence", () => {
 
 test("Kivra invoice side panel is allowed only for the identified invoice, not other asides or document previews", () => {
   const html=observedKivraDetail()
-    .replace('<div><div><div><div><div><h2>125,50 kr','<aside><div><div><div><div><h2>125,50 kr')
+    .replace('<div><div><div><div><div><h2>125,50 kr','<aside><div><div><div><div><div><h2>125,50 kr')
     .replace('<div role="document">','</aside><aside><h2>888,00 kr</h2><p>Förfallodag 19 april 2033</p></aside><div role="document">');
   const result=inspect(html);
   assert.equal(result.ok,true);
@@ -301,5 +301,5 @@ test("Kivra invoice side panel is allowed only for the identified invoice, not o
   assert.equal(result.observation.records[0].amount_minor,"12550");
   assert.equal(result.observation.records[0].reference,"0001234567");
   assert.equal(inspect(html.replace('<aside><h2>888,00 kr</h2>','<aside><h2>Fakturadetaljer</h2>')).ok,false);
-  assert.equal(inspect(html.replace('<aside><div><div><div><div><h2>125,50 kr','<aside role="document"><div><div><div><div><h2>125,50 kr')).ok,false);
+  assert.equal(inspect(html.replace('<aside><div><div><div><div><div><h2>125,50 kr','<aside role="document"><div><div><div><div><div><h2>125,50 kr')).ok,false);
 });
