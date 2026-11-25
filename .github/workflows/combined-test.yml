@@ -27,8 +27,10 @@ jobs:
       - name: Edge tests
         run: npm test --prefix extensions/edge
       - name: Panel browser tests
+        if: ${{ !cancelled() }}
         run: node --test tests/browser/*.test.mjs
       - name: Python and isolated database tests
+        if: ${{ !cancelled() }}
         run: |
           export HOUSEHOLD_FINANCE_TEST_PG_BIN="$(pg_config --bindir)"
           python -m pytest --require-postgres -q

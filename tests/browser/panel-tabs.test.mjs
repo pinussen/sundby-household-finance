@@ -33,6 +33,7 @@ test('tabs separate the working areas while preserving forms and independent imp
   assert.equal($('tab-import').contains($('import-form')), true);
   assert.equal($('tab-connections').contains($('sync-key-form')), true);
   assert.equal($('tab-connections').contains($('sync-capabilities')), true);
+  assert.equal($('tab-spending').contains($('spending-rows')), true);
   assert.equal($('results').contains($('tab-import')), false);
   assert.equal($('results').contains($('tab-connections')), false);
 
@@ -51,12 +52,13 @@ test('keyboard navigation selects and focuses one labelled tab with wraparound',
   const press = key => document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   $('tab-overview-button').focus();
   press('ArrowLeft');
-  assert.equal(selected(), 'connections');
-  assert.equal(document.activeElement, $('tab-connections-button'));
+  assert.equal(selected(), 'spending');
+  assert.equal(document.activeElement, $('tab-spending-button'));
   press('ArrowRight');
   assert.equal(selected(), 'overview');
   press('End');
-  assert.equal(selected(), 'connections');
+  assert.equal(selected(), 'spending');
+  assert.equal(document.activeElement, $('tab-spending-button'));
   press('Home');
   assert.equal(selected(), 'overview');
   press('ArrowRight');
