@@ -281,3 +281,11 @@ test("manifest keeps bank access transient and makes panel host access optional"
   assert.match(manifest.content_security_policy.extension_pages, /connect-src https:/);
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-inline|unsafe-eval|http:/);
 });
+
+test("failure trace accepts only fixed event codes and bounded numbers or booleans",()=>{
+  const trace={schema_version:"sundby-reader-trace-v1",source:"nordea",limited:false,events:[["table.header",0,3,1,2],["record.parse",true,false]]};
+  assert.deepEqual(validateReadResult({ok:false,error:"LIST_NOT_RECOGNIZED",trace}).trace,trace);
+  for(const events of [[["table.header","SYNTHETIC_PRIVATE"]],[["SYNTHETIC_PRIVATE",1]],[["table.row",100001]],Array.from({length:251},()=>["reader.exception"])]) {
+    assert.equal(validateReadResult({ok:false,error:"LIST_NOT_RECOGNIZED",trace:{...trace,events}}).trace,undefined);
+  }
+});

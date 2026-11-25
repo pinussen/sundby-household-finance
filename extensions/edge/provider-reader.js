@@ -29,8 +29,17 @@
   const labelText = value => normalize(value).replace(/:$/u, "").toLocaleLowerCase("sv-SE");
   const warnings = new Set(["PARTIAL_COVERAGE"]);
   let counts = null, truncated = false, readNodes = 0, textLimitReached = false;
-  const fail = error => error === "LIST_NOT_RECOGNIZED" && counts
-    ? { ok: false, error, diagnostics: counts } : { ok: false, error };
+  // Only static event codes and structural numbers/booleans leave the reader.
+  const events = [];
+  let traceLimited = false;
+  const mark = (code, ...values) => {
+    if (events.length >= 250) { traceLimited = true; return; }
+    events.push([code, ...values]);
+  };
+  let traceSource = "unknown";
+  const fail = error => ({ ok: false, error,
+    ...(error === "LIST_NOT_RECOGNIZED" && counts ? {diagnostics:counts} : {}),
+    trace: {schema_version:"sundby-reader-trace-v1", source:traceSource, limited:traceLimited, events} });
 
   try {
     if (window.top !== window) return fail("UNSUPPORTED_FRAME");
@@ -38,6 +47,7 @@
     if (location.username || location.password) return fail("UNSUPPORTED_PAGE");
     const source = ORIGINS.get(window.location.origin);
     if (!source) return fail("UNSUPPORTED_PAGE");
+    traceSource = source;
     // Index composed structure without reading text/data attributes. No frames
     // or closed roots are entered. Hidden financial fields are not read.
     counts = { schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
@@ -185,6 +195,16 @@
       if (value) headingValues.set(heading, labelText(value));
     }
     const outgoing = source === "nordea" && /^\/payments\/outgoing\/?$/u.test(location.pathname);
+    mark("route.outgoing", outgoing);
+    mark("page.structure", elements.length, counts.tables, counts.rows, counts.cells, counts.open_shadow_roots, counts.iframes);
+    // Heading flags are structural only: exact allowlisted labels, never text.
+    const headingCodes = new Map([["faktura",1],["fakturadetaljer",2],["status",3],["ocr",4],["bankgiro",5],["betalning",6]]);
+    for (const node of elements.filter(n => n.matches("h1,h2,h3"))) {
+      if (!visible(node)) continue;
+      const value = text(node,90,true);
+      mark("page.heading", Number(node.tagName[1]), headingCodes.get(labelText(value || "")) || 0,
+        !!closest(node,"aside"), !!closest(node,EXCLUDED), !!closest(node,'[role="document"]'));
+    }
     const tabStates = new Map([["osignerade", "draft"], ["kommande", "scheduled"], ["avvisade", "failed"]]);
     // A visible tab can include a numeric badge. Strip only a complete
     // trailing integer from these three allowlisted labels, not arbitrary text.
@@ -197,11 +217,12 @@
       const scope = container.tagName === "NWCC-TABLE3" ? document.body : (closest(container, 'main,[role="main"]') || document.body);
       const selected = descendants(scope, '[role="tab"][aria-selected="true"],[aria-current="page"],button[aria-pressed="true"]')
         .filter(node => visible(node) && !closest(node, EXCLUDED) && paymentTabLabel(text(node, 90, true)));
+      mark("nordea.tab", selected.length, descendants(scope,'[role="tab"][aria-selected="true"]').filter(visible).length);
       if (selected.length !== 1) return null;
       const tab = selected[0], label = paymentTabLabel(text(tab, 90, true)), state = tabStates.get(label);
       if (!state) return null;
       const panel = closest(container, '[role="tabpanel"]');
-      if (panel && tab.getAttribute("aria-controls") && panel.id !== tab.getAttribute("aria-controls")) return null;
+      if (panel && tab.getAttribute("aria-controls") && panel.id !== tab.getAttribute("aria-controls")) { mark("nordea.panel_mismatch"); return null; }
       return {state, label: {osignerade:"Osignerade",kommande:"Kommande",avvisade:"Avvisade"}[label]};
     }
     function contexts(container) {
@@ -223,13 +244,16 @@
     }
     function makeRecord(fields, view, tab = null) {
       const payee = fields.get("counterparty"), amount = fields.get("amount"), date = fields.get("date");
+      mark("record.fields", !!payee?.value, !!amount?.value, !!date?.value);
       if (!payee?.value || !amount?.value || !date?.value) return null;
       const displayed = parseDate(date.value);
       const money = parseAmount(amount.value, [amount.currency, fields.get("currency")?.value], view === "payments");
+      mark("record.parse", !!displayed, !!money);
       if (!displayed || !money) return null;
       const explicitStatus = fields.get("status")?.value || null;
       const status = explicitStatus || tab?.label || null;
       const state = view === "payments" ? (explicitStatus ? PAYMENT_STATUSES.get(labelText(explicitStatus)) : tab?.state) : "unknown";
+      if (view === "payments") mark("record.status", !!state, !tab || state === tab.state, date.kind === "bank_payment_date" || !!(tab && date.kind === "unknown"));
       if (view === "payments" && (!state || (tab && state !== tab.state) || (date.kind !== "bank_payment_date" && !(tab && date.kind === "unknown")))) return null;
       if (view === "invoices" && date.kind === "unknown") return null;
       if (!money.currency) warnings.add("CURRENCY_UNKNOWN");
@@ -279,6 +303,7 @@
           // label and one DIV for its actual value. Never concatenate them.
           const children = childrenOf(cell).filter(node => node.nodeType === 1);
           const content = children.filter(node => node.tagName === "DIV" && visible(node));
+          mark("nordea.cell", index, content.length, children.length, children.filter(n => n.tagName === "SPAN").length);
           if (content.length !== 1 || children.some(node => !["DIV", "SPAN"].includes(node.tagName))) return null;
           cell = content[0];
         }
@@ -290,6 +315,7 @@
     if (visibleTables.length > 25) return fail("LIST_NOT_RECOGNIZED");
     for (const table of visibleTables) {
       const context = contexts(table);
+      mark("table.context", table.tagName === "NWCC-TABLE3", context.has("payments"), context.has("invoices"));
       if (context.size !== 1) continue;
       const view = [...context][0];
       const tab = view === "payments" ? selectedPaymentTab(table) : null;
@@ -299,6 +325,7 @@
         scannedRows += 1;
         if (scannedRows > 1000) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
         const cells = cellsFor(row, table);
+        mark("table.row", cells.length, ...cells.slice(0,16).map(c => c.getAttribute("role") === "columnheader" ? 1 : c.getAttribute("role") === "cell" ? 2 : 0));
         if (!cells.length || cells.length > 16) continue;
         // Nordea inserts a single account heading above the actual data.
         // A full-width cell is a structural boundary, not a transaction.
@@ -324,12 +351,14 @@
             && cells.every(cell => cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "columnheader")) {
           if (groupSeen || dataSeen) return fail("MULTIPLE_ACCOUNT_LISTS");
           groupSeen = true;
+          mark("nordea.account_group");
           continue;
         }
         if (header) {
           if (recognized && table.tagName === "NWCC-TABLE3" && tab) return fail("MULTIPLE_ACCOUNT_LISTS");
           const proposed = hasSpans(cells) ? [] : cells.map(cell => descriptor(text(cell, 100, true)));
           const fields = proposed.filter(Boolean).map(field => field.field);
+          mark("table.header", ...proposed.map(f => ["counterparty","amount","date","status","reference","currency"].indexOf(f?.field) + 1));
           mapping = ["counterparty", "amount", "date"].every(field => fields.includes(field))
             && fields.length === new Set(fields).size
             && (view !== "payments" || fields.includes("status") || tab) ? proposed : null;
@@ -345,6 +374,7 @@
         if (hasSpans(cells) && source === "nordea" && view === "payments") return fail("MULTIPLE_ACCOUNT_LISTS");
         if (cells.length !== mapping.length || hasSpans(cells)) { rejected += 1; continue; }
         const fields = readFields(mapping, cells, tab), record = fields && makeRecord(fields, view, tab);
+        mark("table.record", !!fields, !!record);
         if (record) candidates.push({ record, view, layout: table.tagName === "TABLE" ? "table" : "roles", table });
         else rejected += 1;
       }
@@ -370,23 +400,25 @@
       const kids = node => childrenOf(node).filter(n => n.nodeType === 1 && visible(n));
       const headings = (tag, label) => matchingHeadings(tag,label).filter(eligible);
       const titles = headings("H1","faktura"), details = headings("H2","fakturadetaljer");
-      if (detailCandidates.length > 1) return {recognized:true,record:null};
+      mark("kivra.headings", titles.length, details.length, !!panel);
+      if (detailCandidates.length > 1) { mark("kivra.fail.duplicate_details"); return {recognized:true,record:null}; }
       if (!titles.length || !details.length) return {recognized:false};
       const invalid = {recognized:true, record:null};
-      if (titles.length !== 1 || details.length !== 1) return invalid;
+      if (titles.length !== 1 || details.length !== 1) return (mark("kivra.fail.unique_headings"), invalid);
       const title = titles[0], detail = details[0], detailBox = parentOf(detail);
-      if (!detailBox || detailBox.tagName !== "DIV") return invalid;
+      if (!detailBox || detailBox.tagName !== "DIV") return (mark("kivra.fail.detail_container"), invalid);
       // Locate the invoice's common containing view.
       let scope = parentOf(title);
       while (scope && !contains(scope, detail)) scope = parentOf(scope);
-      if (!scope || !eligible(scope)) return invalid;
+      if (!scope || !eligible(scope)) return (mark("kivra.fail.common_scope"), invalid);
       const titleBox = kids(parentOf(title));
-      if (titleBox.length !== 2 || titleBox[0] !== title || titleBox[1].tagName !== "DIV") return invalid;
+      if (titleBox.length !== 2 || titleBox[0] !== title || titleBox[1].tagName !== "DIV") return (mark("kivra.fail.title_shape"), invalid);
       const senderPair = kids(titleBox[1]);
-      if (senderPair.length !== 2 || senderPair.some(n => n.tagName !== "P")) return invalid;
+      if (senderPair.length !== 2 || senderPair.some(n => n.tagName !== "P")) return (mark("kivra.fail.sender_shape"), invalid);
       const received = text(senderPair[1], 100);
       const sender = text(senderPair[0], 200);
-      if (!sender || !received || !/^(?:[•·]\s*)?inkommet\s*:?[\s]+/iu.test(received)) return invalid;
+      mark("kivra.sender", !!sender, !!received, /inkommet/iu.test(received || ""));
+      if (!sender || !received || !/^(?:[•·]\s*)?inkommet\s*:?[\s]+/iu.test(received)) return (mark("kivra.fail.sender_received"), invalid);
       // The observed due-date P follows the DIV containing the amount H2.
       // Require the whole due-date label and a valid date, and one such card
       // between the invoice title and the details heading.
@@ -401,26 +433,29 @@
         const match = value && value.match(/^förfallodag\s*:?\s+(.+)$/iu);
         if (!match) continue;
         const amountHeadings = descendants(siblings[0],"h2").filter(n => between(n) && kids(parentOf(n)).length === 1);
-        if (amountHeadings.length !== 1) return invalid;
+        if (amountHeadings.length !== 1) return (mark("kivra.fail.amount_heading_count"), invalid);
         const amount = text(amountHeadings[0],100);
-        if (!parseDate(match[1]) || !amount || !/\s(?:kr|SEK)$/iu.test(amount) || !parseAmount(amount,["SEK"],false)) return invalid;
+        mark("kivra.amount_date", !!parseDate(match[1]), !!amount, !!parseAmount(amount,["SEK"],false));
+        if (!parseDate(match[1]) || !amount || !/\s(?:kr|SEK)$/iu.test(amount) || !parseAmount(amount,["SEK"],false)) return (mark("kivra.fail.amount_date_parse"), invalid);
         summaries.push({date:match[1],amount});
       }
-      if (summaries.length !== 1) return invalid;
+      mark("kivra.summary_count", summaries.length);
+      if (summaries.length !== 1) return (mark("kivra.fail.summary_count"), invalid);
       // Status is its own H3 + DIV pair in the summary area. OCR belongs
       // specifically to the details block; bankgiro is not an OCR reference.
       const statusNodes = headings("H3","status").filter(n => between(n) && contains(scope,n));
       const ocrNodes = headings("H3","ocr").filter(n => contains(detailBox,n));
-      if (statusNodes.length !== 1 || ocrNodes.length > 1) return invalid;
+      mark("kivra.status_ocr_count", statusNodes.length, ocrNodes.length);
+      if (statusNodes.length !== 1 || ocrNodes.length > 1) return (mark("kivra.fail.status_ocr_count"), invalid);
       function paired(heading, tag, max) {
         const siblings = kids(parentOf(heading));
         if (siblings.length !== 2 || siblings[0] !== heading || siblings[1].tagName !== tag || !eligible(siblings[1])) return null;
         return text(siblings[1], max);
       }
       const status = paired(statusNodes[0],"DIV",100);
-      if (!status) return invalid;
+      if (!status) return (mark("kivra.fail.status_pair"), invalid);
       const ocr = ocrNodes.length ? paired(ocrNodes[0],"P",160) : null;
-      if (ocrNodes.length && (!ocr || !/^\d{2,40}$/u.test(ocr))) return invalid;
+      if (ocrNodes.length && (!ocr || !/^\d{2,40}$/u.test(ocr))) return (mark("kivra.fail.ocr_pair"), invalid);
       const fields = new Map([
         ["counterparty",{value:sender}],["amount",{value:summaries[0].amount,currency:"SEK"}],
         ["date",{value:summaries[0].date,kind:"invoice_due_date"}],["status",{value:status}],
@@ -522,5 +557,5 @@
       diagnostics: { layout: candidates[0].layout, recognized_rows: records.length, rejected_rows: rejected,
         has_iframes: counts.iframes > 0, truncated },
     } };
-  } catch { return fail("READ_FAILED"); }
+  } catch { mark("reader.exception"); return fail("READ_FAILED"); }
 })();
