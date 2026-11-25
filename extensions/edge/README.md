@@ -1,4 +1,4 @@
-# Ekonomikontroll – till panelen 0.7.2
+# Ekonomikontroll – till panelen 0.7.3
 
 Samma Edge-tillägg läser SEB, Nordea och Kivra. Öppna sidan efter din vanliga inloggning, välj **Läs den öppna sidan** och därefter **Skicka till panelen**. Raderna visas först lokalt i popupen. Betalningar godkänns hos banken eller Kivra.
 
@@ -49,9 +49,11 @@ Valfri HTTPS-behörighet begärs endast för den konfigurerade panelvärden. Var
 Läs [datagräns och verifieringsstatus](../../docs/EDGE_EXTENSION.md). Utvecklartester använder helt uppfunna data: Node 24, `npm ci`, sedan `npm test`. De nio runtimefilerna behöver inga externa JavaScript-bibliotek vid användning.
 
 
-## 0.7.2 – lokalt omprov
+## 0.7.3 – lokalt omprov
 Nordea: numrerade flikar och en enda fullbreddsrubrik för kontot stöds; en andra kontogrupp avvisas. Kivra: enskilda fakturakort måste ha egna märkta belopp, datum och mottagare. Om betalningsöversikten inte har dessa, öppna en enskild faktura i inkorgen. Inga verkliga DOM-prov är verifierade ännu.
 
-0.7.2: Nordea desktop NWCC-komponenter med tvåradig gruppstruktur och separat DIV-värde/SPAΝ-etikett. Mobilvyn och Kivras verkliga detaljstruktur återstår att verifiera.
+0.7.3: Nordea desktop NWCC-komponenter med tvåradig gruppstruktur och separat DIV-värde/SPAΝ-etikett. Mobilvyn och Kivras verkliga detaljstruktur återstår att verifiera.
 
-0.7.2: Kivras enskilda fakturavy kan identifieras via titel, avsändare/mottagningsdatum, beloppsrubrik, uttrycklig förfallodag, status och OCR under Fakturadetaljer. Bankgiro och dokumentförhandsvisning är inte källor för referensen. Verkligt omprov återstår; inkorg och betalningsdialog utan säkra individuella fält stöds inte som fullständig fakturaimport.
+0.7.3: Kivras enskilda fakturavy kan identifieras via titel, avsändare/mottagningsdatum, beloppsrubrik, uttrycklig förfallodag, status och OCR under Fakturadetaljer. Bankgiro och dokumentförhandsvisning är inte källor för referensen. Verkligt omprov återstår; inkorg och betalningsdialog utan säkra individuella fält stöds inte som fullständig fakturaimport.
+
+0.7.3: den identifierade fakturapanelen i Kivra får ligga i ASIDE. Övriga sidopaneler och dokumentförhandsvisning är fortsatt exkluderade. Verkligt omprov krävs.
