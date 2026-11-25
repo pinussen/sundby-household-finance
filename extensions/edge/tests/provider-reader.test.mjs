@@ -229,3 +229,36 @@ test("Kivra payment overview requires separately labelled card fields, never sha
   const missing="<main><h1>Betalning</h1><ul><li>Faktura Invented A</li><li>Faktura Invented B</li></ul>"+pair("Belopp","69,12 SEK")+"</main>";
   assert.equal(inspect(missing).error,"OPEN_KIVRA_INVOICE");
 });
+
+test("Nordea NWCC desktop structure retains mapping across two-cell account header", () => {
+  const head = value => '<nwcc-td3 role="columnheader"><div>'+value+'</div></nwcc-td3>';
+  const cell = (label, value) => '<nwcc-td3 role="cell"><span>'+label+'</span><div>'+value+'</div></nwcc-td3>';
+  const row = content => '<div role="row"><span></span><div>'+content+'</div></div>';
+  const group = row(head("SYNTHETIC_PRIVATE_GROUP")+head("SYNTHETIC_PRIVATE_BALANCE"));
+  const payment = row(head('<input type="checkbox">')+cell("Betalningsdag","2033-01-15")
+    +cell("Mottagare","<div><span>Invented Shop</span><span>123-4567</span></div>")
+    +cell("Belopp","234,56 SEK")+cell("Hantera",'<button>Hantera</button>'));
+  const html = '<button role="tab" aria-selected="true">Osignerade <span>2</span></button>'
+    +'<button role="tab" aria-selected="false">Kommande <span>1</span></button>'
+    +'<main><nwcc-table3 role="table">'
+    +row(["","Betalningsdag","Mottagare","Belopp",""].map(head).join(""))
+    +group+payment+payment+'</nwcc-table3></main>';
+  const url=origins.nordea+"/payments/outgoing";
+  const result=inspect(html,url,window=>{
+    for (const node of window.document.querySelectorAll("nwcc-td3[role=columnheader]")) {
+      if(node.textContent.startsWith("SYNTHETIC_PRIVATE")) {
+        const secret=node.querySelector("div").firstChild;
+        Object.defineProperty(secret,"nodeValue",{get(){throw Error("Group contents must not be read");}});
+      }
+    }
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records.length,2);
+  assert.equal(result.observation.records[0].counterparty,"Invented Shop");
+  assert.equal(result.observation.records[0].displayed_date,"2033-01-15");
+  assert.equal(result.observation.records[0].amount_minor,"23456");
+  assert.equal(result.observation.records[0].payment_state,"draft");
+  assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE|123-4567/);
+  assert.equal(inspect(html.replace(group,group+group),url).error,"MULTIPLE_ACCOUNT_LISTS");
+  assert.equal(inspect(html.replace(payment,payment+group),url).error,"MULTIPLE_ACCOUNT_LISTS");
+});

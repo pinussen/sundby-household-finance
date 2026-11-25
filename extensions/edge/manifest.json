@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Ekonomikontroll – till panelen",
   "short_name": "Ekonomikontroll",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Läs fakturor och betalningar hos SEB, Nordea och Kivra och skicka till din panel. Tidigare avlästa poster känns igen automatiskt.",
   "permissions": [
     "activeTab",
