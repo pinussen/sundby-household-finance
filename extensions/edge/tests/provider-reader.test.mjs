@@ -200,3 +200,32 @@ test("Kivra adjacent labelled fields preserve OCR and ignore document preview", 
   assert.equal(result.observation.records[0].amount_minor,"12550");
   assert.equal(inspect(html.replace("</main>",pair("Belopp","20,00 SEK")+"</main>")).ok,false);
 });
+
+test("Nordea numeric tab badge and single account group do not leak account heading or confuse recipient", () => {
+  const url = origins.nordea+"/payments/outgoing";
+  const html = '<main><div role="tablist"><button role="tab" aria-selected="true">Osignerade <span>4</span></button><button role="tab" aria-selected="false">Kommande <span>1</span></button></div>'
+    + '<table><thead><tr><th></th><th>Betalningsdag</th><th>Mottagare</th><th>Belopp</th></tr></thead><tbody>'
+    + '<tr><td colspan="4">SYNTHETIC_PRIVATE_ACCOUNT_HEADING</td></tr>'
+    + '<tr><td><input type="checkbox"></td><td>2033-01-15</td><td><div>Invented Merchant</div><div>123-4567</div></td><td>234,56 SEK</td></tr>'
+    + '</tbody></table></main>';
+  const result = inspect(html,url);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].payment_state,"draft");
+  assert.equal(result.observation.records[0].status_original,"Osignerade");
+  assert.equal(result.observation.records[0].counterparty,"Invented Merchant");
+  assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_ACCOUNT_HEADING|123-4567/u);
+  assert.equal(inspect(html.replace("</tbody>",'<tr><td colspan="4">second group</td></tr></tbody>'),url).error,"MULTIPLE_ACCOUNT_LISTS");
+  assert.equal(inspect(html.replace('colspan="4"','colspan="3"'),url).error,"MULTIPLE_ACCOUNT_LISTS");
+  assert.equal(inspect(html.replace('aria-selected="false"','aria-selected="true"'),url).ok,false);
+  assert.equal(inspect(html.replace('aria-selected="true"','aria-selected="false"'),url).ok,false);
+});
+test("Kivra payment overview requires separately labelled card fields, never shares total", () => {
+  const pair=(label,value)=>"<div><span>"+label+"</span><span>"+value+"</span></div>";
+  const card=(name,amount)=>"<li>"+pair("Avsändare",name)+pair("Belopp",amount)+pair("Förfallodag","2033-04-17")+"</li>";
+  const html="<main><h1>Betalning</h1><ul>"+card("Invented A","12,34 SEK")+card("Invented B","56,78 SEK")+"</ul>"+pair("Totalbelopp","69,12 SEK")+"</main>";
+  const result=inspect(html);
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.observation.records.map(r=>r.amount_minor),["1234","5678"]);
+  const missing="<main><h1>Betalning</h1><ul><li>Faktura Invented A</li><li>Faktura Invented B</li></ul>"+pair("Belopp","69,12 SEK")+"</main>";
+  assert.equal(inspect(missing).error,"OPEN_KIVRA_INVOICE");
+});

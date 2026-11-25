@@ -7,6 +7,7 @@ const ERROR_MESSAGES = Object.freeze({
   UNSUPPORTED_PAGE: 'Öppna SEB:s eller Nordeas internetbank, eller Kivra, i den aktiva fliken.',
   UNSUPPORTED_VIEW: 'Den här vyn stöds inte. Öppna en fakturalista eller kommande betalningar. Hos SEB ska Inrikes vara valt.',
   UNSUPPORTED_FRAME: 'Listan ligger i en inbäddad ram som läsprovet inte kan läsa.',
+  OPEN_KIVRA_INVOICE: 'Betalningsöversikten saknar säkra fakturadetaljer. Öppna en enskild faktura i Kivras inkorg och läs den i stället.',
   LIST_NOT_RECOGNIZED: 'Ingen betalningslista kunde kännas igen säkert. Kontrollera att listan är öppen och färdigladdad.',
   READ_FAILED: 'Listan kunde inte läsas. Kontrollera att sidan är öppen och försök igen.',
   PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna sidan och försök igen.',
