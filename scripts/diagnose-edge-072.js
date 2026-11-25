@@ -1,0 +1,544 @@
+/* Local DevTools diagnostic. Snapshot of provider-reader.js at 0.7.2.
+ * Read-only. Output is limited to fixed reason codes, counts, booleans and
+ * allowlisted schema labels. Never outputs financial records or page URLs.
+ * Paste this entire file in the Console on the already-open bank page. */
+(() => {
+  const events = [];
+  const mark = (name, ...args) => { if (events.length < 250) events.push([name, ...args]); };
+  const result = /* Bounded, read-only semantic adapters. Fixtures are invented, not captured DOM.
+ * Explicit field labels establish meaning. No URLs, forms, PDFs or sessions
+ * are exported; authentication and payment actions remain with the user. */
+(() => {
+  "use strict";
+  const ORIGINS = new Map([
+    ["https://netbank.nordea.se", "nordea"], ["https://inbox.kivra.com", "kivra"],
+  ]);
+  const TABLES = 'table,[role="table"],[role="grid"]';
+  const ROWS = 'tr,[role="row"]';
+  const CELLS = 'th,td,[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]';
+  const HEADINGS = 'h1,h2,h3,[role="heading"],[role="tab"][aria-selected="true"]';
+  const SECTIONS = 'section,article,main,[role="main"],[role="region"],[role="tabpanel"],[role="dialog"]';
+  const EXCLUDED = 'nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]';
+  const IGNORED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "INPUT", "TEXTAREA",
+    "SELECT", "OPTION", "IFRAME", "OBJECT", "EMBED", "SVG", "CANVAS", "AUDIO", "VIDEO"]);
+  const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
+  const MAX_ROWS = 200;
+  const MAX_MINOR = 9223372036854775807n;
+  const PAYMENT_STATUSES = new Map([
+    ["ej inlagd för betalning", "not_scheduled"],
+    ...["förberedd – ej signerad", "förberedd - ej signerad", "ej signerad", "osignerad", "väntar på signering", "att signera"].map(x => [x, "draft"]),
+    ...["inlagd för betalning", "signerad", "signerad – väntar", "signerad - väntar", "godkänd för betalning", "schemalagd"].map(x => [x, "scheduled"]),
+    ...["bokförd", "betald", "genomförd", "utförd"].map(x => [x, "booked"]),
+    ...["misslyckad", "avvisad", "kunde inte genomföras"].map(x => [x, "failed"]),
+    ...["avbruten", "makulerad", "annullerad"].map(x => [x, "cancelled"]),
+  ]);
+  const normalize = value => value.replace(/\s+/gu, " ").trim();
+  const labelText = value => normalize(value).replace(/:$/u, "").toLocaleLowerCase("sv-SE");
+  const warnings = new Set(["PARTIAL_COVERAGE"]);
+  let counts = null, truncated = false, readNodes = 0, textLimitReached = false;
+  const fail = error => error === "LIST_NOT_RECOGNIZED" && counts
+    ? { ok: false, error, diagnostics: counts } : { ok: false, error };
+
+  try {
+    if (window.top !== window) return fail("UNSUPPORTED_FRAME");
+    const location = new URL(window.location.href);
+    if (location.username || location.password) return fail("UNSUPPORTED_PAGE");
+    const source = ORIGINS.get(window.location.origin);
+    mark("source", source || "unsupported");
+    if (!source) return fail("UNSUPPORTED_PAGE");
+    // Index composed structure without reading text/data attributes. No frames
+    // or closed roots are entered. Hidden financial fields are not read.
+    counts = { schema_version: "sundby-dom-counts-v1", tables: 0, rows: 0, cells: 0,
+      action_controls: 0, open_shadow_roots: 0, iframes: 0, scan_limited: false };
+    const tree = new WeakMap(), elements = [];
+    let nodeCount = 0;
+    function enter(node, parent, depth) {
+      const entry = { parent, children: [], index: elements.length, end: 0 };
+      tree.set(node, entry); nodeCount += 1;
+      if (parent) tree.get(parent).children.push(node);
+      let children = [];
+      if (node.nodeType === 1) {
+        elements.push(node);
+        if (node.matches(TABLES)) counts.tables += 1;
+        if (node.matches(ROWS)) counts.rows += 1;
+        if (node.matches(CELLS)) counts.cells += 1;
+        if (node.matches('button,[role="button"],a')) counts.action_controls += 1;
+        if (node.tagName === "IFRAME") counts.iframes += 1;
+        const shadow = node.shadowRoot;
+        if (shadow) counts.open_shadow_roots += 1;
+        if (!IGNORED.has(node.tagName)) {
+          if (shadow) children = shadow.childNodes;
+          else if (node.tagName === "SLOT") {
+            const assigned = node.assignedNodes();
+            children = assigned.length ? assigned : node.childNodes;
+          } else children = node.childNodes;
+        }
+      }
+      if (depth >= 256 && children.length) counts.scan_limited = true;
+      return { node, entry, children, next: 0, depth };
+    }
+    const stack = document.documentElement ? [enter(document.documentElement, null, 0)] : [];
+    while (stack.length && !counts.scan_limited) {
+      const frame = stack[stack.length - 1];
+      if (frame.next < frame.children.length) {
+        if (nodeCount >= 40000 || elements.length >= 10000) { counts.scan_limited = true; break; }
+        const child = frame.children[frame.next++];
+        if (!tree.has(child)) stack.push(enter(child, frame.node, frame.depth + 1));
+      } else { frame.entry.end = elements.length; stack.pop(); }
+    }
+    if (counts.scan_limited) return fail("LIST_NOT_RECOGNIZED");
+    if (counts.iframes) warnings.add("IFRAMES_IGNORED");
+    const parentOf = node => tree.get(node)?.parent || null;
+    const childrenOf = node => tree.get(node)?.children || [];
+    const closest = (node, selector) => {
+      for (let at = node; at; at = parentOf(at)) if (at.nodeType === 1 && at.matches(selector)) return at;
+      return null;
+    };
+    const contains = (outer, inner) => {
+      for (let at = inner; at; at = parentOf(at)) if (at === outer) return true;
+      return false;
+    };
+    const descendants = (node, selector) => {
+      const entry = tree.get(node);
+      return entry ? elements.slice(entry.index + 1, entry.end).filter(item => item.matches(selector)) : [];
+    };
+    const visibility = new WeakMap();
+    function visible(node) {
+      if (!node || node.nodeType !== 1) return true;
+      if (visibility.has(node)) return visibility.get(node);
+      const parent = parentOf(node);
+      let result = !node.hidden && !node.hasAttribute("inert")
+        && node.getAttribute("aria-hidden")?.toLowerCase().trim() !== "true" && (!parent || visible(parent));
+      if (result && parent?.tagName === "DETAILS" && !parent.open && node.tagName !== "SUMMARY") result = false;
+      if (result) {
+        const style = window.getComputedStyle(node);
+        result = style.display !== "none" && style.visibility !== "hidden"
+          && style.visibility !== "collapse" && style.contentVisibility !== "hidden" && style.opacity !== "0";
+      }
+      visibility.set(node, result); return result;
+    }
+    function text(node, maximum, controls = false) {
+      const pieces = [];
+      let length = 0, visited = 0, invalid = false;
+      function visit(item) {
+        if (invalid) return;
+        visited += 1; readNodes += 1;
+        if (visited > 250 || readNodes > 40000) {
+          invalid = true; truncated = true;
+          if (readNodes > 40000) textLimitReached = true;
+          return;
+        }
+        if (item.nodeType === 3) {
+          const value = normalize(item.nodeValue || "");
+          if (value) {
+            length += value.length + (pieces.length ? 1 : 0);
+            if (length > maximum) invalid = true;
+            else pieces.push(value);
+          }
+        } else if (item.nodeType === 1 && !IGNORED.has(item.tagName) && visible(item)
+          && (controls || !item.matches('button,[role="button"]'))) {
+          if (item !== node && item.matches(TABLES)) return;
+          for (const child of childrenOf(item)) visit(child);
+        }
+      }
+      if (node && visible(node)) visit(node);
+      if (invalid) { warnings.add("FIELD_TOO_LONG"); return null; }
+      const result = pieces.join(" ");
+      return result && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(result) ? result : null;
+    }
+    function descriptor(value) {
+      const label = labelText(value || "");
+      if (["mottagare", "betalningsmottagare", "fakturautställare", "leverantör", "avsändare"].includes(label)) return { field: "counterparty" };
+      const amount = label.match(/^(?:belopp|summa|att betala|belopp att betala)(?:\s*(?:\(([a-z]{3})\)|([a-z]{3})))?$/u);
+      if (amount) return { field: "amount", currency: (amount[1] || amount[2] || "").toUpperCase() || null };
+      if (["förfallodatum", "förfallodag", "sista betalningsdag"].includes(label)) return { field: "date", kind: "invoice_due_date" };
+      if (["betalningsdatum", "betaldatum", "betalningsdag", "utförandedatum"].includes(label)) return { field: "date", kind: "bank_payment_date" };
+      if (label === "datum") return { field: "date", kind: "unknown" };
+      if (["status", "betalningsstatus", "betalstatus"].includes(label)) return { field: "status" };
+      if (["ocr", "ocr-nummer", "ocr nummer", "referens", "referensnummer", "fakturanummer", "faktura-nr"].includes(label)) return { field: "reference" };
+      if (label === "valuta") return { field: "currency" };
+      return null;
+    }
+    function parseDate(value) {
+      if (!value) return null;
+      let year, month, day, match;
+      if ((match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/u))) [, year, month, day] = match;
+      else if ((match = value.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/u))) [, day, month, year] = match;
+      else {
+        const months = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"];
+        match = value.toLocaleLowerCase("sv-SE").match(/^(\d{1,2}) ([a-zåäö]+) (\d{4})$/u);
+        if (!match || !months.includes(match[2])) return null;
+        day = match[1]; month = String(months.indexOf(match[2]) + 1); year = match[3];
+      }
+      const iso = year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+      const parsed = new Date(iso + "T00:00:00Z");
+      return Number(year) > 0 && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === iso ? iso : null;
+    }
+    function parseAmount(value, currencies, payment) {
+      if (!value) return null;
+      const match = value.match(/^(?:(SEK|EUR|USD|GBP|NOK|DKK|kr)\s*)?([−+-]?)(\d+(?:[ .]\d{3})*)(?:,(\d{2}))?(?:\s*(SEK|EUR|USD|GBP|NOK|DKK|kr))?$/iu);
+      if (!match) return null;
+      const codes = [...currencies, match[1], match[5]].filter(Boolean).map(x => x.toUpperCase()).filter(x => x !== "KR");
+      if (codes.some(x => !CURRENCIES.has(x)) || new Set(codes).size > 1) return null;
+      if (!payment && ["-", "−"].includes(match[2])) { warnings.add("CREDIT_NOTE_IGNORED"); return null; }
+      const digits = match[3].replace(/[ .]/gu, "");
+      if (digits.length > 17) return null;
+      const minor = BigInt(digits) * 100n + BigInt(match[4] || "0");
+      if (minor <= 0n || minor > MAX_MINOR) return null;
+      return { amount_minor: String(minor), currency: codes[0] || null };
+    }
+    const headingValues = new Map();
+    for (const heading of elements.filter(node => node.matches(HEADINGS) && visible(node) && !closest(node, EXCLUDED))) {
+      const value = text(heading, 90, true);
+      if (value) headingValues.set(heading, labelText(value));
+    }
+    const outgoing = source === "nordea" && /^\/payments\/outgoing\/?$/u.test(location.pathname);
+    mark("outgoing", outgoing);
+    const tabStates = new Map([["osignerade", "draft"], ["kommande", "scheduled"], ["avvisade", "failed"]]);
+    // A visible tab can include a numeric badge. Strip only a complete
+    // trailing integer from these three allowlisted labels, not arbitrary text.
+    function paymentTabLabel(value) {
+      const match = labelText(value || "").match(/^(osignerade|kommande|avvisade)(?:\s*\(?[0-9]{1,6}\)?)?$/u);
+      return match ? match[1] : null;
+    }
+    function selectedPaymentTab(container) {
+      if (!outgoing) return null;
+      const scope = container.tagName === "NWCC-TABLE3" ? document.body : (closest(container, 'main,[role="main"]') || document.body);
+      const selected = descendants(scope, '[role="tab"][aria-selected="true"],[aria-current="page"],button[aria-pressed="true"]')
+        .filter(node => visible(node) && !closest(node, EXCLUDED) && paymentTabLabel(text(node, 90, true)));
+      mark("nordea.tab", selected.length, descendants(scope, '[role="tab"][aria-selected="true"]').filter(visible).length);
+      if (selected.length !== 1) return null;
+      const tab = selected[0], label = paymentTabLabel(text(tab, 90, true)), state = tabStates.get(label);
+      if (!state) return null;
+      const panel = closest(container, '[role="tabpanel"]');
+      if (panel && tab.getAttribute("aria-controls") && panel.id !== tab.getAttribute("aria-controls")) { mark("nordea.panel_mismatch"); return null; }
+      return {state, label: {osignerade:"Osignerade",kommande:"Kommande",avvisade:"Avvisade"}[label]};
+    }
+    function contexts(container) {
+      const candidates = new Set();
+      if (selectedPaymentTab(container)) candidates.add("payments");
+      // Closest semantic section wins. A navigation label or sibling invoice
+      // section cannot qualify an unrelated financial table.
+      for (let scope = closest(container, SECTIONS) || document.body; scope; scope = closest(parentOf(scope), SECTIONS)) {
+        for (const [heading, value] of headingValues) {
+          if (!contains(scope, heading)) continue;
+          const headingSection = closest(heading, SECTIONS);
+          if (headingSection !== scope && headingSection !== null) continue;
+          if (["e-faktura", "e-fakturor", "mottagna e-fakturor", "fakturor", "faktura", "obetalda fakturor"].includes(value)) candidates.add("invoices");
+          if (source === "nordea" && ["kommande uppdrag", "kommande betalningar"].includes(value)) candidates.add("payments");
+        }
+        if (candidates.size || scope === document.body) break;
+      }
+      return candidates;
+    }
+    function makeRecord(fields, view, tab = null) {
+      const payee = fields.get("counterparty"), amount = fields.get("amount"), date = fields.get("date");
+      mark("record.fields", !!payee?.value, !!amount?.value, !!date?.value);
+      if (!payee?.value || !amount?.value || !date?.value) return null;
+      const displayed = parseDate(date.value);
+      const money = parseAmount(amount.value, [amount.currency, fields.get("currency")?.value], view === "payments");
+      mark("record.parse", !!displayed, !!money);
+      if (!displayed || !money) return null;
+      const explicitStatus = fields.get("status")?.value || null;
+      const status = explicitStatus || tab?.label || null;
+      const state = view === "payments" ? (explicitStatus ? PAYMENT_STATUSES.get(labelText(explicitStatus)) : tab?.state) : "unknown";
+      if (view === "payments") mark("record.status", !!state, !tab || state === tab.state, date.kind === "bank_payment_date" || !!(tab && date.kind === "unknown"));
+      if (view === "payments" && (!state || (tab && state !== tab.state) || (date.kind !== "bank_payment_date" && !(tab && date.kind === "unknown")))) return null;
+      if (view === "invoices" && date.kind === "unknown") return null;
+      if (!money.currency) warnings.add("CURRENCY_UNKNOWN");
+      return { row_index: 0, counterparty: payee.value, ...money, displayed_date: displayed,
+        date_kind: tab && view === "payments" && date.kind === "unknown" ? "bank_payment_date" : date.kind, status_original: status, payment_state: state,
+        source_record_id: null, reference: fields.get("reference")?.value || null };
+    }
+    const candidates = [], matchedTables = [];
+    let rejected = 0, scannedRows = 0;
+    function cellsFor(row, table) {
+      return descendants(row, CELLS).filter(cell => closest(cell, ROWS) === row && closest(cell, TABLES) === table);
+    }
+    function hasSpans(cells) {
+      return cells.some(cell => ["colspan", "rowspan", "aria-colspan", "aria-rowspan"]
+        .some(attr => ![null, "1"].includes(cell.getAttribute(attr))));
+    }
+    function payeeCellText(cell) {
+      const full = text(cell, 200);
+      // Some Nordea rows show the recipient plus a separate bankgiro line.
+      // Only remove a distinct trailing numeric bankgiro/postgiro-shaped
+      // sibling; never reinterpret it as OCR or include it in the output.
+      const parts = childrenOf(cell).filter(node => node.nodeType === 1 && visible(node) && !node.matches('button,[role="button"]'));
+      if (parts.length === 2) {
+        const first = text(parts[0], 200), second = text(parts[1], 60);
+        if (first && second && /^[0-9]{3,4}-[0-9]{1,4}$/u.test(second) && full === first + " " + second) return first;
+      }
+      // NWCC recipient content may have an extra wrapper around the two
+      // lines. Remove only an independently rendered numeric giro line.
+      if (cell.tagName === "DIV" && full) {
+        const leaves = descendants(cell, "div,span,p").filter(node => visible(node) && !childrenOf(node).some(child => child.nodeType === 1));
+        const last = leaves[leaves.length - 1];
+        const suffix = last && text(last, 60);
+        if (suffix && /^[0-9]{3,7}-[0-9]{1,4}$/u.test(suffix) && full.endsWith(" " + suffix))
+          return full.slice(0, -suffix.length - 1);
+      }
+      return full;
+    }
+    function readFields(mapping, cells, tab = null) {
+      const fields = new Map();
+      for (const [index, field] of mapping.entries()) {
+        if (!field) continue;
+        if (fields.has(field.field)) return null;
+        const maximum = field.field === "counterparty" ? 200 : field.field === "status" ? 300 : field.field === "reference" ? 160 : 100;
+        let cell = cells[index];
+        if (tab && cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "cell") {
+          // The observed component has a SPAN for the responsive column
+          // label and one DIV for its actual value. Never concatenate them.
+          const children = childrenOf(cell).filter(node => node.nodeType === 1);
+          const content = children.filter(node => node.tagName === "DIV" && visible(node));
+          if (content.length !== 1 || children.some(node => !["DIV", "SPAN"].includes(node.tagName))) return null;
+          cell = content[0];
+        }
+        fields.set(field.field, { ...field, value: tab && field.field === "counterparty" ? payeeCellText(cell) : text(cell, maximum) });
+      }
+      return fields;
+    }
+    const visibleTables = elements.filter(node => node.matches(TABLES) && visible(node) && !closest(node, EXCLUDED));
+    if (visibleTables.length > 25) return fail("LIST_NOT_RECOGNIZED");
+    for (const table of visibleTables) {
+      const context = contexts(table);
+      mark("table.context", table.tagName === "NWCC-TABLE3", [...context]);
+      if (context.size !== 1) continue;
+      const view = [...context][0];
+      const tab = view === "payments" ? selectedPaymentTab(table) : null;
+      if (outgoing && view === "payments" && !tab) continue;
+      let mapping = null, recognized = false, groupSeen = false, dataSeen = false;
+      for (const row of descendants(table, ROWS).filter(node => closest(node, TABLES) === table && visible(node))) {
+        scannedRows += 1;
+        if (scannedRows > 1000) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
+        const cells = cellsFor(row, table);
+        mark("table.row", cells.length, cells.map(c => c.getAttribute("role") === "columnheader" ? "header" : c.getAttribute("role") === "cell" ? "cell" : "other"));
+        if (!cells.length || cells.length > 16) continue;
+        // Nordea inserts a single account heading above the actual data.
+        // A full-width cell is a structural boundary, not a transaction.
+        // Do not read its text (which can contain the account ID and balance).
+        // A second group, a separator after data, or an arbitrary span fails closed.
+        if (mapping && tab && cells.length === 1 && hasSpans(cells)) {
+          const cell = cells[0];
+          const colspan = cell.getAttribute("colspan") || cell.getAttribute("aria-colspan");
+          const rowspan = cell.getAttribute("rowspan") || cell.getAttribute("aria-rowspan");
+          if (groupSeen || dataSeen || colspan !== String(mapping.length) || (rowspan && rowspan !== "1"))
+            return fail("MULTIPLE_ACCOUNT_LISTS");
+          groupSeen = true;
+          continue;
+        }
+        const header = closest(row, "thead") !== null
+          || cells.every(cell => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
+        // Real Nordea desktop: five NWCC-TD3 columnheaders, then two
+        // columnheaders for the account group, then five cells per payment
+        // (first cell is itself a columnheader). The group has no colspan.
+        // Do not read account-group content, and never merge multiple groups.
+        if (table.tagName === "NWCC-TABLE3" && tab && mapping && header
+            && mapping.length === 5 && cells.length === 2
+            && cells.every(cell => cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "columnheader")) {
+          if (groupSeen || dataSeen) return fail("MULTIPLE_ACCOUNT_LISTS");
+          groupSeen = true;
+          mark("nordea.account_group");
+          continue;
+        }
+        if (header) {
+          if (recognized && table.tagName === "NWCC-TABLE3" && tab) return fail("MULTIPLE_ACCOUNT_LISTS");
+          const proposed = hasSpans(cells) ? [] : cells.map(cell => descriptor(text(cell, 100, true)));
+          const fields = proposed.filter(Boolean).map(field => field.field);
+          mark("table.header", proposed.map(f => f?.field || "-"));
+          mapping = ["counterparty", "amount", "date"].every(field => fields.includes(field))
+            && fields.length === new Set(fields).size
+            && (view !== "payments" || fields.includes("status") || tab) ? proposed : null;
+          if (mapping && recognized) return fail("MULTIPLE_ACCOUNT_LISTS");
+          if (mapping) recognized = true;
+          continue;
+        }
+        if (!mapping) continue;
+        dataSeen = true;
+        // Keep scanning headers in every table after the output limit so a
+        // second account cannot be hidden behind a long first list.
+        if (candidates.length >= MAX_ROWS) { truncated = true; continue; }
+        if (hasSpans(cells) && source === "nordea" && view === "payments") return fail("MULTIPLE_ACCOUNT_LISTS");
+        if (cells.length !== mapping.length || hasSpans(cells)) { rejected += 1; continue; }
+        const fields = readFields(mapping, cells, tab), record = fields && makeRecord(fields, view, tab);
+        mark("table.record", !!fields, !!record);
+        if (record) candidates.push({ record, view, layout: table.tagName === "TABLE" ? "table" : "roles", table });
+        else rejected += 1;
+      }
+      if (recognized) matchedTables.push(table);
+    }
+    if (matchedTables.length > 1) return fail("MULTIPLE_ACCOUNT_LISTS");
+    if (new Set(candidates.map(item => item.view)).size > 1) return fail("LIST_NOT_RECOGNIZED");
+    // Observed Kivra detail layout: title plus sender/received-date pair,
+    // amount heading inside the due-date card, status pair, and OCR under a
+    // separate details heading. Bind by structural ownership, not page text
+    // or coordinates. Never use the received date as a payment due date.
+    function kivraDetail() {
+      const excluded = EXCLUDED + ',[role="document"],iframe,object,embed,table,[role="table"],[role="grid"]';
+      const eligible = node => visible(node) && !closest(node, excluded);
+      const kids = node => childrenOf(node).filter(n => n.nodeType === 1 && visible(n));
+      const headings = (tag, label) => [...headingValues].filter(([n,v]) => n.tagName === tag && v === label && eligible(n)).map(([n]) => n);
+      const titles = headings("H1","faktura"), details = headings("H2","fakturadetaljer");
+      mark("kivra.headings", titles.length, details.length, elements.filter(n => n.tagName === "H1").length, elements.filter(n => n.tagName === "H2").length);
+      if (!titles.length || !details.length) return {recognized:false};
+      const invalid = {recognized:true, record:null};
+      if (titles.length !== 1 || details.length !== 1) return (mark("kivra.fail.unique_headings"), invalid);
+      const title = titles[0], detail = details[0], detailBox = parentOf(detail);
+      if (!detailBox || detailBox.tagName !== "DIV") return (mark("kivra.fail.detail_container"), invalid);
+      // Locate the invoice's common containing view.
+      let scope = parentOf(title);
+      while (scope && !contains(scope, detail)) scope = parentOf(scope);
+      if (!scope || !eligible(scope)) return (mark("kivra.fail.common_scope"), invalid);
+      const titleBox = kids(parentOf(title));
+      if (titleBox.length !== 2 || titleBox[0] !== title || titleBox[1].tagName !== "DIV") return (mark("kivra.fail.title_shape"), invalid);
+      const senderPair = kids(titleBox[1]);
+      if (senderPair.length !== 2 || senderPair.some(n => n.tagName !== "P")) return (mark("kivra.fail.sender_shape"), invalid);
+      const received = text(senderPair[1], 100);
+      mark("kivra.received_shape", !!received, /inkommet/iu.test(received || ""), /^(?:[•·]\s*)?inkommet/iu.test(received || ""));
+      const sender = text(senderPair[0], 200);
+      if (!sender || !received || !/^(?:[•·]\s*)?inkommet\s*:?[\s]+/iu.test(received)) return (mark("kivra.fail.sender_received"), invalid);
+      // The observed due-date P follows the DIV containing the amount H2.
+      // Require the whole due-date label and a valid date, and one such card
+      // between the invoice title and the details heading.
+      const afterTitle = tree.get(title).index;
+      const beforeDetails = tree.get(detail).index;
+      const between = node => eligible(node) && tree.get(node).index > afterTitle && tree.get(node).index < beforeDetails;
+      const summaries = [];
+      for (const p of descendants(scope,"p").filter(between)) {
+        const siblings = kids(parentOf(p));
+        if (siblings.length !== 2 || siblings[1] !== p || siblings[0].tagName !== "DIV") continue;
+        const value = text(p,100);
+        const match = value && value.match(/^förfallodag\s*:?\s+(.+)$/iu);
+        if (!match) continue;
+        const amountHeadings = descendants(siblings[0],"h2").filter(n => between(n) && kids(parentOf(n)).length === 1);
+        if (amountHeadings.length !== 1) return (mark("kivra.fail.amount_heading_count"), invalid);
+        const amount = text(amountHeadings[0],100);
+        if (!parseDate(match[1]) || !amount || !/\s(?:kr|SEK)$/iu.test(amount) || !parseAmount(amount,["SEK"],false)) return (mark("kivra.fail.amount_date_parse"), invalid);
+        summaries.push({date:match[1],amount});
+      }
+      mark("kivra.summary_count", summaries.length);
+      if (summaries.length !== 1) return (mark("kivra.fail.summary_count"), invalid);
+      // Status is its own H3 + DIV pair in the summary area. OCR belongs
+      // specifically to the details block; bankgiro is not an OCR reference.
+      const statusNodes = headings("H3","status").filter(n => between(n) && contains(scope,n));
+      const ocrNodes = headings("H3","ocr").filter(n => contains(detailBox,n));
+      mark("kivra.status_ocr_count", statusNodes.length, ocrNodes.length);
+      if (statusNodes.length !== 1 || ocrNodes.length > 1) return (mark("kivra.fail.status_ocr_count"), invalid);
+      function paired(heading, tag, max) {
+        const siblings = kids(parentOf(heading));
+        if (siblings.length !== 2 || siblings[0] !== heading || siblings[1].tagName !== tag || !eligible(siblings[1])) return null;
+        return text(siblings[1], max);
+      }
+      const status = paired(statusNodes[0],"DIV",100);
+      if (!status) return (mark("kivra.fail.status_pair"), invalid);
+      const ocr = ocrNodes.length ? paired(ocrNodes[0],"P",160) : null;
+      if (ocrNodes.length && (!ocr || !/^\d{2,40}$/u.test(ocr))) return (mark("kivra.fail.ocr_pair"), invalid);
+      const fields = new Map([
+        ["counterparty",{value:sender}],["amount",{value:summaries[0].amount,currency:"SEK"}],
+        ["date",{value:summaries[0].date,kind:"invoice_due_date"}],["status",{value:status}],
+      ]);
+      if (ocr) fields.set("reference",{value:ocr});
+      return {recognized:true,record:makeRecord(fields,"invoices"),scope};
+    }
+    if (source === "kivra" && !matchedTables.length) {
+      const detail = kivraDetail();
+      if (detail.recognized) {
+        if (!detail.record) return fail("LIST_NOT_RECOGNIZED");
+        candidates.push({record:detail.record,view:"invoices",layout:"details",table:detail.scope});
+      }
+    }
+    // One open Kivra invoice may use labelled dt/dd pairs. Multiple amounts,
+    // identities or detail lists are rejected rather than choosing the first.
+    if (source === "kivra" && !matchedTables.length && !candidates.length) {
+      const lists = elements.filter(node => node.tagName === "DL" && visible(node) && !closest(node, EXCLUDED));
+      let qualified = 0;
+      for (const list of lists.slice(0, 25)) {
+        const context = contexts(list);
+        if (context.size !== 1 || !context.has("invoices")) continue;
+        const fields = new Map();
+        let ambiguous = false;
+        const terms = descendants(list, "dt").filter(node => closest(node, "dl") === list && visible(node));
+        for (const term of terms.slice(0, 30)) {
+          const field = descriptor(text(term, 100));
+          if (!field) continue;
+          if (fields.has(field.field)) { ambiguous = true; break; }
+          const siblings = childrenOf(parentOf(term)).filter(node => node.nodeType === 1 && visible(node));
+          const index = siblings.indexOf(term), value = siblings[index + 1];
+          if (!value || value.tagName !== "DD" || siblings[index + 2]?.tagName === "DD") { ambiguous = true; break; }
+          const maximum = field.field === "counterparty" ? 200 : field.field === "status" ? 300 : field.field === "reference" ? 160 : 100;
+          fields.set(field.field, { ...field, value: text(value, maximum) });
+        }
+        if (["counterparty", "amount", "date"].every(field => fields.has(field))) {
+          qualified += 1;
+          const record = !ambiguous && terms.length <= 30 && makeRecord(fields, "invoices");
+          if (record) candidates.push({ record, view: "invoices", layout: "details", table: list });
+          else rejected += 1;
+        }
+      }
+      if (qualified > 1 || lists.length > 25) return fail("LIST_NOT_RECOGNIZED");
+    }
+    // Alternate Kivra details: only explicit adjacent label/value leaves in one
+    // invoice scope. Never traverse document previews or read unlabelled text.
+    if (source === "kivra" && !matchedTables.length && !candidates.length && rejected === 0) {
+      // Cards must expose their own explicitly labelled amount, due date and
+      // recipient. Never associate a shared total with any card.
+      const cardSelector = 'article,li,[role="listitem"]';
+      const paymentOverview = [...headingValues.values()].includes("betalning");
+      const groups = new Map();
+      for (const node of elements) {
+        if (!node.matches("div,span,p,strong,label") || !visible(node) || closest(node, EXCLUDED + ',dl,table,[role="table"],[role="grid"],[role="document"],iframe,object,embed')) continue;
+        if (childrenOf(node).some(child => child.nodeType === 1)) continue;
+        const field = descriptor(text(node, 100));
+        if (!field) continue;
+        const card = paymentOverview ? closest(node, cardSelector) : null;
+        const scope = card || closest(node, SECTIONS);
+        if (!scope || (!card && (contexts(scope).size !== 1 || !contexts(scope).has("invoices")))) continue;
+        const siblings = childrenOf(parentOf(node)).filter(child => child.nodeType === 1 && visible(child));
+        const next = siblings[siblings.indexOf(node) + 1];
+        if (!next || !next.matches("div,span,p,strong") || descendants(next, '[role="document"],iframe,object,embed,table,input,textarea').length) continue;
+        if (siblings.length !== 2) continue;
+        const value = text(next, field.field === "counterparty" ? 200 : field.field === "reference" ? 160 : 100);
+        if (!value || descriptor(value)) continue;
+        if (!groups.has(scope)) groups.set(scope, {fields: new Map(), ambiguous: false});
+        const group = groups.get(scope);
+        if (group.fields.has(field.field)) group.ambiguous = true;
+        group.fields.set(field.field, {...field, value});
+      }
+      const scopes = [...groups.keys()];
+      const separateCards = paymentOverview && scopes.every(scope => scope.matches(cardSelector))
+        && scopes.every((scope, index) => scopes.every((other, j) => index === j || (!contains(scope, other) && !contains(other, scope))));
+      if (groups.size === 1 || separateCards) {
+        for (const [scope, group] of groups) {
+          const record = !group.ambiguous && makeRecord(group.fields, "invoices");
+          if (record && candidates.length < MAX_ROWS) candidates.push({record, view: "invoices", layout: "details", table: scope});
+          else if (record) truncated = true;
+          else rejected++;
+        }
+      }
+    }
+    if (textLimitReached) { counts.scan_limited = true; return fail("LIST_NOT_RECOGNIZED"); }
+    if (!candidates.length) {
+      if (matchedTables.length === 1 && selectedPaymentTab(matchedTables[0]) && rejected === 0) return fail("NO_OUTGOING_PAYMENTS");
+      if (source === "kivra" && [...headingValues.values()].includes("betalning")) return fail("OPEN_KIVRA_INVOICE");
+      return fail("LIST_NOT_RECOGNIZED");
+    }
+    if (rejected) warnings.add("ROWS_REJECTED");
+    if (truncated) warnings.add("TRUNCATED");
+    const view = candidates[0].view;
+    const records = candidates.slice(0, MAX_ROWS).map((item, index) => ({ ...item.record, row_index: index + 1 }));
+    return { ok: true, observation: {
+      schema_version: "sundby-provider-read-v1", source, parser_version: "provider-dom-probe-v1",
+      observed_at: new Date().toISOString(), view_type: view, evidence_scope: source + "_" + view,
+      coverage: { state: "partial", rows_observed: records.length, displayed_total: null, pagination_state: "unknown" },
+      records, warnings: [...warnings],
+      diagnostics: { layout: candidates[0].layout, recognized_rows: records.length, rejected_rows: rejected,
+        has_iframes: counts.iframes > 0, truncated },
+    } };
+  } catch { return fail("READ_FAILED"); }
+})();
+  const summary = {version:"0.7.2-trace", ok:result?.ok === true, error:result?.ok ? null : result?.error || "UNKNOWN", rows:result?.ok ? result.observation.records.length : 0, events};
+  const output = JSON.stringify(summary, null, 2);
+  if (typeof copy === "function") copy(output);
+  console.log(output);
+})();
