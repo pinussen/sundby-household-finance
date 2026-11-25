@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { createPopup, formatMinorAmount, summarizeRecords } from '../popup.js';
+import { createPopup, createFailureHistory, formatMinorAmount, summarizeRecords } from '../popup.js';
 
 const markup = readFileSync(new URL('../popup.html', import.meta.url), 'utf8');
 
@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.7.3');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.8.0');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -388,4 +388,45 @@ test('Kivra displays source status without presenting it as a confirmed bank pay
   assert.equal(rows.some(row => row.cells[3].querySelector('.cell-detail')), false);
   assert.match(document.getElementById('read-context').textContent, /Kivra · Fakturor.*kopplad bankbetalning/);
   assert.equal(document.getElementById('connection-source').value, 'kivra');
+});
+
+test('failure history persists safe reports, prunes old reports and clears independently', async () => {
+  const data={};
+  let restricted=false;
+  const api={storage:{local:{
+    setAccessLevel:async ({accessLevel})=>{restricted=accessLevel==='TRUSTED_CONTEXTS';},
+    get:async key=>{assert.equal(restricted,true);return {[key]:data[key]};},
+    set:async values=>{assert.equal(restricted,true);Object.assign(data,structuredClone(values));},
+    remove:async key=>{delete data[key];}
+  }}};
+  let now=1700000000000;
+  const history=createFailureHistory(api,()=>now);
+  const report={...unreadableList(),raw_html:'SYNTHETIC_SECRET',trace:{schema_version:'sundby-reader-trace-v1',source:'kivra',limited:false,events:[['kivra.fail.sender_received']]}};
+  await history.save(report);
+  assert.equal((await createFailureHistory(api,()=>now).list()).length,1);
+  assert.doesNotMatch(JSON.stringify(data),/SYNTHETIC_SECRET/);
+  for(let i=0;i<14;i++){now++;await history.save(report);}
+  assert.equal((await history.list()).length,12);
+  now+=8*24*60*60*1000;
+  assert.equal((await history.list()).length,0);
+  await history.save(report);
+  await history.clear();
+  assert.equal((await history.list()).length,0);
+});
+test('popup exposes saved report separately from transient read state', async t=>{
+  const dom=new JSDOM(markup,{url:'https://synthetic-popup.invalid/'});
+  const entries=[];
+  const history={list:async()=>entries.slice(),save:async failure=>{entries.push({at:1700000000000,version:'0.8.0',failure});return entries.slice();},clear:async()=>{entries.length=0;return [];}};
+  const popup=createPopup({document:dom.window.document,capture:async()=>unreadableList(),history});
+  t.after(()=>{popup.destroy();dom.window.close();});
+  const $=id=>dom.window.document.getElementById(id);
+  await popup.read();
+  assert.equal($('failure-history').open,true);
+  assert.match($('failure-history-json').value,/LIST_NOT_RECOGNIZED/);
+  assert.equal($('copy-failure-history').disabled,false);
+  popup.clear();
+  assert.match($('failure-history-json').value,/LIST_NOT_RECOGNIZED/);
+  $('clear-failure-history').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal($('failure-history-json').value,'');
 });

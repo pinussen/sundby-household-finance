@@ -57,3 +57,7 @@ Nordea: numrerade flikar och en enda fullbreddsrubrik för kontot stöds; en and
 0.7.3: Kivras enskilda fakturavy kan identifieras via titel, avsändare/mottagningsdatum, beloppsrubrik, uttrycklig förfallodag, status och OCR under Fakturadetaljer. Bankgiro och dokumentförhandsvisning är inte källor för referensen. Verkligt omprov återstår; inkorg och betalningsdialog utan säkra individuella fält stöds inte som fullständig fakturaimport.
 
 0.7.3: den identifierade fakturapanelen i Kivra får ligga i ASIDE. Övriga sidopaneler och dokumentförhandsvisning är fortsatt exkluderade. Verkligt omprov krävs.
+
+
+## 0.8.0 – lokal feldiagnostik
+Vid läsfel sparas en validerad felrapport lokalt i webbläsarprofilen. Öppna Sparad feldiagnostik och välj Kopiera felrapport. Historiken begränsas till 12 fel och sju dagar (gallras vid nästa användning); Radera felhistorik tar bort den direkt. Nordea och Kivra har detaljerade kontrollsteg; SEB behåller sina strukturräknare. Inga fakturavärden, rå HTML, sessionsuppgifter eller URL:er sparas i rapporterna. Ingen ändring av behörigheter, panelprotokoll eller databas krävs. Om popupen stängs innan avläsningen återkommer kan den senaste rapporten saknas. 

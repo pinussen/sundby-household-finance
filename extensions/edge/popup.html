@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Panelsynk 0.7.3</span>
+        <span class="probe-label">Panelsynk 0.8.0</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
@@ -32,6 +32,17 @@
         <summary>Teknisk lässtatus</summary>
         <p>Antal i huvuddokumentet inklusive öppna skugg-DOM-komponenter. Innehåll i inbäddade ramar och stängda skugg-DOM-rötter ingår inte.</p>
         <ul id="failure-diagnostics-counts"></ul>
+      </details>
+
+      <details id="failure-history" class="connection-details">
+        <summary>Sparad feldiagnostik</summary>
+        <p>De senaste 12 läsfelen sparas lokalt i upp till sju dagar (rensning vid nästa användning). Rapporten innehåller kontrollsteg och struktur, inte fakturavärden eller kontonummer. Ingen automatisk överföring.</p>
+        <p id="failure-history-status" role="status" class="section-note">Läser lokal historik…</p>
+        <textarea id="failure-history-json" aria-label="Teknisk felrapport" rows="8" readonly spellcheck="false"></textarea>
+        <div class="actions">
+          <button id="copy-failure-history" class="button button-secondary" type="button" disabled>Kopiera felrapport</button>
+          <button id="clear-failure-history" class="button button-secondary" type="button" disabled>Radera felhistorik</button>
+        </div>
       </details>
 
       <section id="results" class="results" aria-labelledby="results-title" hidden>

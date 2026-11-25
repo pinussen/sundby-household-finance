@@ -303,3 +303,13 @@ test("Kivra invoice side panel is allowed only for the identified invoice, not o
   assert.equal(inspect(html.replace('<aside><h2>888,00 kr</h2>','<aside><h2>Fakturadetaljer</h2>')).ok,false);
   assert.equal(inspect(html.replace('<aside><div><div><div><div><div><h2>125,50 kr','<aside role="document"><div><div><div><div><div><h2>125,50 kr')).ok,false);
 });
+
+test("provider failure trace identifies a Kivra rule without disclosing page values",()=>{
+  const html=observedKivraDetail().replace("Inkommet 2033-04-02","SYNTHETIC_PRIVATE_MARKER");
+  const result=inspect(html);
+  assert.equal(result.ok,false);
+  assert.equal(result.trace.source,"kivra");
+  assert.ok(result.trace.events.some(e=>e[0]==="kivra.fail.sender_received"));
+  assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_MARKER|Invented Optics|125,50|0001234567/);
+  assert.deepEqual(validateReadResult(result).trace,result.trace);
+});

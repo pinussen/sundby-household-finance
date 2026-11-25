@@ -80,6 +80,21 @@ function failureDiagnostics(value) {
   return clean;
 }
 
+const TRACE_CODES = new Set(["route.outgoing","page.structure","page.heading","nordea.tab","nordea.panel_mismatch","table.context","table.row","nordea.account_group","table.header","nordea.cell","record.fields","record.parse","record.status","table.record","kivra.headings","kivra.sender","kivra.amount_date","kivra.summary_count","kivra.status_ocr_count","reader.exception","kivra.fail.duplicate_details","kivra.fail.unique_headings","kivra.fail.detail_container","kivra.fail.common_scope","kivra.fail.title_shape","kivra.fail.sender_shape","kivra.fail.sender_received","kivra.fail.amount_heading_count","kivra.fail.amount_date_parse","kivra.fail.summary_count","kivra.fail.status_ocr_count","kivra.fail.status_pair","kivra.fail.ocr_pair"]);
+export function cleanFailureTrace(value) {
+  if (!keysAre(value, ["schema_version","source","limited","events"])
+      || value.schema_version !== "sundby-reader-trace-v1"
+      || !["nordea","kivra","unknown"].includes(value.source)
+      || typeof value.limited !== "boolean" || !Array.isArray(value.events) || value.events.length > 250) return null;
+  const events = [];
+  for (const event of value.events) {
+    if (!Array.isArray(event) || event.length < 1 || event.length > 18 || !TRACE_CODES.has(event[0])
+        || event.slice(1).some(x => typeof x !== "boolean" && (!Number.isSafeInteger(x) || x < 0 || x > 100000))) return null;
+    events.push([...event]);
+  }
+  return {schema_version:"sundby-reader-trace-v1",source:value.source,limited:value.limited,events};
+}
+
 // The reader returns only the narrow probe schema. Reject accidental expansion
 // (for example a diagnostic containing HTML or a tab URL) at the UI boundary.
 export function validateReadResult(result) {
@@ -90,6 +105,8 @@ export function validateReadResult(result) {
       const diagnostics = failureDiagnostics(result.diagnostics);
       if (diagnostics) failure.diagnostics = diagnostics;
     }
+    const trace = cleanFailureTrace(result.trace);
+    if (trace) failure.trace = trace;
     return failure;
   }
   if (!keysAre(result, ["ok", "observation"]) || result.ok !== true) return invalid;
@@ -193,6 +210,7 @@ export async function captureActiveTab(api = globalThis.chrome) {
       return { ok: false, error: "INVALID_RESULT" };
     }
     const result = validateReadResult(results[0].result);
+    if (!result.ok && result.trace && result.trace.source !== source) delete result.trace;
     if (result.ok && result.observation.source !== source) return { ok: false, error: "INVALID_RESULT" };
     if (result.ok && source === "seb" && result.observation.schema_version !== "sundby-seb-read-v3"
       && !/^\/cps\/payments\/payment-initiation\/?$/u.test(new URL(tab.url).pathname)) {

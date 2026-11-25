@@ -138,11 +138,62 @@ function coverageNotes(observation) {
   return notes;
 }
 
-export function createPopup({ document, capture = captureActiveTab, syncClient, randomUUID }) {
+const HISTORY_KEY = 'reader-failure-history-v1';
+const HISTORY_LIMIT = 12;
+const HISTORY_AGE = 7 * 24 * 60 * 60 * 1000;
+
+// Independent of the panel connection and its credentials. Persist only
+// the revalidated failure envelope, never successful financial records.
+export function createFailureHistory(api = globalThis.chrome, now = () => Date.now()) {
+  const storage = api?.storage?.local;
+  let queue = Promise.resolve();
+  const serial = operation => {
+    const next = queue.then(operation);
+    queue = next.catch(() => {});
+    return next;
+  };
+  async function secure() {
+    if (!storage?.setAccessLevel || !storage.get || !storage.set || !storage.remove) throw Error('HISTORY_UNAVAILABLE');
+    await storage.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
+  }
+  function prune(value) {
+    const cutoff = now() - HISTORY_AGE;
+    if (!Array.isArray(value)) return [];
+    return value.slice(0,HISTORY_LIMIT).flatMap(entry => {
+      if (!entry || !Number.isSafeInteger(entry.at) || entry.at < cutoff || entry.at > now()) return [];
+      const failure = validateReadResult(entry.failure);
+      if (failure.ok) return [];
+      return [{at:entry.at, version:'0.8.0', failure}];
+    });
+  }
+  async function load() {
+    await secure();
+    const data = await storage.get(HISTORY_KEY);
+    const entries = prune(data[HISTORY_KEY]);
+    // Write only when the stored representation is stale or malformed.
+    if (JSON.stringify(data[HISTORY_KEY]) !== JSON.stringify(entries))
+      await storage.set({[HISTORY_KEY]:entries});
+    return entries;
+  }
+  return {
+    list: () => serial(load),
+    save: result => serial(async () => {
+      const failure = validateReadResult(result);
+      if (failure.ok) return load();
+      const entries = [{at:now(),version:'0.8.0',failure}, ...await load()].slice(0,HISTORY_LIMIT);
+      await storage.set({[HISTORY_KEY]:entries});
+      return entries;
+    }),
+    clear: () => serial(async () => { await secure(); await storage.remove(HISTORY_KEY); return []; }),
+  };
+}
+
+export function createPopup({ document, capture = captureActiveTab, syncClient, randomUUID, history = createFailureHistory() }) {
   const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
-    'failure-diagnostics', 'failure-diagnostics-counts'];
+    'failure-diagnostics', 'failure-diagnostics-counts', 'failure-history', 'failure-history-status',
+    'failure-history-json', 'copy-failure-history', 'clear-failure-history'];
   const ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (Object.values(ui).some(node => !node)) throw new Error('POPUP_MARKUP_MISSING');
   const sync = createSyncUi({ document, onSourceChange: () => clear(), ...(syncClient ? { client: syncClient } : {}),
@@ -151,6 +202,46 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
   let reading = false;
   let generation = 0;
   let hasFailure = false;
+  let historyAlive = true;
+  let historyEpoch = 0;
+  function showHistory(entries) {
+    if (!historyAlive) return;
+    ui['failure-history-json'].value = entries.length ? JSON.stringify({schema_version:'sundby-failure-history-v1',entries},null,2) : '';
+    ui['copy-failure-history'].disabled = !entries.length;
+    ui['clear-failure-history'].disabled = !entries.length;
+    ui['failure-history-status'].textContent = entries.length ? entries.length + ' sparade läsfel.' : 'Inga sparade läsfel.';
+  }
+  function historyUnavailable() {
+    if (historyAlive) ui['failure-history-status'].textContent = 'Lokal fellagring är inte tillgänglig.';
+  }
+  async function refreshHistory() {
+    const epoch = ++historyEpoch;
+    try { const entries = await history.list(); if (epoch === historyEpoch) showHistory(entries); }
+    catch { if (epoch === historyEpoch) historyUnavailable(); }
+  }
+  async function rememberFailure(result) {
+    const epoch = ++historyEpoch;
+    try { const entries = await history.save(result); if (epoch === historyEpoch) showHistory(entries); }
+    catch { if (epoch === historyEpoch) historyUnavailable(); }
+  }
+  async function copyHistory() {
+    const value = ui['failure-history-json'].value;
+    if (!value) return;
+    try {
+      await document.defaultView.navigator.clipboard.writeText(value);
+      if (historyAlive) ui['failure-history-status'].textContent = 'Felrapport kopierad.';
+    } catch {
+      ui['failure-history-json'].focus();
+      ui['failure-history-json'].select();
+      ui['failure-history-status'].textContent = 'Tryck Ctrl+C för att kopiera den markerade rapporten.';
+    }
+  }
+  async function clearHistory() {
+    const epoch = ++historyEpoch;
+    try { const entries = await history.clear(); if (epoch === historyEpoch) showHistory(entries); }
+    catch { if (epoch === historyEpoch) historyUnavailable(); }
+  }
+  refreshHistory();
 
   function setBusy(busy) {
     reading = busy;
@@ -278,6 +369,8 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
       if (result?.error === 'LIST_NOT_RECOGNIZED' && result.diagnostics) {
         showFailureDiagnostics(result.diagnostics);
       }
+      ui['failure-history'].open = true;
+      await rememberFailure(result);
       return;
     }
     try {
@@ -286,23 +379,29 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
       emptyResults();
       ui['clear-button'].disabled = true;
       setStatus(ERROR_MESSAGES.INVALID_RESULT, true);
+      await rememberFailure({ok:false,error:'INVALID_RESULT'});
     }
   }
 
   ui['read-button'].addEventListener('click', read);
   ui['clear-button'].addEventListener('click', clear);
+  ui['copy-failure-history'].addEventListener('click', copyHistory);
+  ui['clear-failure-history'].addEventListener('click', clearHistory);
 
   return {
     read,
     clear,
     sync,
     destroy() {
+      historyAlive = false;
       generation += 1;
       emptyResults();
       setBusy(false);
       sync.destroy();
       ui['read-button'].removeEventListener('click', read);
       ui['clear-button'].removeEventListener('click', clear);
+      ui['copy-failure-history'].removeEventListener('click', copyHistory);
+      ui['clear-failure-history'].removeEventListener('click', clearHistory);
     },
   };
 }
