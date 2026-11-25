@@ -352,9 +352,83 @@
     }
     if (matchedTables.length > 1) return fail("MULTIPLE_ACCOUNT_LISTS");
     if (new Set(candidates.map(item => item.view)).size > 1) return fail("LIST_NOT_RECOGNIZED");
+    // Observed Kivra detail layout: title plus sender/received-date pair,
+    // amount heading inside the due-date card, status pair, and OCR under a
+    // separate details heading. Bind by structural ownership, not page text
+    // or coordinates. Never use the received date as a payment due date.
+    function kivraDetail() {
+      const excluded = EXCLUDED + ',[role="document"],iframe,object,embed,table,[role="table"],[role="grid"]';
+      const eligible = node => visible(node) && !closest(node, excluded);
+      const kids = node => childrenOf(node).filter(n => n.nodeType === 1 && visible(n));
+      const headings = (tag, label) => [...headingValues].filter(([n,v]) => n.tagName === tag && v === label && eligible(n)).map(([n]) => n);
+      const titles = headings("H1","faktura"), details = headings("H2","fakturadetaljer");
+      if (!titles.length || !details.length) return {recognized:false};
+      const invalid = {recognized:true, record:null};
+      if (titles.length !== 1 || details.length !== 1) return invalid;
+      const title = titles[0], detail = details[0], detailBox = parentOf(detail);
+      if (!detailBox || detailBox.tagName !== "DIV") return invalid;
+      // Locate the invoice's common containing view.
+      let scope = parentOf(title);
+      while (scope && !contains(scope, detail)) scope = parentOf(scope);
+      if (!scope || !eligible(scope)) return invalid;
+      const titleBox = kids(parentOf(title));
+      if (titleBox.length !== 2 || titleBox[0] !== title || titleBox[1].tagName !== "DIV") return invalid;
+      const senderPair = kids(titleBox[1]);
+      if (senderPair.length !== 2 || senderPair.some(n => n.tagName !== "P")) return invalid;
+      const received = text(senderPair[1], 100);
+      const sender = text(senderPair[0], 200);
+      if (!sender || !received || !/^(?:[•·]\s*)?inkommet\s*:?[\s]+/iu.test(received)) return invalid;
+      // The observed due-date P follows the DIV containing the amount H2.
+      // Require the whole due-date label and a valid date, and one such card
+      // between the invoice title and the details heading.
+      const afterTitle = tree.get(title).index;
+      const beforeDetails = tree.get(detail).index;
+      const between = node => eligible(node) && tree.get(node).index > afterTitle && tree.get(node).index < beforeDetails;
+      const summaries = [];
+      for (const p of descendants(scope,"p").filter(between)) {
+        const siblings = kids(parentOf(p));
+        if (siblings.length !== 2 || siblings[1] !== p || siblings[0].tagName !== "DIV") continue;
+        const value = text(p,100);
+        const match = value && value.match(/^förfallodag\s*:?\s+(.+)$/iu);
+        if (!match) continue;
+        const amountHeadings = descendants(siblings[0],"h2").filter(n => between(n) && kids(parentOf(n)).length === 1);
+        if (amountHeadings.length !== 1) return invalid;
+        const amount = text(amountHeadings[0],100);
+        if (!parseDate(match[1]) || !amount || !/\s(?:kr|SEK)$/iu.test(amount) || !parseAmount(amount,["SEK"],false)) return invalid;
+        summaries.push({date:match[1],amount});
+      }
+      if (summaries.length !== 1) return invalid;
+      // Status is its own H3 + DIV pair in the summary area. OCR belongs
+      // specifically to the details block; bankgiro is not an OCR reference.
+      const statusNodes = headings("H3","status").filter(n => between(n) && contains(scope,n));
+      const ocrNodes = headings("H3","ocr").filter(n => contains(detailBox,n));
+      if (statusNodes.length !== 1 || ocrNodes.length > 1) return invalid;
+      function paired(heading, tag, max) {
+        const siblings = kids(parentOf(heading));
+        if (siblings.length !== 2 || siblings[0] !== heading || siblings[1].tagName !== tag || !eligible(siblings[1])) return null;
+        return text(siblings[1], max);
+      }
+      const status = paired(statusNodes[0],"DIV",100);
+      if (!status) return invalid;
+      const ocr = ocrNodes.length ? paired(ocrNodes[0],"P",160) : null;
+      if (ocrNodes.length && (!ocr || !/^\d{2,40}$/u.test(ocr))) return invalid;
+      const fields = new Map([
+        ["counterparty",{value:sender}],["amount",{value:summaries[0].amount,currency:"SEK"}],
+        ["date",{value:summaries[0].date,kind:"invoice_due_date"}],["status",{value:status}],
+      ]);
+      if (ocr) fields.set("reference",{value:ocr});
+      return {recognized:true,record:makeRecord(fields,"invoices"),scope};
+    }
+    if (source === "kivra" && !matchedTables.length) {
+      const detail = kivraDetail();
+      if (detail.recognized) {
+        if (!detail.record) return fail("LIST_NOT_RECOGNIZED");
+        candidates.push({record:detail.record,view:"invoices",layout:"details",table:detail.scope});
+      }
+    }
     // One open Kivra invoice may use labelled dt/dd pairs. Multiple amounts,
     // identities or detail lists are rejected rather than choosing the first.
-    if (source === "kivra" && !matchedTables.length) {
+    if (source === "kivra" && !matchedTables.length && !candidates.length) {
       const lists = elements.filter(node => node.tagName === "DL" && visible(node) && !closest(node, EXCLUDED));
       let qualified = 0;
       for (const list of lists.slice(0, 25)) {

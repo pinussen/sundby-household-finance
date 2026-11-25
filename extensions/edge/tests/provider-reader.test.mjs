@@ -262,3 +262,31 @@ test("Nordea NWCC desktop structure retains mapping across two-cell account head
   assert.equal(inspect(html.replace(group,group+group),url).error,"MULTIPLE_ACCOUNT_LISTS");
   assert.equal(inspect(html.replace(payment,payment+group),url).error,"MULTIPLE_ACCOUNT_LISTS");
 });
+
+function observedKivraDetail() {
+  // Invented financial values; only the structural shapes are observed.
+  return '<div><div><div><h1>Faktura</h1><div><p>Invented Optics</p><p>Inkommet 2033-04-02</p></div></div><div><button>Mer</button></div></div>'
+    +'<div><div><div><div><div><h2>125,50 kr</h2></div><div></div></div><div><button>Betala</button></div></div><p>Förfallodag 17 april 2033</p></div>'
+    +'<div><h3>Status</h3><div><span>Ohanterad</span></div></div></div>'
+    +'<div><h2>Fakturadetaljer</h2><ul><li><div><h3>OCR</h3><p>0001234567</p></div></li><li><div><h3>Bankgiro</h3><p>123-4567</p></div></li></ul><div></div><div></div><div></div></div>'
+    +'<div role="document"><h2>999,00 kr</h2><p>Förfallodag 18 april 2033</p><h3>OCR</h3><p>9999999</p></div></div>';
+}
+test("Kivra real detail structure binds sender, amount, due date, status and OCR, not received date or bankgiro", () => {
+  const result=inspect(observedKivraDetail());
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records.length,1);
+  assert.deepEqual(result.observation.records[0],{row_index:1,counterparty:"Invented Optics",amount_minor:"12550",currency:"SEK",
+    displayed_date:"2033-04-17",date_kind:"invoice_due_date",status_original:"Ohanterad",payment_state:"unknown",source_record_id:null,reference:"0001234567"});
+  assert.doesNotMatch(JSON.stringify(result),/123-4567|9999999|2033-04-02/);
+});
+test("Kivra detail refuses ambiguous or missing financial evidence", () => {
+  const html=observedKivraDetail();
+  assert.equal(inspect(html.replace("Förfallodag 17 april 2033","Inkommet 17 april 2033")).ok,false);
+  assert.equal(inspect(html.replace("125,50 kr","Total 125,50 kr")).ok,false);
+  assert.equal(inspect(html.replace("<h3>OCR</h3>","<h3>OCR</h3><h3>OCR</h3>")).ok,false);
+  assert.equal(inspect(html.replace("0001234567","unknown")).ok,false);
+  assert.equal(inspect(html+html).ok,false);
+  const noOcr=inspect(html.replace("<h3>OCR</h3><p>0001234567</p>","<h3>Fakturanummer</h3><p>0001234567</p>"));
+  assert.equal(noOcr.ok,true);
+  assert.equal(noOcr.observation.records[0].reference,null);
+});
