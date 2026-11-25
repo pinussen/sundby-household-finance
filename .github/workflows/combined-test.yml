@@ -1,0 +1,34 @@
+name: Combined bank and Edge tests
+on:
+  push:
+    branches:
+      - work/combined-bank-edge-test-20261124
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install test dependencies
+        run: |
+          python -m pip install '.[test,postgres]'
+          npm ci --prefix extensions/edge
+      - name: Edge tests
+        run: npm test --prefix extensions/edge
+      - name: Panel browser tests
+        run: node --test tests/browser/*.test.mjs
+      - name: Python and isolated database tests
+        run: |
+          export HOUSEHOLD_FINANCE_TEST_PG_BIN="$(pg_config --bindir)"
+          python -m pytest --require-postgres -q
