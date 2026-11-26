@@ -397,3 +397,28 @@ test("Kivra does not depend on title or details DOM ordering inside the invoice 
   assert.equal(result.ok,true);
   assert.equal(result.observation.records[0].reference,"0001234567");
 });
+
+test("NWCC uses physical value instead of clipped accessibility narration in mapped cells",()=>{
+  const head=v=>'<nwcc-td3 role="columnheader"><div>'+v+'</div></nwcc-td3>';
+  const cell=(label,v)=>'<nwcc-td3 role="cell"><span>'+label+'</span><div>'+v+'</div></nwcc-td3>';
+  const row=v=>'<div role="row"><span role="cell"></span><div>'+v+'</div></div>';
+  const dual=(shown,description)=>'<span style="position:absolute;width:1px;height:1px;overflow:hidden">'+description+'</span><span aria-hidden="true">'+shown+'</span>';
+  const html='<main><button role="tab" aria-selected="true">Kommande 1</button><nwcc-table3 role="table">'
+    +row(["Betalningsdag","Mottagare","Belopp",""].map(head).join(""))
+    +row(head("Invented group")+head("Invented balance"))
+    +row(cell("Betalningsdag",dual("2033-01-15","Invented long accessibility date description"))
+      +cell("Mottagare","Invented Merchant")+cell("Belopp",dual("234,56 SEK","Invented long accessibility amount description"))
+      +cell("Hantera",""))+'</nwcc-table3></main>';
+  const url=origins.nordea+"/payments/outgoing";
+  const result=inspect(html,url);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].displayed_date,"2033-01-15");
+  assert.equal(result.observation.records[0].amount_minor,"23456");
+  // An explicit, conflicting representation must not be overridden.
+  assert.equal(inspect(html.replace("Invented long accessibility date description","2033-01-16"),url).ok,false);
+  assert.equal(inspect(html.replace("Invented long accessibility amount description","345,67 SEK"),url).ok,false);
+  const failed=inspect(html.replace("234,56 SEK","Invented nonfinancial label"),url);
+  assert.equal(failed.ok,false);
+  assert.ok(failed.trace.events.some(e=>e[0]==="nordea.value_node"));
+  assert.doesNotMatch(JSON.stringify(failed),/Invented long|Invented nonfinancial|2033-01-15/);
+});
