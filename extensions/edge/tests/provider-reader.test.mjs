@@ -313,3 +313,34 @@ test("provider failure trace identifies a Kivra rule without disclosing page val
   assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_MARKER|Invented Optics|125,50|0001234567/);
   assert.deepEqual(validateReadResult(result).trace,result.trace);
 });
+
+test("Nordea desktop ignores extra ARIA row cell and handles both observed widths", () => {
+  const head = value => '<nwcc-td3 role="columnheader"><div>'+value+'</div></nwcc-td3>';
+  const cell = (label,value) => '<nwcc-td3 role="cell"><span>'+label+'</span><div>'+value+'</div></nwcc-td3>';
+  const row = content => '<div role="row"><span role="cell">SYNTHETIC_PRIVATE_AUX</span><div>'+content+'</div></div>';
+  const group = row(head("SYNTHETIC_PRIVATE_GROUP")+head("SYNTHETIC_PRIVATE_BALANCE"));
+  for (const [tab, draft] of [["Osignerade",true],["Kommande",false]]) {
+    const header = row((draft?["","Betalningsdag","Mottagare","Belopp",""]:["Betalningsdag","Mottagare","Belopp",""]).map(head).join(""));
+    const payment = row((draft?head('<input type="checkbox">'):"")+cell("Betalningsdag","2033-01-15")+cell("Mottagare","Invented Merchant")+cell("Belopp","234,56 SEK")+cell("Hantera","<button>Hantera</button>"));
+    const html='<main><button role="tab" aria-selected="true">'+tab+' <span>1</span></button><nwcc-table3 role="table">'+header+group+payment+'</nwcc-table3></main>';
+    const url=origins.nordea+"/payments/outgoing";
+    const result=inspect(html,url);
+    assert.equal(result.ok,true);
+    assert.equal(result.observation.records.length,1);
+    assert.equal(result.observation.records[0].payment_state,draft?"draft":"scheduled");
+    assert.equal(result.observation.records[0].amount_minor,"23456");
+    assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE/);
+    assert.equal(inspect(html.replace(group,group+group),url).error,"MULTIPLE_ACCOUNT_LISTS");
+  }
+});
+test("Kivra unique amount and due date survive different summary wrappers",()=>{
+  const html=observedKivraDetail()
+    .replace('<p>Förfallodag 17 april 2033</p>','<div><p>Förfallodag 17 april 2033</p></div>')
+    .replace('<h2>125,50 kr</h2>','<h2>125,50 kr</h2><span></span>');
+  const result=inspect(html);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].amount_minor,"12550");
+  assert.equal(result.observation.records[0].displayed_date,"2033-04-17");
+  assert.equal(inspect(html.replace('<h2>125,50 kr</h2>','<h2>125,50 kr</h2><h2>99,00 kr</h2>')).ok,false);
+  assert.equal(inspect(html.replace('<p>Förfallodag 17 april 2033</p>','<p>Förfallodag 17 april 2033</p><p>Förfallodag 18 april 2033</p>')).ok,false);
+});

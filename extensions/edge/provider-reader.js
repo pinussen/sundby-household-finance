@@ -264,7 +264,16 @@
     const candidates = [], matchedTables = [];
     let rejected = 0, scannedRows = 0;
     function cellsFor(row, table) {
-      return descendants(row, CELLS).filter(cell => closest(cell, ROWS) === row && closest(cell, TABLES) === table);
+      const cells = descendants(row, CELLS).filter(cell => closest(cell, ROWS) === row && closest(cell, TABLES) === table);
+      // The live NWCC table exposes an additional ARIA cell outside its
+      // NWCC-TD3 columns. It is not a payment column (including on the group
+      // row). Only use the observed native component columns in this view.
+      if (outgoing && table.tagName === "NWCC-TABLE3") {
+        const components = cells.filter(cell => cell.tagName === "NWCC-TD3");
+        mark("nordea.columns", cells.length, components.length);
+        return components;
+      }
+      return cells;
     }
     function hasSpans(cells) {
       return cells.some(cell => ["colspan", "rowspan", "aria-colspan", "aria-rowspan"]
@@ -347,7 +356,7 @@
         // (first cell is itself a columnheader). The group has no colspan.
         // Do not read account-group content, and never merge multiple groups.
         if (table.tagName === "NWCC-TABLE3" && tab && mapping && header
-            && mapping.length === 5 && cells.length === 2
+            && [4,5].includes(mapping.length) && cells.length === 2
             && cells.every(cell => cell.tagName === "NWCC-TD3" && cell.getAttribute("role") === "columnheader")) {
           if (groupSeen || dataSeen) return fail("MULTIPLE_ACCOUNT_LISTS");
           groupSeen = true;
@@ -424,20 +433,30 @@
       // between the invoice title and the details heading.
       const afterTitle = tree.get(title).index;
       const beforeDetails = tree.get(detail).index;
-      const between = node => eligible(node) && (!panel || contains(panel,node)) && tree.get(node).index > afterTitle && tree.get(node).index < beforeDetails;
-      const summaries = [];
-      for (const p of descendants(scope,"p").filter(between)) {
-        const siblings = kids(parentOf(p));
-        if (siblings.length !== 2 || siblings[1] !== p || siblings[0].tagName !== "DIV") continue;
+      // Within the uniquely identified invoice panel, use exactly one
+      // amount heading and one explicit due-date paragraph before details.
+      // The live layout need not put them under the same immediate parent;
+      // responsive wrappers and hidden siblings vary. Never look in the PDF.
+      const summaryScope = panel || scope;
+      const between = node => eligible(node) && contains(summaryScope,node)
+        && (panel || tree.get(node).index > afterTitle) && tree.get(node).index < beforeDetails;
+      const dates = [], amounts = [];
+      for (const p of descendants(summaryScope,"p").filter(between)) {
         const value = text(p,100);
-        const match = value && value.match(/^förfallodag\s*:?\s+(.+)$/iu);
+        const match = value && value.match(/^förfallodag\s*:?\s*(?=\d)(.+)$/iu);
         if (!match) continue;
-        const amountHeadings = descendants(siblings[0],"h2").filter(n => between(n) && kids(parentOf(n)).length === 1);
-        if (amountHeadings.length !== 1) return (mark("kivra.fail.amount_heading_count"), invalid);
-        const amount = text(amountHeadings[0],100);
-        mark("kivra.amount_date", !!parseDate(match[1]), !!amount, !!parseAmount(amount,["SEK"],false));
-        if (!parseDate(match[1]) || !amount || !/\s(?:kr|SEK)$/iu.test(amount) || !parseAmount(amount,["SEK"],false)) return (mark("kivra.fail.amount_date_parse"), invalid);
-        summaries.push({date:match[1],amount});
+        dates.push(match[1]);
+      }
+      for (const heading of descendants(summaryScope,"h2").filter(between)) {
+        const amount = text(heading,100);
+        if (amount && /(?:kr|SEK)$/iu.test(amount) && parseAmount(amount,["SEK"],false)) amounts.push(amount);
+      }
+      mark("kivra.summary_candidates", dates.length, amounts.length);
+      const summaries = [];
+      if (dates.length === 1 && amounts.length === 1) {
+        mark("kivra.amount_date", !!parseDate(dates[0]), true, true);
+        if (!parseDate(dates[0])) return (mark("kivra.fail.amount_date_parse"), invalid);
+        summaries.push({date:dates[0],amount:amounts[0]});
       }
       mark("kivra.summary_count", summaries.length);
       if (summaries.length !== 1) return (mark("kivra.fail.summary_count"), invalid);
