@@ -728,3 +728,18 @@ def test_input_is_not_mutated_and_strings_remain_plain_data():
 def test_invalid_forecast_options_fail_neutrally(options):
     with pytest.raises(ForecastError, match="^INVALID_FORECAST_OPTIONS$"):
         overview([balance()], **options)
+
+
+def test_invoice_overview_keeps_observed_due_and_bank_payment_dates_distinct():
+    bill = invoice()
+    bill.update(invoice_due_date=None, bank_payment_date="2030-11-25")
+    result = overview([balance(), bill, payment(bank_payment_date="2030-11-26")])
+    shown = result["invoices"][0]
+    assert shown["invoice_due_date"] is None
+    assert shown["bank_payment_dates"] == ["2030-11-25", "2030-11-26"]
+    bill.update(invoice_due_date="2030-11-28", bank_payment_date=None)
+    shown = overview([balance(), bill, payment(bank_payment_date="2030-11-26")])["invoices"][0]
+    assert shown["invoice_due_date"] == "2030-11-28"
+    assert shown["bank_payment_dates"] == ["2030-11-26"]
+    shown = overview([balance(), bill, payment(bank_payment_date="2030-11-26", payment_state="cancelled")])["invoices"][0]
+    assert shown["bank_payment_dates"] == []

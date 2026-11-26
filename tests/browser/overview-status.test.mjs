@@ -24,7 +24,10 @@ test('bank status is literal evidence while the derived invoice remains a review
     invoices: [{ counterparty: 'Påhittad Skogsljus AB', amount_minor: '12345', currency: 'SEK',
       source: 'seb', reference: '00007821', invoice_due_date: '2031-04-17',
       status: 'needs_review', label: 'Behöver kontrolleras', action_required: true,
-      payment_state_observed: 'booked', status_original: status, evidence_kind: 'bank_ui' }],
+      payment_state_observed: 'booked', status_original: status, evidence_kind: 'bank_ui',
+      bank_payment_dates: ['2031-04-16'] },
+      { counterparty: 'Påhittad Nordea', amount_minor: '10000', currency:'SEK', source:'nordea',
+        invoice_due_date:null, bank_payment_dates:['2031-04-18'], status:'scheduled', action_required:false }],
   };
   window.fetch = async path => {
     calls.push(path);
@@ -46,6 +49,11 @@ test('bank status is literal evidence while the derived invoice remains a review
   assert.equal(body.querySelector('img'), null);
   assert.equal(window.injected, undefined);
   assert.equal(row.cells[1].textContent, '123,45 kr');
+  assert.match(row.cells[2].textContent, /2031-04-17Förfallodag/);
+  assert.match(row.cells[2].textContent, /Betalningsdag: 2031-04-16/);
+  const second=body.querySelectorAll('tr')[1];
+  assert.match(second.cells[2].textContent,/Betalningsdag: 2031-04-18/);
+  assert.match(second.cells[2].textContent,/Förfallodag okänd/);
   assert.equal(document.getElementById('action-value').textContent, '1');
   const filter = document.getElementById('invoice-filter');
   filter.value = 'booked'; filter.dispatchEvent(new window.Event('change'));
