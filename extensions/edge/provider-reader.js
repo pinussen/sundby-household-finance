@@ -279,14 +279,14 @@
       return cells.some(cell => ["colspan", "rowspan", "aria-colspan", "aria-rowspan"]
         .some(attr => ![null, "1"].includes(cell.getAttribute(attr))));
     }
-    function payeeCellText(cell) {
-      const full = text(cell, 200);
+    function payeeCellText(cell, read = text) {
+      const full = read(cell, 200);
       // Some Nordea rows show the recipient plus a separate bankgiro line.
       // Only remove a distinct trailing numeric bankgiro/postgiro-shaped
       // sibling; never reinterpret it as OCR or include it in the output.
       const parts = childrenOf(cell).filter(node => node.nodeType === 1 && visible(node) && !node.matches('button,[role="button"]'));
       if (parts.length === 2) {
-        const first = text(parts[0], 200), second = text(parts[1], 60);
+        const first = read(parts[0], 200), second = read(parts[1], 60);
         if (first && second && /^[0-9]{3,4}-[0-9]{1,4}$/u.test(second) && full === first + " " + second) return first;
       }
       // NWCC recipient content may have an extra wrapper around the two
@@ -294,7 +294,7 @@
       if (cell.tagName === "DIV" && full) {
         const leaves = descendants(cell, "div,span,p").filter(node => visible(node) && !childrenOf(node).some(child => child.nodeType === 1));
         const last = leaves[leaves.length - 1];
-        const suffix = last && text(last, 60);
+        const suffix = last && read(last, 60);
         if (suffix && /^[0-9]{3,7}-[0-9]{1,4}$/u.test(suffix) && full.endsWith(" " + suffix))
           return full.slice(0, -suffix.length - 1);
       }
@@ -304,12 +304,60 @@
     // screen-reader representation inside the NWCC value DIV. Never search
     // for an arbitrary number substring: require complete, unambiguous
     // date/amount representations within the already mapped column.
+    // A value cell can expose a visually rendered representation with
+    // aria-hidden=true, alongside a clipped screen-reader-only description.
+    // This is intentionally limited to the already identified NWCC value
+    // DIV, never the surrounding account group, labels or arbitrary page.
+    function nordeaVisualText(root, maximum) {
+      if (!visible(root)) return null;
+      const pieces = [];
+      let length = 0, visited = 0, clipped = 0, aria = 0, invalid = false;
+      function visit(node) {
+        if (invalid) return;
+        if (++visited > 250 || ++readNodes > 40000) {
+          invalid = true;
+          if (readNodes > 40000) textLimitReached = true;
+          return;
+        }
+        if (node.nodeType === 3) {
+          const value = normalize(node.nodeValue || "");
+          if (value) {
+            length += value.length + (pieces.length ? 1 : 0);
+            if (length > maximum) { invalid = true; return; }
+            pieces.push(value);
+          }
+          return;
+        }
+        if (node.nodeType !== 1 || IGNORED.has(node.tagName)
+            || node.hidden || node.hasAttribute("inert")
+            || node.matches('button,[role="button"],a,[contenteditable],[role="document"]')) return;
+        const style = window.getComputedStyle(node);
+        if (style.display === "none" || ["hidden","collapse"].includes(style.visibility)
+            || style.contentVisibility === "hidden" || style.opacity === "0") return;
+        const clip = (style.clip || "").replace(/\s+/gu,"");
+        const clipPath = (style.clipPath || "").replace(/\s+/gu,"");
+        const dimension = value => /^\d+(?:\.\d+)?px$/u.test(value || "") && parseFloat(value) <= 1;
+        const screenReaderOnly = /^rect\((?:0(?:px)?[,]?){4}\)$/u.test(clip)
+          || /^inset\((?:50|100)%\)$/u.test(clipPath)
+          || (["absolute","fixed"].includes(style.position)
+              && dimension(style.width) && dimension(style.height)
+              && ["hidden","clip"].includes(style.overflow));
+        if (screenReaderOnly) { clipped++; return; }
+        if (node.getAttribute("aria-hidden")?.toLowerCase() === "true") aria++;
+        for (const child of childrenOf(node)) visit(child);
+      }
+      visit(root);
+      mark("nordea.visual",visited,clipped,aria,invalid);
+      const value = pieces.join(" ");
+      return !invalid && value && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(value) ? value : null;
+    }
     function nordeaValue(cell, field, maximum) {
       const raw = text(cell, maximum);
       const rendered = typeof cell.innerText === "string" && cell.innerText.length <= maximum
         && !descendants(cell,"input,textarea,select,[contenteditable]").length
         ? normalize(cell.innerText) : null;
-      const variants = [...new Set([raw,rendered].filter(Boolean))];
+      const visual = nordeaVisualText(cell,maximum);
+      const variants = [...new Set([raw,rendered,visual].filter(Boolean))];
       const accepted = new Map();
       const labels = field.field === "date"
         ? /^(?:betalningsdag|betalningsdatum|betaldatum|datum)\s*:?\s+/iu
@@ -374,6 +422,20 @@
       // accessibility labels; the rendered value is still confined to this
       // already mapped financial cell.
       const result = combine([...accepted.values()]);
+      // If none of the whole representations is usable, describe the
+      // bounded value subtree structurally. Only fixed tag codes, lengths,
+      // counts and classification flags are retained, never actual values.
+      if (!result) {
+        const tagCodes = ["DIV","SPAN","P","TIME","STRONG","B","SMALL","NWCC-TD3"];
+        for (const node of descendants(cell,"*").slice(0,24)) {
+          const value = text(node,maximum);
+          const shape = value ? clean(value) : "";
+          mark("nordea.value_node",field.field === "date" ? 1 : 2,
+            tagCodes.indexOf(node.tagName)+1,childrenOf(node).filter(n=>n.nodeType===1).length,
+            !!closest(node,'[aria-hidden="true"]'),visible(node),value?.length||0,
+            !!decode(shape),/\d/u.test(shape),/[a-zåäö]/iu.test(shape));
+        }
+      }
       return result?.value || null;
     }
     function readFields(mapping, cells, tab = null) {
