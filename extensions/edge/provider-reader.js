@@ -300,6 +300,82 @@
       }
       return full;
     }
+    // The visual value may be split across inline nodes, or repeated in a
+    // screen-reader representation inside the NWCC value DIV. Never search
+    // for an arbitrary number substring: require complete, unambiguous
+    // date/amount representations within the already mapped column.
+    function nordeaValue(cell, field, maximum) {
+      const raw = text(cell, maximum);
+      const rendered = typeof cell.innerText === "string" && cell.innerText.length <= maximum
+        && !descendants(cell,"input,textarea,select,[contenteditable]").length
+        ? normalize(cell.innerText) : null;
+      const variants = [...new Set([raw,rendered].filter(Boolean))];
+      const accepted = new Map();
+      const labels = field.field === "date"
+        ? /^(?:betalningsdag|betalningsdatum|betaldatum|datum)\s*:?\s+/iu
+        : /^(?:belopp(?:\s*\(SEK\))?)\s*:?\s+/iu;
+      function clean(value) {
+        let v = normalize(value.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu,""));
+        v = v.replace(labels,"");
+        if (field.field === "date") v = v.replace(/(?<=\d)\s*([\-/.])\s*(?=\d)/gu,"$1");
+        else v = v.replace(/(?<=\d)\s*,\s*(?=\d)/gu,",");
+        return v;
+      }
+      const decode = v => {
+        if (field.field === "date") {
+          const iso = parseDate(v);
+          return iso ? {key:iso,value:iso} : null;
+        }
+        const amount = parseAmount(v,[field.currency],true);
+        return amount ? {key:amount.amount_minor,value:v,currency:amount.currency} : null;
+      };
+      function combine(items) {
+        if (!items.length || items.some(x => x.key !== items[0].key)) return null;
+        const currencies = new Set(items.map(x=>x.currency).filter(Boolean));
+        if (currencies.size > 1) return null;
+        return items.find(x=>x.currency) || items[0];
+      }
+      function decodeVariant(value) {
+        const v = clean(value);
+        const full = decode(v);
+        if (full) return full;
+        // Only a completely consumed sequence of equivalent values is
+        // accepted, e.g. desktop and accessibility dates. No partial match.
+        const words = v.split(" ");
+        if (words.length > 20) return null;
+        const possibilities = [];
+        function walk(index, items) {
+          if (possibilities.length > 32 || items.length > 4) return;
+          if (index === words.length) {
+            if (items.length > 1) possibilities.push(items);
+            return;
+          }
+          for (let end=index+1; end<=Math.min(index+8,words.length); end++) {
+            const item = decode(clean(words.slice(index,end).join(" ")));
+            if (item) walk(end,[...items,item]);
+          }
+        }
+        walk(0,[]);
+        if (!possibilities.length || possibilities.length > 32 || possibilities.some(items=>!combine(items))) return null;
+        return combine(possibilities.map(combine));
+      }
+      for (const variant of variants) {
+        const decoded = decodeVariant(variant);
+        if (decoded) accepted.set(variant,decoded);
+      }
+      // Even when no text parses, emit only counts and structural flags.
+      // No raw date, amount, arbitrary text or DOM attributes leave the page.
+      mark("nordea.value",field.field === "date" ? 1 : 2,
+        variants.length,accepted.size,raw?.length || 0,rendered?.length || 0,
+        !!raw && labels.test(raw),!!raw && /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/u.test(raw),
+        !!raw && /\d\s+[-,/.]\s*\d|\d[-,/.]\s+\d/u.test(raw));
+      // Do not use the rendered variant to override conflicting explicit
+      // complete values. A non-parsing raw representation may contain
+      // accessibility labels; the rendered value is still confined to this
+      // already mapped financial cell.
+      const result = combine([...accepted.values()]);
+      return result?.value || null;
+    }
     function readFields(mapping, cells, tab = null) {
       const fields = new Map();
       for (const [index, field] of mapping.entries()) {
@@ -316,7 +392,11 @@
           if (content.length !== 1 || children.some(node => !["DIV", "SPAN"].includes(node.tagName))) return null;
           cell = content[0];
         }
-        fields.set(field.field, { ...field, value: tab && field.field === "counterparty" ? payeeCellText(cell) : text(cell, maximum) });
+        const nwcc = tab && cells[index].tagName === "NWCC-TD3";
+        const value = nwcc && ["date","amount"].includes(field.field)
+          ? nordeaValue(cell,field,maximum)
+          : tab && field.field === "counterparty" ? payeeCellText(cell) : text(cell,maximum);
+        fields.set(field.field, { ...field, value });
       }
       return fields;
     }

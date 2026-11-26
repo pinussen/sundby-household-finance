@@ -344,3 +344,27 @@ test("Kivra unique amount and due date survive different summary wrappers",()=>{
   assert.equal(inspect(html.replace('<h2>125,50 kr</h2>','<h2>125,50 kr</h2><h2>99,00 kr</h2>')).ok,false);
   assert.equal(inspect(html.replace('<p>Förfallodag 17 april 2033</p>','<p>Förfallodag 17 april 2033</p><p>Förfallodag 18 april 2033</p>')).ok,false);
 });
+
+test("NWCC amount and date support split punctuation and equivalent repeated representations",()=>{
+  const head=v=>'<nwcc-td3 role="columnheader"><div>'+v+'</div></nwcc-td3>';
+  const cell=(label,v)=>'<nwcc-td3 role="cell"><span>'+label+'</span><div>'+v+'</div></nwcc-td3>';
+  const row=v=>'<div role="row"><span role="cell"></span><div>'+v+'</div></div>';
+  const html='<main><button role="tab" aria-selected="true">Kommande 1</button><nwcc-table3 role="table">'
+    +row(["Betalningsdag","Mottagare","Belopp",""].map(head).join(""))
+    +row(head("Invented group")+head("Invented balance"))
+    +row(cell("Betalningsdag","<span>2033</span><span>-</span><span>01</span><span>-</span><span>15</span>")
+        +cell("Mottagare","Invented Merchant")+cell("Belopp","<span>234</span><span>,</span><span>56</span><span>SEK</span>")+cell("Hantera",""))+'</nwcc-table3></main>';
+  const url=origins.nordea+"/payments/outgoing";
+  const result=inspect(html,url);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].displayed_date,"2033-01-15");
+  assert.equal(result.observation.records[0].amount_minor,"23456");
+  const repeated=html.replace("<span>2033</span><span>-</span><span>01</span><span>-</span><span>15</span>","2033-01-15 15 januari 2033")
+    .replace("<span>234</span><span>,</span><span>56</span><span>SEK</span>","234,56 SEK 234,56 SEK");
+  assert.equal(inspect(repeated,url).ok,true);
+  assert.equal(inspect(repeated.replace("15 januari 2033","16 januari 2033"),url).ok,false);
+  assert.equal(inspect(repeated.replace("234,56 SEK 234,56 SEK","234,56 SEK 345,67 SEK"),url).ok,false);
+  const accessible=html.replace("<span>2033</span><span>-</span><span>01</span><span>-</span><span>15</span>","Betalningsdag: 2033-01-15")
+    .replace("<span>234</span><span>,</span><span>56</span><span>SEK</span>","Belopp: 234,56 SEK");
+  assert.equal(inspect(accessible,url).ok,true);
+});
