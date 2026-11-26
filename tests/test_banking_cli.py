@@ -1,12 +1,12 @@
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import subprocess
 
 import httpx
 import pytest
 
-from household_finance.banking_cli import Callback, REDIRECT, normalize_session, fetch_batches, jwt
+from household_finance.banking_cli import Callback, REDIRECT, normalize_session, fetch_batches, jwt, balance_binding, balance_batches, sync_window, run_sync
 from household_finance.enable_banking import EnableBankingClient, save_session, load_session
 
 
@@ -88,3 +88,70 @@ def test_jwt_has_short_lifetime_and_valid_signature(tmp_path):
     subprocess.run(["openssl","pkey","-in",str(key),"-pubout","-out",str(pub)],check=True,capture_output=True)
     subprocess.run(["openssl","dgst","-sha256","-verify",str(pub),"-signature",str(signature)],
                    input=(head+"."+body).encode(),check=True,capture_output=True)
+
+
+def test_balance_binding_and_checkpoint_survive_renewal():
+    first_raw = session([account(A,"synthetic-hash",account_id={"iban":"SE000000001234"})])
+    first_raw["accounts"][0]["cash_account_type"] = "CACC"
+    first_raw["access"]["balances"] = True
+    first = normalize_session(first_raw)
+    alias = first["accounts"][0]["alias"]
+    assert first["accounts"][0]["tail"] == "1234"
+    assert "SE000000001234" not in json.dumps(first)
+    first["balance_bindings"] = balance_binding(first, alias, A)
+    first["last_sync_on"] = "2030-01-05"
+    second_raw = session([account(B,"synthetic-hash")])
+    second_raw["accounts"][0]["cash_account_type"] = "CACC"
+    second_raw["access"]["balances"] = True
+    second = normalize_session(second_raw, first)
+    assert second["balance_bindings"] == {alias:A}
+    assert second["last_sync_on"] == "2030-01-05"
+    assert sync_window(second,date(2030,1,20),90,7) == (date(2029,12,29),date(2030,1,20))
+    with pytest.raises(ValueError,match="BANKING_BALANCE_BINDING_CONFLICT"):
+        balance_binding(second,alias,B)
+    with pytest.raises(ValueError,match="BANKING_BALANCE_CONSENT_REQUIRED"):
+        balance_batches(None,{**second,"balance_access":False})
+    with pytest.raises(ValueError,match="BANKING_BOUND_ACCOUNT_MISSING"):
+        balance_batches(None,{**second,"accounts":[]})
+
+
+def test_scheduled_sync_imports_spending_and_explicitly_bound_balances(storage):
+    from household_finance.models import Account
+    from household_finance.import_service import load_account_data
+    from household_finance.spending import monthly_details
+    from zoneinfo import ZoneInfo
+    database, settings = storage
+    with database.session() as db:
+        plan = Account(alias="invented-payment-plan")
+        db.add(plan)
+        db.flush()
+        plan_id = plan.id
+    raw = session([account(A,"synthetic-bank"),account(B,"synthetic-card")])
+    raw["accounts"][0]["cash_account_type"] = "CACC"
+    raw["access"]["balances"] = True
+    connected = normalize_session(raw)
+    connected["balance_bindings"] = balance_binding(connected, connected["accounts"][0]["alias"], plan_id)
+    today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    class Client:
+        def transactions(self, account, *, date_from, date_to):
+            assert date_from <= today <= date_to
+            return [{"status":"BOOK","credit_debit_indicator":"DBIT",
+                     "booking_date":today.isoformat(),"entry_reference":"invented-entry",
+                     "transaction_amount":{"amount":"10.00","currency":"SEK"}}]
+        def balances(self, account):
+            assert account["kind"] == "bank"
+            return [{"balance_type":"ITBD","balance_amount":{"amount":"5000.00","currency":"SEK"},
+                     "reference_date":today.isoformat()}]
+    directory = settings.data_dir / "enable-banking"
+    save_session(directory, connected)
+    result = run_sync(Client(),database,directory,connected)
+    assert result["inserted"] == 2 and result["balance_accounts"] == 1
+    records = load_account_data(database,plan_id)["records"]
+    assert len(records) == 1 and records[0]["balance_type"] == "booked"
+    assert records[0]["amount_minor"] == 500000
+    stored = load_session(directory)
+    assert stored["last_sync_on"] == today.isoformat()
+    second = run_sync(Client(),database,directory,stored)
+    assert second["inserted"] == 0 and second["unchanged"] == 2
+    assert len(load_account_data(database,plan_id)["records"]) == 1
+    assert len(monthly_details(database,today.year,today.month)["rows"]) == 2

@@ -1,0 +1,22 @@
+[Unit]
+Description=Private household finance SEB read-only sync
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=household-finance
+Group=household-finance
+WorkingDirectory=/opt/household-finance/app
+EnvironmentFile=/etc/household-finance/app.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/household-finance/venv/bin/household-finance-banking sync
+TimeoutStartSec=20min
+UMask=0077
+StateDirectory=household-finance
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/household-finance

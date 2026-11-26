@@ -12,3 +12,42 @@ Förbered schema med migreringsbehörighet före webbtjänstens start. Den vanli
 En backup av app-VM:n omfattar inte automatiskt en separat PostgreSQL-server. Dokumentera riktiga backupmål, certifikat, nycklar och provad återläsning i den privata driftmiljön, inte i en anpassad mall i repot.
 
 Mallarnas syntax och avsikt bygger på [systemds körmiljöinställningar](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html), [Caddys reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) och [Caddys TLS-inställningar](https://caddyserver.com/docs/caddyfile/directives/tls). Den verkliga installationens tjänststart, TLS och åtkomst verifieras av driftansvarig.
+
+
+## Automatisk SEB-synk via Enable Banking
+
+De nya mallarna är **inte aktiverade automatiskt**. De använder samma privata
+datakatalog, DB-konfiguration och tjänsteanvändare som panelen. Anpassa
+EnvironmentFile och sökvägar efter installationen. Lägg
+ENABLE_BANKING_APPLICATION_ID och ENABLE_BANKING_KEY_FILE i den privata
+tjänstekonfigurationen. Nyckeln behöver läsrättighet för tjänsteanvändaren,
+inte skrivrättighet.
+
+Kör connect lokalt som tjänsteanvändaren med samma miljö som webbappen;
+den begär nu både saldo- och transaktionsåtkomst (alternativt
+connect --transactions-only). BankID/medgivande kräver användaren.
+accounts listar privata pseudonyma kontoalias och eventuell maskerad
+fyrasiffrig ändelse, enbart i en interaktiv terminal. Bind endast ett
+verifierat bankkonto till rätt lokal räkningsplan med
+bind-balance --account ALIAS --plan PLANALIAS --confirm. Kortkonton får inte
+vara prognosens startsaldo. Utan uttrycklig bindning importeras enbart
+Spending-transaktioner; inga saldon placeras på en plan.
+
+Prova sync manuellt med tjänstens miljö innan timern aktiveras.
+Den första körningen hämtar 90 dagars bokförda transaktioner; senare
+körningar fortsätter från föregående lyckade datum minus sju dagar.
+Anpassa vid behov --initial-days och --overlap-days. Stabil transaktions-ID
+gör överlappningen idempotent. Saldo hämtas endast för bundna konton och
+typerna CLBD/ITBD respektive CLAV/ITAV hålls åtskilda. Äldre odaterade
+saldon och motstridiga värden används inte. Saldo importeras via den vanliga
+kontrollerade importmodellen; transaktioner går till Spending (inte
+automatiskt matchning mot betalda fakturor).
+
+När manuell synk fungerar, installera service- och timermallarna under
+/etc/systemd/system utan .example och aktivera timern. Standard två
+körningar per dygn, lokal systemtid. Status visar medgivandets slutdatum
+och senaste helt lyckade synk; fel stoppar körningen med neutral felkod
+och checkpoint flyttas inte. Förnyelse av medgivande är manuell.
+Kontrollera leverantörens tillåtna intervall för bakgrundsåtkomst innan
+ändring av schemat. Inga kontonummer, saldo, transaktionsuppgifter eller
+API-nycklar skrivs ut av den schemalagda synken.

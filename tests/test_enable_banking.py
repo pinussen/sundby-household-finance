@@ -4,7 +4,7 @@ import stat
 import httpx
 import pytest
 
-from household_finance.enable_banking import EnableBankingClient, adapt_transactions, load_session, save_session
+from household_finance.enable_banking import EnableBankingClient, adapt_balances, adapt_transactions, load_session, save_session
 
 
 def test_session_storage_is_private_and_roundtrips(tmp_path):
@@ -53,3 +53,33 @@ def test_actual_book_status_direction_and_generic_payment():
     assert [(r["amount"],r["type"]) for r in rows] == [("-12.34","unknown"),("12.34","unknown")]
     with pytest.raises(ValueError, match="CONFLICTING_ENTRY_REFERENCE"):
         adapt_transactions([base, dict(base, credit_debit_indicator="CRDT")], alias="synthetic")
+
+
+def test_balance_endpoint_and_strict_types():
+    from datetime import datetime, timezone
+    observed = datetime(2030, 1, 5, 12, tzinfo=timezone.utc)
+    items = [
+        {"balance_type":"ITBD","balance_amount":{"amount":"-123.45","currency":"SEK"},"reference_date":"2030-01-05"},
+        {"balance_type":"ITAV","balance_amount":{"amount":"90.00","currency":"SEK"},"reference_date":"2030-01-05"},
+        {"balance_type":"CLBD","balance_amount":{"amount":"999.99","currency":"SEK"},"reference_date":"2030-01-04"},
+        {"balance_type":"INFO","balance_amount":{"amount":"9999","currency":"SEK"}},
+        {"balance_type":"ITBD","balance_amount":{"amount":"2.345","currency":"SEK"}},
+        {"balance_type":"ITBD","balance_amount":{"amount":"20","currency":"EUR"}},
+        {"balance_type":"ITBD","balance_amount":{"amount":"3","currency":"SEK"},"reference_date":"2030-01-06"},
+    ]
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/accounts/synthetic/balances"
+        return httpx.Response(200, json={"balances":items})
+    client = EnableBankingClient("dummy", transport=httpx.MockTransport(handler), base_url="https://unit.test/")
+    try:
+        rows = adapt_balances(client.balances({"uid":"synthetic"}), alias="fake", observed_at=observed)
+        assert [(row["balance_type"],row["amount_minor"]) for row in rows] == [("booked",-12345),("available",9000)]
+        assert rows[0]["effective_at"] is None
+        assert rows[0]["reservations_included"] is None
+    finally:
+        client.close()
+    with pytest.raises(ValueError, match="BANKING_BALANCE_CONFLICT"):
+        adapt_balances([items[0],{**items[0],"balance_amount":{"amount":"1.00","currency":"SEK"}}],
+                       alias="fake", observed_at=observed)
+    assert adapt_balances(items[2:3],alias="fake",observed_at=observed) == []

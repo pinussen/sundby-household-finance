@@ -18,9 +18,10 @@ import subprocess
 import sys
 import time
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
-from .enable_banking import EnableBankingClient, adapt_transactions, load_session, save_session, _private_dir
+from .enable_banking import EnableBankingClient, adapt_balances, adapt_transactions, load_session, save_session, _private_dir
 
 REDIRECT = "https://localhost:8765/callback"
 BANK = {"name": "SEB", "country": "SE"}
@@ -141,11 +142,24 @@ def normalize_session(raw: dict, previous: dict | None = None) -> dict:
             raise ValueError("BANKING_ACCOUNT_AMBIGUOUS")
         active_aliases.add(binding["alias"])
         active_uids.add(uid)
-        accounts.append({"uid": uid, "alias": binding["alias"], "kind": kind, "currency": currency})
+        account = {"uid": uid, "alias": binding["alias"], "kind": kind, "currency": currency}
+        identifier = item.get("account_id")
+        if isinstance(identifier, dict):
+            other = identifier.get("other")
+            raw_id = identifier.get("iban") or (other.get("identification") if isinstance(other, dict) else None)
+            if isinstance(raw_id, str):
+                tail = re.search(r"(\d{4})$", re.sub(r"[\s-]", "", raw_id))
+                if tail:
+                    account["tail"] = tail[1]
+        accounts.append(account)
     if not accounts:
         raise ValueError("BANKING_NO_SUPPORTED_ACCOUNTS")
+    old = previous or {}
     return {"session_id": session_id, "valid_until": expiration.isoformat(),
-            "accounts": accounts, "bindings": bindings}
+            "accounts": accounts, "bindings": bindings,
+            "balance_access": raw["access"].get("balances") is True,
+            "balance_bindings": old.get("balance_bindings", {}),
+            "last_sync_on": old.get("last_sync_on")}
 
 
 def fetch_batches(client, session, start=None, end=None):
@@ -166,13 +180,112 @@ def fetch_batches(client, session, start=None, end=None):
     return result
 
 
+def sync_window(session, today, initial_days=90, overlap_days=7):
+    last = session.get("last_sync_on")
+    if last is None:
+        return today - timedelta(days=initial_days), today
+    try:
+        previous = date.fromisoformat(last)
+    except (TypeError, ValueError):
+        raise ValueError("BANKING_CHECKPOINT_INVALID") from None
+    if previous > today:
+        raise ValueError("BANKING_CHECKPOINT_INVALID")
+    return previous - timedelta(days=overlap_days), today
+
+
+def balance_binding(session, alias, plan_id):
+    """Explicit stable account-to-plan mapping; refuse automatic remapping."""
+    _uuid(plan_id)
+    account = next((a for a in session["accounts"] if a["alias"] == alias), None)
+    if account is None or account["kind"] != "bank":
+        raise ValueError("BANKING_BALANCE_ACCOUNT_INVALID")
+    mappings = dict(session.get("balance_bindings", {}))
+    if (alias in mappings and mappings[alias] != plan_id
+            or any(other != alias and target == plan_id for other, target in mappings.items())):
+        raise ValueError("BANKING_BALANCE_BINDING_CONFLICT")
+    return {**mappings, alias: plan_id}
+
+
+def balance_batches(client, session):
+    mappings = session.get("balance_bindings", {})
+    if not isinstance(mappings, dict) or len(set(mappings.values())) != len(mappings):
+        raise ValueError("BANKING_BALANCE_BINDING_CONFLICT")
+    if not mappings:
+        return []
+    if session.get("balance_access") is not True:
+        raise ValueError("BANKING_BALANCE_CONSENT_REQUIRED")
+    accounts = {a["alias"]: a for a in session["accounts"] if a["kind"] == "bank"}
+    if not set(mappings).issubset(accounts):
+        raise ValueError("BANKING_BOUND_ACCOUNT_MISSING")
+    result = []
+    for alias, plan in sorted(mappings.items()):
+        _uuid(plan)
+        account = accounts[alias]
+        raw = client.balances(account)
+        observed = datetime.now(timezone.utc)
+        rows = adapt_balances(raw, alias=alias, currency=account["currency"], observed_at=observed)
+        if not rows:
+            raise ValueError("BANKING_NO_SUPPORTED_BALANCES")
+        timestamp = observed.isoformat()
+        result.append((plan, {
+            "schema_version":"1", "batch_id":"enable-banking-"+str(uuid4()),
+            "source":"enable-banking-seb", "source_user_alias":"local-enable-banking",
+            "captured_at":timestamp, "parser_version":"enable-banking-balance-v1",
+            "data_classification":"private", "collections":[{
+                "view_type":"balances", "observed_at":timestamp,
+                "scope":{"source_account_alias":alias},
+                "coverage":{"state":"partial", "rows_observed":len(rows),
+                            "displayed_total":None, "pagination_state":"unknown",
+                            "reason":"Supported explicitly typed balances returned by account-information API."},
+                "records":rows}]}))
+    return result
+
+
+def run_sync(client, database, directory, session, *, initial_days=90, overlap_days=7):
+    from .import_service import preview_import, commit_import
+    from .spending import import_booked
+    from .models import Account
+    today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    start, end = sync_window(session, today, initial_days, overlap_days)
+    transactions = fetch_batches(client, session, start, end)
+    balances = balance_batches(client, session)
+    # Validate all destination plans before writing any balances.
+    with database.session() as db:
+        if any(db.get(Account, plan) is None for plan, _ in balances):
+            raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+    reports = Counter()
+    for payload, report in transactions:
+        reports.update(import_booked(database, payload))
+        reports["accepted"] += report["accepted"]
+        reports["skipped_or_duplicate"] += report["skipped_or_duplicate"]
+    for plan, payload in balances:
+        preview = preview_import(database, payload, plan, "local-enable-banking", confirm_account_mapping=True)
+        receipt = commit_import(database, preview["preview_id"], "local-enable-banking")
+        if receipt["counts"].get("conflicts", 0):
+            raise ValueError("BANKING_BALANCE_IMPORT_CONFLICT")
+    # Atomic owner-only checkpoint; on any error the previous successful
+    # checkpoint remains, so retries replay the overlap using stable IDs.
+    save_session(directory, {**session, "last_sync_on":today.isoformat()})
+    return {"result":"BANKING_SYNC_DONE","accounts":len(transactions),"balance_accounts":len(balances),
+            "from":start.isoformat(),"to":end.isoformat(),**dict(reports)}
+
+
 def _parser():
     p = argparse.ArgumentParser(description="Private local read-only bank integration")
     p.add_argument("--key", type=Path, default=os.environ.get("ENABLE_BANKING_KEY_FILE"))
     commands = p.add_subparsers(dest="command", required=True)
     connect = commands.add_parser("connect")
     connect.add_argument("--days", type=int, default=10, choices=range(1, 181), metavar="1-180")
+    connect.add_argument("--transactions-only", action="store_true")
     commands.add_parser("status")
+    commands.add_parser("accounts")
+    bind = commands.add_parser("bind-balance")
+    bind.add_argument("--account", required=True)
+    bind.add_argument("--plan", required=True)
+    bind.add_argument("--confirm", action="store_true")
+    sync = commands.add_parser("sync")
+    sync.add_argument("--initial-days", type=int, choices=range(1, 366), default=90, metavar="1-365")
+    sync.add_argument("--overlap-days", type=int, choices=range(1, 31), default=7, metavar="1-30")
     fetch = commands.add_parser("fetch")
     fetch.add_argument("--from", dest="start", type=date.fromisoformat)
     fetch.add_argument("--to", dest="end", type=date.fromisoformat)
@@ -215,7 +328,34 @@ def main(argv=None):
             if args.command == "status":
                 print(json.dumps({"connected": session is not None and _expiry(session["valid_until"]) > datetime.now(timezone.utc),
                                   "valid_until": session["valid_until"] if session else None,
-                                  "accounts": dict(Counter(a["kind"] for a in session["accounts"])) if session else {}}))
+                                  "accounts": dict(Counter(a["kind"] for a in session["accounts"])) if session else {},
+                                  "balance_access": bool(session and session.get("balance_access")),
+                                  "bound_balance_accounts": len(session.get("balance_bindings", {})) if session else 0,
+                                  "last_sync_on": session.get("last_sync_on") if session else None}))
+                return 0
+            if args.command in {"accounts", "bind-balance"}:
+                if session is None:
+                    raise ValueError("BANKING_CONNECT_REQUIRED")
+                if not sys.stdin.isatty():
+                    raise ValueError("BANKING_TERMINAL_REQUIRED")
+                if args.command == "accounts":
+                    for account in session["accounts"]:
+                        print(json.dumps({"alias":account["alias"],"kind":account["kind"],
+                                          "tail":account.get("tail"),
+                                          "balance_bound":account["alias"] in session.get("balance_bindings", {})}))
+                    return 0
+                if not args.confirm:
+                    raise ValueError("BANKING_BIND_CONFIRMATION_REQUIRED")
+                from sqlalchemy import select
+                from .models import Account
+                database = create_database(settings)
+                with database.session() as db:
+                    plan = db.scalar(select(Account).where(Account.alias == args.plan))
+                    if plan is None:
+                        raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+                    mappings = balance_binding(session, args.account, plan.id)
+                save_session(directory, {**session, "balance_bindings":mappings})
+                print("BANKING_BALANCE_BOUND")
                 return 0
             if args.key is None:
                 raise ValueError("BANKING_KEY_MISSING")
@@ -231,7 +371,7 @@ def main(argv=None):
                 callback = Callback()
                 raw = client.start_authorization({
                     "access": {"valid_until": (datetime.now(timezone.utc) + timedelta(days=args.days)).isoformat(),
-                               "transactions": True, "balances": False},
+                               "transactions": True, "balances": not args.transactions_only},
                     "aspsp": BANK, "state": callback.state, "redirect_url": REDIRECT,
                     "psu_type": "personal", "language": "sv",
                 })
@@ -248,6 +388,11 @@ def main(argv=None):
                 return 0
             if session is None:
                 raise ValueError("BANKING_CONNECT_REQUIRED")
+            if args.command == "sync":
+                database = create_database(settings)
+                print(json.dumps(run_sync(client, database, directory, session,
+                                          initial_days=args.initial_days, overlap_days=args.overlap_days)))
+                return 0
             if args.start and args.end and args.start > args.end:
                 raise ValueError("BANKING_DATE_RANGE_INVALID")
             batches = fetch_batches(client, session, args.start, args.end)
