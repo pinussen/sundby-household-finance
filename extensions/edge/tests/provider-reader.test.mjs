@@ -368,3 +368,32 @@ test("NWCC amount and date support split punctuation and equivalent repeated rep
     .replace("<span>234</span><span>,</span><span>56</span><span>SEK</span>","Belopp: 234,56 SEK");
   assert.equal(inspect(accessible,url).ok,true);
 });
+
+test("Kivra amount and due date use rendered text when split node text does not parse",()=>{
+  const html=observedKivraDetail().replace("125,50 kr","<span>125</span><span>,</span><span>50</span><span>kr</span>")
+    .replace("Förfallodag 17 april 2033","<span>Förfallo</span><span>dag</span><span>17 april 2033</span>");
+  const result=inspect(html,"kivra",window=>{
+    const nodes=window.document.querySelectorAll("h2,p");
+    for(const node of nodes){
+      if(node.textContent==="125,50kr") Object.defineProperty(node,"innerText",{value:"125,50 kr"});
+      if(node.textContent==="Förfallodag17 april 2033") Object.defineProperty(node,"innerText",{value:"Förfallodag 17 april 2033"});
+    }
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].amount_minor,"12550");
+  assert.equal(result.observation.records[0].displayed_date,"2033-04-17");
+});
+test("Kivra does not depend on title or details DOM ordering inside the invoice aside",()=>{
+  const html=observedKivraDetail();
+  const result=inspect(html,"kivra",window=>{
+    const d=window.document;
+    const amount=d.querySelector("h2"), details=[...d.querySelectorAll("h2")].find(n=>n.textContent==="Fakturadetaljer");
+    const summary=amount.parentElement.parentElement.parentElement.parentElement;
+    const status=[...d.querySelectorAll("h3")].find(n=>n.textContent==="Status").parentElement.parentElement;
+    const aside=d.createElement("aside"), outer=details.parentElement.parentElement;
+    outer.prepend(aside);
+    aside.append(details.parentElement,summary,status);
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records[0].reference,"0001234567");
+});

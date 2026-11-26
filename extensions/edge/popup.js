@@ -163,7 +163,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
       if (!entry || !Number.isSafeInteger(entry.at) || entry.at < cutoff || entry.at > now()) return [];
       const failure = validateReadResult(entry.failure);
       if (failure.ok) return [];
-      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2'].includes(entry.version) ? entry.version : 'unknown', failure}];
+      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3'].includes(entry.version) ? entry.version : 'unknown', failure}];
     });
   }
   async function load() {
@@ -180,7 +180,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
     save: result => serial(async () => {
       const failure = validateReadResult(result);
       if (failure.ok) return load();
-      const entries = [{at:now(),version:'0.8.2',failure}, ...await load()].slice(0,HISTORY_LIMIT);
+      const entries = [{at:now(),version:'0.8.3',failure}, ...await load()].slice(0,HISTORY_LIMIT);
       await storage.set({[HISTORY_KEY]:entries});
       return entries;
     }),

@@ -508,50 +508,82 @@
       const sender = text(senderPair[0], 200);
       mark("kivra.sender", !!sender, !!received, /inkommet/iu.test(received || ""));
       if (!sender || !received || !/^(?:[•·]\s*)?inkommet\s*:?[\s]+/iu.test(received)) return (mark("kivra.fail.sender_received"), invalid);
-      // The observed due-date P follows the DIV containing the amount H2.
-      // Require the whole due-date label and a valid date, and one such card
-      // between the invoice title and the details heading.
-      const afterTitle = tree.get(title).index;
-      const beforeDetails = tree.get(detail).index;
-      // Within the uniquely identified invoice panel, use exactly one
-      // amount heading and one explicit due-date paragraph before details.
-      // The live layout need not put them under the same immediate parent;
-      // responsive wrappers and hidden siblings vary. Never look in the PDF.
-      const summaryScope = panel || scope;
-      const between = node => eligible(node) && contains(summaryScope,node)
-        && (panel || tree.get(node).index > afterTitle) && tree.get(node).index < beforeDetails;
-      const dates = [], amounts = [];
-      for (const p of descendants(summaryScope,"p").filter(between)) {
-        const value = text(p,100);
-        const match = value && value.match(/^förfallodag\s*:?\s*(?=\d)(.+)$/iu);
-        if (!match) continue;
-        dates.push(match[1]);
+      // Only the identified invoice view may supply values. A visible
+      // summary may be a separate sibling ASIDE, and DOM order can differ
+      // from visual order. Require exactly one amount heading, one explicit
+      // due-date paragraph and one status heading in the same summary scope.
+      // Exclude the details block, document previews and unrelated asides.
+      const cleanValue = value => normalize(value.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu,""));
+      function representations(node) {
+        const raw = text(node,100);
+        const rendered = typeof node.innerText === "string" && node.innerText.length <= 100
+          && !descendants(node,'[role="document"],iframe,object,embed,table,input,textarea,select,[contenteditable]').length
+          ? node.innerText : null;
+        return [...new Set([raw,rendered].filter(Boolean).map(cleanValue))];
       }
-      for (const heading of descendants(summaryScope,"h2").filter(between)) {
-        const amount = text(heading,100);
-        if (amount && /(?:kr|SEK)$/iu.test(amount) && parseAmount(amount,["SEK"],false)) amounts.push(amount);
+      function summary(root) {
+        const inSummary = node => baseEligible(node) && !contains(detailBox,node)
+          && (root.tagName === "ASIDE" ? closest(node,"aside") === root : !closest(node,"aside"));
+        const dateNodes = [], amountNodes = [];
+        const statuses = matchingHeadings("H3","status").filter(n=>contains(root,n) && inSummary(n));
+        for (const node of descendants(root,"p,h2")) {
+          const permitted = inSummary(node);
+          if (!permitted) {
+            if (node.tagName === "H2" && !contains(detailBox,node)) mark("kivra.summary_element",2,false,false,false,0);
+            continue;
+          }
+          const values = representations(node);
+          if (node.tagName === "P") {
+            const candidates = values.map(v=>v.match(/^förfallodag\s*:?\s*(?=\d)(.+)$/iu)).filter(Boolean);
+            if (!candidates.length) continue;
+            const parsed = candidates.map(x=>parseDate(x[1]));
+            mark("kivra.summary_element",1,true,true,parsed.every(Boolean),values.length);
+            if (parsed.some(x=>!x) || new Set(parsed).size !== 1) return {invalid:true};
+            dateNodes.push(parsed[0]);
+          } else {
+            const candidates = values.filter(v=>/(?:kr|SEK)$/iu.test(v)).map(v=>({raw:v,parsed:parseAmount(v,["SEK"],false)}));
+            const parsed = candidates.filter(x=>x.parsed);
+            mark("kivra.summary_element",2,true,candidates.length>0,parsed.length>0,values.length);
+            if (parsed.length && new Set(parsed.map(x=>x.parsed.amount_minor)).size !== 1) return {invalid:true};
+            if (parsed.length) amountNodes.push(parsed[0].raw);
+          }
+        }
+        mark("kivra.summary_scope",root.tagName==="ASIDE",dateNodes.length,amountNodes.length,statuses.length);
+        return {dates:dateNodes,amounts:amountNodes,statuses};
       }
-      mark("kivra.summary_candidates", dates.length, amounts.length);
-      const summaries = [];
-      if (dates.length === 1 && amounts.length === 1) {
-        mark("kivra.amount_date", !!parseDate(dates[0]), true, true);
-        if (!parseDate(dates[0])) return (mark("kivra.fail.amount_date_parse"), invalid);
-        summaries.push({date:dates[0],amount:amounts[0]});
+      const primary = summary(panel || scope);
+      if (primary.invalid) return (mark("kivra.fail.amount_date_parse"), invalid);
+      let chosen = primary, chosenRoot = panel || scope;
+      // A distinct summary ASIDE is only eligible if the detail ASIDE has
+      // no financial summary at all, and exactly one other ASIDE in the
+      // invoice's common view contains the complete, unambiguous summary.
+      if (panel && !primary.dates.length && !primary.amounts.length && !primary.statuses.length) {
+        const others = descendants(scope,"aside").filter(n=>n!==panel && !contains(n,panel) && !contains(panel,n) && baseEligible(n));
+        if (others.length > 12) return (mark("kivra.fail.summary_count"), invalid);
+        const candidates = others.map(root=>({root,report:summary(root)})).filter(({report})=>report.invalid || (report.dates.length && report.amounts.length && report.statuses.length));
+        if (candidates.length === 1 && !candidates[0].report.invalid) {
+          chosen = candidates[0].report;
+          chosenRoot = candidates[0].root;
+        } else if (candidates.length) return (mark("kivra.fail.summary_count"), invalid);
       }
-      mark("kivra.summary_count", summaries.length);
+      mark("kivra.summary_candidates",chosen.dates.length,chosen.amounts.length);
+      const summaries = chosen.dates.length === 1 && chosen.amounts.length === 1
+        ? [{date:chosen.dates[0],amount:chosen.amounts[0]}] : [];
+      mark("kivra.summary_count",summaries.length);
       if (summaries.length !== 1) return (mark("kivra.fail.summary_count"), invalid);
-      // Status is its own H3 + DIV pair in the summary area. OCR belongs
-      // specifically to the details block; bankgiro is not an OCR reference.
-      const statusNodes = headings("H3","status").filter(n => between(n) && contains(scope,n));
+      mark("kivra.amount_date",true,true,true);
+      const statusNodes = chosen.statuses;
       const ocrNodes = headings("H3","ocr").filter(n => contains(detailBox,n));
       mark("kivra.status_ocr_count", statusNodes.length, ocrNodes.length);
       if (statusNodes.length !== 1 || ocrNodes.length > 1) return (mark("kivra.fail.status_ocr_count"), invalid);
-      function paired(heading, tag, max) {
+      function paired(heading, tag, max, root = null) {
         const siblings = kids(parentOf(heading));
-        if (siblings.length !== 2 || siblings[0] !== heading || siblings[1].tagName !== tag || !eligible(siblings[1])) return null;
-        return text(siblings[1], max);
+        const value = siblings[1];
+        if (siblings.length !== 2 || siblings[0] !== heading || value.tagName !== tag
+            || !(root ? baseEligible(value) && contains(root,value) && closest(value,"aside") === closest(heading,"aside") : eligible(value))) return null;
+        return text(value,max);
       }
-      const status = paired(statusNodes[0],"DIV",100);
+      const status = paired(statusNodes[0],"DIV",100,chosenRoot);
       if (!status) return (mark("kivra.fail.status_pair"), invalid);
       const ocr = ocrNodes.length ? paired(ocrNodes[0],"P",160) : null;
       if (ocrNodes.length && (!ocr || !/^\d{2,40}$/u.test(ocr))) return (mark("kivra.fail.ocr_pair"), invalid);
