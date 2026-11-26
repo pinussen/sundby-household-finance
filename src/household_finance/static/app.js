@@ -141,7 +141,21 @@ function renderInvoices() {
     if(filter==="waiting"&&!/scheduled|waiting|scheduled_waiting/.test(item.status))continue;
     if(filter==="booked"&&!/booked|paid|completed/.test(item.status))continue;
     const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=`${bankName(item.source)} · ${item.reference?`Referens ${item.reference}`:"Ingen referens"}`;name.append(ref);
-    cell(tr,recordMoney(item),"number");cell(tr,day(item.invoice_due_date));const status=cell(tr,"");const badge=document.createElement("span");badge.className=`badge ${item.action_required?"action":/booked|paid|completed/.test(item.status)?"done":"waiting"}`;badge.textContent=item.label || item.status;status.append(badge);
+    cell(tr,recordMoney(item),"number");
+    const dates=cell(tr,item.invoice_due_date?day(item.invoice_due_date):"");
+    const paymentDates=Array.isArray(item.bank_payment_dates)?item.bank_payment_dates.filter(Boolean):[];
+    if(item.invoice_due_date){
+      const label=document.createElement("small");label.textContent="Förfallodag";dates.append(label);
+    }
+    for(const date of paymentDates){
+      const payment=document.createElement(item.invoice_due_date?"small":"div");
+      payment.textContent=`Betalningsdag: ${day(date)}`;dates.append(payment);
+    }
+    if(!item.invoice_due_date){
+      const missing=document.createElement(paymentDates.length?"small":"span");
+      missing.textContent="Förfallodag okänd";dates.append(missing);
+    }
+    const status=cell(tr,"");const badge=document.createElement("span");badge.className=`badge ${item.action_required?"action":/booked|paid|completed/.test(item.status)?"done":"waiting"}`;badge.textContent=item.label || item.status;status.append(badge);
     if(item.status_original){const evidence=document.createElement("small");evidence.textContent=`${item.evidence_kind==="bank_ui"?"Avläst status":"Status i underlaget"}: ${item.status_original}`;status.append(evidence);}
     body.append(tr);
   } noRows(body,4,"Inga fakturor i det här urvalet.");

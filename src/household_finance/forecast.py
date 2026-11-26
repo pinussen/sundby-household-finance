@@ -625,10 +625,18 @@ def build_overview(
             cash_need = max(0, value - settled - scheduled - reserved_by_invoice[key])
             emit(invoice, cash_need, kind="invoice_residual")
         row_warnings = [w["code"] for w in warnings if w.get("record_id") == key]
+        # Keep observed due dates separate from bank payment dates. A linked
+        # order may be dated differently from the original invoice; neither
+        # the cash forecast nor a funding deadline is proof of the due date.
+        payment_dates = {invoice["bank_payment_date"]} if invoice.get("bank_payment_date") else set()
+        payment_dates.update(p["bank_payment_date"] for p in linked
+                             if p.get("bank_payment_date") and p.get("payment_state") in {"draft", "scheduled", "booked"}
+                             and _trusted(p))
         invoice_rows.append({
             "record_id": key, "counterparty": invoice.get("counterparty"),
             "amount_minor": value, "currency": invoice.get("currency", "SEK"),
             "reference": invoice.get("reference"), "invoice_due_date": invoice.get("invoice_due_date"),
+            "bank_payment_dates": sorted(payment_dates),
             "funds_required_by": invoice.get("funds_required_by"),
             "observed_at": invoice.get("observed_at"), "source": invoice.get("source"),
             # Keep the actual observed label visible separately from the
