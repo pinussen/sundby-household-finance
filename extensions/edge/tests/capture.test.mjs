@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { captureActiveSebTab, validateReadResult } from "../capture.js";
+import { captureActiveSebTab, captureKivraTabs, mergeKivraDetails, validateReadResult } from "../capture.js";
 
 function sample() {
   return { ok: true, observation: {
@@ -288,4 +288,49 @@ test("failure trace accepts only fixed event codes and bounded numbers or boolea
   for(const events of [[["table.header","SYNTHETIC_PRIVATE"]],[["SYNTHETIC_PRIVATE",1]],[["table.row",100001]],Array.from({length:251},()=>["reader.exception"])]) {
     assert.equal(validateReadResult({ok:false,error:"LIST_NOT_RECOGNIZED",trace:{...trace,events}}).trace,undefined);
   }
+});
+
+function kivraDetail(reference="12345") {
+  const value=sampleV2();
+  Object.assign(value.observation,{schema_version:"sundby-provider-read-v1",source:"kivra",
+    parser_version:"provider-dom-probe-v1",view_type:"invoices",evidence_scope:"kivra_invoices"});
+  Object.assign(value.observation.records[0],{reference,date_kind:"invoice_due_date",currency:"SEK"});
+  value.observation.diagnostics.layout="details";
+  return value;
+}
+
+test("Kivra bulk combines only verified single detail records, never duplicates",()=>{
+  const merged=mergeKivraDetails([kivraDetail("12345"),kivraDetail("67890"),sample()]);
+  assert.equal(merged.ok,true);
+  assert.equal(merged.observation.records.length,2);
+  assert.equal(merged.observation.records[1].row_index,2);
+  assert.equal(merged.observation.diagnostics.rejected_rows,1);
+  assert.equal(merged.observation.coverage.state,"partial");
+  assert.equal(mergeKivraDetails([kivraDetail(),kivraDetail()]).error,"KIVRA_DUPLICATE_TABS");
+  assert.equal(mergeKivraDetails([sample()]).error,"KIVRA_NO_DETAIL_TABS");
+});
+
+test("bulk requests only Kivra permission, reads current-window main frames and removes temporary grant",async()=>{
+  const calls=[];
+  const api={permissions:{
+    contains:async p=>{calls.push(["contains",p]);return false;},
+    request:async p=>{calls.push(["request",p]);return true;},
+    remove:async p=>{calls.push(["remove",p]);return true;}
+  },tabs:{query:async q=>{calls.push(["query",q]);return [
+    {id:1,url:"https://inbox.kivra.com/synthetic-a"},
+    {id:2,url:"https://inbox.kivra.com/synthetic-b"},
+    {id:3,url:"https://example.invalid/"},
+    {id:4,url:"https://inbox.kivra.com/synthetic-c",pendingUrl:"https://example.invalid/"}
+  ];}},scripting:{executeScript:async q=>{calls.push(["script",q]);return [{frameId:0,result:kivraDetail(String(q.target.tabId))}];}}};
+  const result=await captureKivraTabs(api);
+  assert.equal(result.ok,true);
+  assert.equal(result.observation.records.length,2);
+  assert.deepEqual(calls[1],["request",{origins:["https://inbox.kivra.com/*"]}]);
+  assert.deepEqual(calls[2],["query",{currentWindow:true,url:"https://inbox.kivra.com/*"}]);
+  assert.deepEqual(calls.filter(x=>x[0]==="script").map(x=>x[1].target),[{tabId:1,frameIds:[0]},{tabId:2,frameIds:[0]}]);
+  assert.equal(calls.at(-1)[0],"remove");
+  api.permissions.request=async()=>false;
+  calls.length=0;
+  assert.equal((await captureKivraTabs(api)).error,"PERMISSION_DENIED");
+  assert.equal(calls.some(x=>x[0]==="script"),false);
 });

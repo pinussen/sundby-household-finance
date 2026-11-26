@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">E</span>
           <span>Ekonomikontroll</span>
         </div>
-        <span class="probe-label">Panelsynk 0.8.4</span>
+        <span class="probe-label">Panelsynk 0.9.0</span>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
@@ -27,6 +27,11 @@
         <button id="read-button" class="button button-primary" type="button">Läs den öppna sidan</button>
         <button id="clear-button" class="button button-secondary" type="button" disabled>Rensa</button>
       </div>
+      <details class="connection-details">
+        <summary>Massinläsning från Kivra</summary>
+        <p>Öppna enskilda fakturor i flikar i samma fönster. Läs högst 40 öppna fakturaflikar tillsammans. Tillåt vid behov åtkomst till Kivras webbplats. Inga knappar på Kivras sida trycks och inget skickas förrän du väljer Skicka till panelen.</p>
+        <button id="bulk-read-button" class="button button-secondary" type="button">Läs öppna Kivra-fakturor</button>
+      </details>
       <p id="read-status" class="read-status" role="status" aria-live="polite" aria-atomic="true">Redo att läsa den aktiva fliken.</p>
       <details id="failure-diagnostics" class="read-status" hidden>
         <summary>Teknisk lässtatus</summary>

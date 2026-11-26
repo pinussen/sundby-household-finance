@@ -1,4 +1,4 @@
-import { captureActiveTab, validateReadResult } from './capture.js';
+import { captureActiveTab, captureKivraTabs, validateReadResult } from './capture.js';
 import { createSyncUi } from './sync-ui.js';
 
 const MINOR_AMOUNT = /^-?\d+$/;
@@ -7,6 +7,8 @@ const ERROR_MESSAGES = Object.freeze({
   UNSUPPORTED_PAGE: 'Öppna SEB:s eller Nordeas internetbank, eller Kivra, i den aktiva fliken.',
   UNSUPPORTED_VIEW: 'Den här vyn stöds inte. Öppna en fakturalista eller kommande betalningar. Hos SEB ska Inrikes vara valt.',
   UNSUPPORTED_FRAME: 'Listan ligger i en inbäddad ram som läsprovet inte kan läsa.',
+  KIVRA_DUPLICATE_TABS: 'Flera flikar visar fakturor med identiska uppgifter. Stäng dubblettflikarna eller läs dem separat.',
+  KIVRA_NO_DETAIL_TABS: 'Öppna enskilda Kivra-fakturor i flikar i samma fönster först.',
   OPEN_KIVRA_INVOICE: 'Betalningsöversikten saknar säkra fakturadetaljer. Öppna en enskild faktura i Kivras inkorg och läs den i stället.',
   LIST_NOT_RECOGNIZED: 'Ingen betalningslista kunde kännas igen säkert. Kontrollera att listan är öppen och färdigladdad.',
   READ_FAILED: 'Listan kunde inte läsas. Kontrollera att sidan är öppen och försök igen.',
@@ -122,6 +124,7 @@ function coverageNotes(observation) {
   if (diagnostics.truncated === true || warnings.has('TRUNCATED')) {
     notes.push('Läsprovets radgräns nåddes. Ytterligare rader kan finnas på sidan.');
   }
+  if (warnings.has('KIVRA_OPEN_TABS')) notes.push('Endast öppnade fakturaflikar i detta fönster lästes. Listan i Kivra är inte kontrollerad.');
   if (diagnostics.has_iframes === true || warnings.has('IFRAMES_IGNORED')) {
     notes.push('Innehåll i inbäddade ramar har inte lästs.');
   }
@@ -163,7 +166,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
       if (!entry || !Number.isSafeInteger(entry.at) || entry.at < cutoff || entry.at > now()) return [];
       const failure = validateReadResult(entry.failure);
       if (failure.ok) return [];
-      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4'].includes(entry.version) ? entry.version : 'unknown', failure}];
+      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.9.0'].includes(entry.version) ? entry.version : 'unknown', failure}];
     });
   }
   async function load() {
@@ -180,7 +183,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
     save: result => serial(async () => {
       const failure = validateReadResult(result);
       if (failure.ok) return load();
-      const entries = [{at:now(),version:'0.8.4',failure}, ...await load()].slice(0,HISTORY_LIMIT);
+      const entries = [{at:now(),version:'0.9.0',failure}, ...await load()].slice(0,HISTORY_LIMIT);
       await storage.set({[HISTORY_KEY]:entries});
       return entries;
     }),
@@ -188,8 +191,8 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
   };
 }
 
-export function createPopup({ document, capture = captureActiveTab, syncClient, randomUUID, history = createFailureHistory() }) {
-  const ids = ['read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
+export function createPopup({ document, capture = captureActiveTab, bulkCapture = captureKivraTabs, syncClient, randomUUID, history = createFailureHistory() }) {
+  const ids = ['read-button', 'bulk-read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
     'failure-diagnostics', 'failure-diagnostics-counts', 'failure-history', 'failure-history-status',
@@ -246,6 +249,7 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
   function setBusy(busy) {
     reading = busy;
     ui['read-button'].disabled = busy;
+    ui['bulk-read-button'].disabled = busy;
     ui['read-button'].classList.toggle('is-loading', busy);
     ui['read-button'].setAttribute('aria-busy', String(busy));
     ui['read-button'].textContent = busy ? 'Läser listan…' : 'Läs den öppna sidan';
@@ -347,15 +351,15 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
     setStatus(`${records.length} ${records.length === 1 ? 'rad lästes' : 'rader lästes'} från den inlästa delen av listan.`);
   }
 
-  async function read() {
+  async function read(bulk = false) {
     if (reading) return;
     const currentGeneration = ++generation;
     emptyResults();
     setBusy(true);
-    setStatus('Läser den aktiva fliken…');
+    setStatus(bulk === true ? 'Läser öppna Kivra-fakturor…' : 'Läser den aktiva fliken…');
     let result;
     try {
-      result = validateReadResult(await capture());
+      result = validateReadResult(await (bulk === true ? bulkCapture() : capture()));
     } catch {
       // Bank-page data or runtime error details must never enter logs or the UI.
       result = { ok: false, error: 'READ_FAILED' };
@@ -383,7 +387,9 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
     }
   }
 
+  const readBulk = () => read(true);
   ui['read-button'].addEventListener('click', read);
+  ui['bulk-read-button'].addEventListener('click', readBulk);
   ui['clear-button'].addEventListener('click', clear);
   ui['copy-failure-history'].addEventListener('click', copyHistory);
   ui['clear-failure-history'].addEventListener('click', clearHistory);
@@ -399,6 +405,7 @@ export function createPopup({ document, capture = captureActiveTab, syncClient, 
       setBusy(false);
       sync.destroy();
       ui['read-button'].removeEventListener('click', read);
+      ui['bulk-read-button'].removeEventListener('click', readBulk);
       ui['clear-button'].removeEventListener('click', clear);
       ui['copy-failure-history'].removeEventListener('click', copyHistory);
       ui['clear-failure-history'].removeEventListener('click', clearHistory);

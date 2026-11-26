@@ -553,7 +553,27 @@
       const titles = headings("H1","faktura"), details = headings("H2","fakturadetaljer");
       mark("kivra.headings", titles.length, details.length, !!panel);
       if (detailCandidates.length > 1) { mark("kivra.fail.duplicate_details"); return {recognized:true,record:null}; }
-      if (!titles.length || !details.length) return {recognized:false};
+      if (!titles.length || !details.length) {
+        // Safe structural inventory for the unsupported list, not financial
+        // values, URLs, IDs or navigation actions.
+        const links=elements.filter(n=>n.matches('a[href]') && visible(n));
+        const buttons=elements.filter(n=>n.matches('button,[role="button"],[role="link"]') && visible(n));
+        mark("kivra.list_structure",links.length,buttons.length,
+          elements.filter(n=>n.matches('li,[role="listitem"]') && visible(n)).length);
+        const routeWords=["inbox","mail","message","messages","invoice","invoices","payment","payments","document","documents","letter","letters","bills","bill","pay"];
+        for(const link of links.slice(0,40)) {
+          try {
+            const url=new URL(link.getAttribute("href"),location.origin);
+            if(url.origin!==location.origin || url.username || url.password) continue;
+            const parts=url.pathname.split("/").filter(Boolean).slice(0,10);
+            const codes=parts.map(part=>routeWords.includes(part.toLowerCase())?routeWords.indexOf(part.toLowerCase())+1
+              : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(part)?30
+              : /^\d+$/u.test(part)?31:32);
+            mark("kivra.list_link",!!url.search,!!url.hash,...codes);
+          } catch {}
+        }
+        return {recognized:false};
+      }
       const invalid = {recognized:true, record:null};
       if (titles.length !== 1 || details.length !== 1) return (mark("kivra.fail.unique_headings"), invalid);
       const title = titles[0], detail = details[0], detailBox = parentOf(detail);
