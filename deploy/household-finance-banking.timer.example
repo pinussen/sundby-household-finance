@@ -1,0 +1,10 @@
+[Unit]
+Description=Fetch private SEB information twice daily
+
+[Timer]
+OnCalendar=*-*-* 06,18:00:00
+Persistent=true
+Unit=household-finance-banking.service
+
+[Install]
+WantedBy=timers.target

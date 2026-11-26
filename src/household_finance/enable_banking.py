@@ -1,7 +1,8 @@
 """Opt-in, read-only Enable Banking adapter. Never logs provider payloads."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -93,6 +94,16 @@ class EnableBankingClient:
     def exchange_code(self, code: str) -> dict:
         return self._request("POST", "/sessions", body={"code": code})
 
+    def balances(self, account: dict) -> list[dict]:
+        if (not isinstance(account, dict) or not isinstance(account.get("uid"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", account["uid"])):
+            raise ValueError("BANKING_INVALID_ACCOUNT")
+        payload = self._request("GET", f"/accounts/{account['uid']}/balances")
+        rows = payload.get("balances")
+        if not isinstance(rows, list) or len(rows) > 50:
+            raise RuntimeError("ENABLE_BANKING_INVALID_RESPONSE")
+        return rows
+
     def transactions(self, account: dict, *, date_from=None, date_to=None, max_pages: int = 500) -> list[dict]:
         """Follow continuation_key cursors with loop/page bounds; no partial success."""
         if (not isinstance(account, dict) or not isinstance(account.get("uid"), str)
@@ -176,3 +187,68 @@ def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", cur
         seen[source_id] = row
         mapped.append(row)
     return {"version": 1, "transport": "enable-banking", "account": {"alias": alias, "kind": kind, "currency": currency}, "transactions": mapped}
+
+
+def adapt_balances(items: list[dict], *, alias: str, observed_at: datetime, currency: str = "SEK") -> list[dict]:
+    """Only explicitly typed booked/available balances; no inference from labels."""
+    if observed_at.tzinfo is None:
+        raise ValueError("BANKING_BALANCE_TIME_INVALID")
+    today = observed_at.astimezone(ZoneInfo("Europe/Stockholm")).date()
+    types = {"CLBD": "booked", "ITBD": "booked", "CLAV": "available", "ITAV": "available"}
+    candidates = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("balance_type")
+        if not isinstance(kind, str) or kind not in types:
+            continue
+        amount = item.get("balance_amount")
+        if not isinstance(amount, dict) or amount.get("currency") != currency:
+            continue
+        try:
+            raw = amount["amount"]
+            if not isinstance(raw, str) or not re.fullmatch(r"-?\d+(?:\.\d{1,2})?", raw):
+                continue
+            minor = int(Decimal(raw) * 100)
+            if not -(2**63) <= minor < 2**63:
+                continue
+            reference = item.get("reference_date")
+            if reference is not None and (not isinstance(reference, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", reference)):
+                continue
+            day = date.fromisoformat(reference) if reference else None
+            changed = item.get("last_change_date_time")
+            effective = datetime.fromisoformat(changed) if isinstance(changed, str) else None
+            if changed is not None and effective is None:
+                continue
+            if effective is not None and (effective.tzinfo is None or effective > observed_at):
+                continue
+            if day is not None and day > today:
+                continue
+            # A closing balance without any date cannot safely anchor a forecast.
+            # A dated historical balance without a time is not a current balance.
+            if effective is None and (day != today and (day is not None or kind.startswith("CL"))):
+                continue
+            if day is not None and effective is not None and effective.astimezone(ZoneInfo("Europe/Stockholm")).date() > day:
+                continue
+        except (KeyError, ValueError, OverflowError, InvalidOperation):
+            continue
+        balance_type = types[kind]
+        row = {"record_type":"balance", "source_record_id":alias+":"+balance_type,
+               "observed_at":observed_at.isoformat(), "evidence_kind":"statement_import",
+               "balance_type":balance_type, "amount_minor":minor, "currency":currency,
+               "effective_at":effective.isoformat() if effective else None,
+               "reservations_included":None}
+        rank = (day or (effective.astimezone(ZoneInfo("Europe/Stockholm")).date() if effective else today),
+                effective or observed_at)
+        candidates.setdefault(balance_type, []).append((rank, row))
+    result = []
+    for kind in ("booked", "available"):
+        values = candidates.get(kind, [])
+        if not values:
+            continue
+        latest = max(rank for rank, _ in values)
+        best = [row for rank, row in values if rank == latest]
+        if any(row["amount_minor"] != best[0]["amount_minor"] for row in best):
+            raise ValueError("BANKING_BALANCE_CONFLICT")
+        result.append(best[0])
+    return result
