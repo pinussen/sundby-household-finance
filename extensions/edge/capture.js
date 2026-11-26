@@ -3,7 +3,7 @@
 const ERRORS = new Set([
   "UNSUPPORTED_PAGE", "UNSUPPORTED_VIEW", "UNSUPPORTED_FRAME",
   "LIST_NOT_RECOGNIZED", "READ_FAILED", "PERMISSION_DENIED",
-  "NO_ACTIVE_TAB", "INVALID_RESULT", "MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS", "OPEN_KIVRA_INVOICE",
+  "NO_ACTIVE_TAB", "INVALID_RESULT", "MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS", "OPEN_KIVRA_INVOICE", "KIVRA_DUPLICATE_TABS", "KIVRA_NO_DETAIL_TABS",
 ]);
 const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
 const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"]);
@@ -80,7 +80,7 @@ function failureDiagnostics(value) {
   return clean;
 }
 
-const TRACE_CODES = new Set(["route.outgoing","page.structure","page.heading","nordea.tab","nordea.panel_mismatch","table.context","table.row","nordea.account_group","table.header","nordea.cell","nordea.columns","nordea.value","nordea.visual","nordea.value_node","kivra.summary_candidates","kivra.summary_element","kivra.summary_scope","record.fields","record.parse","record.status","table.record","kivra.headings","kivra.sender","kivra.amount_date","kivra.summary_count","kivra.status_ocr_count","reader.exception","kivra.fail.duplicate_details","kivra.fail.unique_headings","kivra.fail.detail_container","kivra.fail.common_scope","kivra.fail.title_shape","kivra.fail.sender_shape","kivra.fail.sender_received","kivra.fail.amount_heading_count","kivra.fail.amount_date_parse","kivra.fail.summary_count","kivra.fail.status_ocr_count","kivra.fail.status_pair","kivra.fail.ocr_pair"]);
+const TRACE_CODES = new Set(["route.outgoing","page.structure","page.heading","nordea.tab","nordea.panel_mismatch","table.context","table.row","nordea.account_group","table.header","nordea.cell","nordea.columns","nordea.value","nordea.visual","nordea.value_node","kivra.summary_candidates","kivra.summary_element","kivra.summary_scope","kivra.list_structure","kivra.list_link","record.fields","record.parse","record.status","table.record","kivra.headings","kivra.sender","kivra.amount_date","kivra.summary_count","kivra.status_ocr_count","reader.exception","kivra.fail.duplicate_details","kivra.fail.unique_headings","kivra.fail.detail_container","kivra.fail.common_scope","kivra.fail.title_shape","kivra.fail.sender_shape","kivra.fail.sender_received","kivra.fail.amount_heading_count","kivra.fail.amount_date_parse","kivra.fail.summary_count","kivra.fail.status_ocr_count","kivra.fail.status_pair","kivra.fail.ocr_pair"]);
 export function cleanFailureTrace(value) {
   if (!keysAre(value, ["schema_version","source","limited","events"])
       || value.schema_version !== "sundby-reader-trace-v1"
@@ -224,3 +224,74 @@ export async function captureActiveTab(api = globalThis.chrome) {
 
 // Existing clients/tests keep their entry point; dispatch is still origin-bound.
 export const captureActiveSebTab = captureActiveTab;
+
+const KIVRA_ORIGIN = "https://inbox.kivra.com/*";
+export function mergeKivraDetails(results, truncated = false) {
+  const details = [], identities = new Set();
+  let rejected = 0;
+  for (const raw of results) {
+    const result = validateReadResult(raw);
+    if (!result.ok || result.observation.source !== "kivra"
+        || result.observation.evidence_scope !== "kivra_invoices"
+        || result.observation.diagnostics.layout !== "details"
+        || result.observation.records.length !== 1
+        || result.observation.records[0].date_kind !== "invoice_due_date") {
+      rejected++;
+      continue;
+    }
+    const row = result.observation.records[0];
+    const key = JSON.stringify([row.counterparty.normalize("NFKC").trim().toLowerCase(),
+      row.amount_minor,row.currency,row.displayed_date,row.reference]);
+    // With no stable document ID, equal visible rows across multiple tabs
+    // could be the same invoice twice. Require a manual distinction rather
+    // than silently collapsing or importing a duplicate.
+    if (identities.has(key)) return {ok:false,error:"KIVRA_DUPLICATE_TABS"};
+    identities.add(key);
+    details.push(result.observation);
+  }
+  if (!details.length) return results.map(validateReadResult).find(x=>!x.ok && x.trace?.source==="kivra")
+    || {ok:false,error:"KIVRA_NO_DETAIL_TABS"};
+  const records = details.map((o,index)=>({...o.records[0],row_index:index+1}));
+  return validateReadResult({ok:true,observation:{
+    schema_version:"sundby-provider-read-v1",parser_version:"provider-dom-probe-v1",source:"kivra",
+    evidence_scope:"kivra_invoices",view_type:"invoices",
+    observed_at:details.map(o=>o.observed_at).sort().at(-1),
+    coverage:{state:"partial",rows_observed:records.length,displayed_total:null,pagination_state:"unknown"},
+    records, warnings:[...new Set(["PARTIAL_COVERAGE","KIVRA_OPEN_TABS",
+      ...(rejected?["ROWS_REJECTED"]:[]),...(truncated?["TRUNCATED"]:[])])],
+    diagnostics:{layout:"details",recognized_rows:records.length,rejected_rows:rejected,
+      has_iframes:details.some(o=>o.diagnostics.has_iframes),truncated}
+  }});
+}
+
+// Explicit button gesture only. No navigation, page clicks, background
+// observer, other-window scanning, or upload. The existing detail parser
+// independently verifies every document and its origin.
+export async function captureKivraTabs(api=globalThis.chrome) {
+  const grant={origins:[KIVRA_ORIGIN]};
+  if (!api?.permissions?.request || !api?.permissions?.contains || !api?.permissions?.remove
+      || !api?.tabs?.query || !api?.scripting?.executeScript) return {ok:false,error:"READ_FAILED"};
+  let temporary=false;
+  try {
+    // Invoke request before the first await to preserve the user gesture.
+    const prior=api.permissions.contains(grant);
+    const request=api.permissions.request(grant);
+    const [had,allowed]=await Promise.all([prior,request]);
+    if (!allowed) return {ok:false,error:"PERMISSION_DENIED"};
+    temporary=!had;
+    const tabs=await api.tabs.query({currentWindow:true,url:KIVRA_ORIGIN});
+    const candidates=tabs.filter(t=>Number.isInteger(t.id) && t.id>=0 && !t.pendingUrl
+      && sourceForUrl(t.url)==="kivra");
+    const limit=40, results=[];
+    for (const tab of candidates.slice(0,limit)) {
+      try {
+        const result=await api.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
+          world:"ISOLATED",files:["provider-reader.js"]});
+        results.push(Array.isArray(result) && result.length===1 && result[0].frameId===0
+          ? result[0].result : {ok:false,error:"INVALID_RESULT"});
+      } catch { results.push({ok:false,error:"READ_FAILED"}); }
+    }
+    return mergeKivraDetails(results,candidates.length>limit);
+  } catch { return {ok:false,error:"READ_FAILED"}; }
+  finally { if(temporary) { try { await api.permissions.remove(grant); } catch {} } }
+}
