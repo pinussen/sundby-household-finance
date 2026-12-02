@@ -207,9 +207,21 @@ def adapt_balances(items: list[dict], *, alias: str, observed_at: datetime, curr
             continue
         try:
             raw = amount["amount"]
-            if not isinstance(raw, str) or not re.fullmatch(r"-?\d+(?:\.\d{1,2})?", raw):
+            # Provider amounts may contain extra decimal places, but only
+            # trailing zeroes are representable as exact SEK minor units.
+            # Parse integer digits directly, without Decimal context rounding.
+            if not isinstance(raw, str) or len(raw) > 256:
                 continue
-            minor = int(Decimal(raw) * 100)
+            match = re.fullmatch(r"(-?)([0-9]+)(?:\.([0-9]{1,2})0*)?", raw)
+            if match is None:
+                continue
+            sign, whole, fraction = match.groups()
+            whole = whole.lstrip("0") or "0"
+            if len(whole) > 17:
+                continue
+            minor = int(whole) * 100 + int((fraction or "").ljust(2, "0"))
+            if sign:
+                minor = -minor
             if not -(2**63) <= minor < 2**63:
                 continue
             reference = item.get("reference_date")

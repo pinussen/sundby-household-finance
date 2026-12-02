@@ -83,3 +83,42 @@ def test_balance_endpoint_and_strict_types():
         adapt_balances([items[0],{**items[0],"balance_amount":{"amount":"1.00","currency":"SEK"}}],
                        alias="fake", observed_at=observed)
     assert adapt_balances(items[2:3],alias="fake",observed_at=observed) == []
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("123.450", 12345),
+    ("-123.450", -12345),
+    ("0.000", 0),
+    ("-0.000", 0),
+    ("12.30000", 1230),
+    ("12.3", 1230),
+    ("12", 1200),
+    ("00012.3400", 1234),
+    ("92233720368547758.0700", 2**63 - 1),
+    ("-92233720368547758.0800", -(2**63)),
+])
+def test_balance_amount_accepts_exact_minor_units_with_trailing_zeroes(raw, expected):
+    from datetime import datetime, timezone
+    observed = datetime(2030, 1, 5, 12, tzinfo=timezone.utc)
+    for kind in ("ITBD", "ITAV"):
+        rows = adapt_balances([{"balance_type":kind,
+            "balance_amount":{"amount":raw,"currency":"SEK"},
+            "reference_date":"2030-01-05"}],
+            alias="fake", observed_at=observed)
+        assert len(rows) == 1
+        assert rows[0]["amount_minor"] == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "123.451", "-123.451", "0.001", "0.00000000000000000000000000000000001",
+    "123.45001", "92233720368547758.08", "-92233720368547758.09",
+    "1e2", "NaN", "Infinity", "123,450", "123.", ".45", " 123.450",
+    "9" * 300, 123.45, None,
+])
+def test_balance_amount_rejects_fractional_ore_overflow_and_invalid_formats(raw):
+    from datetime import datetime, timezone
+    observed = datetime(2030, 1, 5, 12, tzinfo=timezone.utc)
+    assert adapt_balances([{"balance_type":"ITBD",
+        "balance_amount":{"amount":raw,"currency":"SEK"},
+        "reference_date":"2030-01-05"}],
+        alias="fake", observed_at=observed) == []
