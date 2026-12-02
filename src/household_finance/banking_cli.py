@@ -106,15 +106,41 @@ def _uuid(value):
     return value
 
 
-def _hashes(account):
+def _primary_hash(account):
     primary = account.get("identification_hash")
-    extra = account.get("identification_hashes", [])
-    if not isinstance(primary, str) or not primary or not isinstance(extra, list):
+    if not isinstance(primary, str) or not primary.strip():
         raise ValueError("BANKING_IDENTITY_MISSING")
-    values = [primary, *extra]
-    if any(not isinstance(h, str) or not h or len(h) > 2048 for h in values):
+    if len(primary) > 2048:
         raise ValueError("BANKING_IDENTITY_INVALID")
-    return sorted(set(values))
+    return primary
+
+
+def _account_alias(primary, kind):
+    return "seb-" + kind + "-" + hashlib.sha256(primary.encode()).hexdigest()[:32]
+
+
+def _previous_binding(old):
+    """Recover the original primary from legacy aliases, never fuzzy match."""
+    kind, currency, alias = old["kind"], old["currency"], old["alias"]
+    if kind not in {"bank", "card"} or currency != "SEK":
+        raise ValueError("BANKING_ACCOUNT_CONFLICT")
+    if "primary_hash" in old:
+        primary = _primary_hash({"identification_hash": old["primary_hash"]})
+    else:
+        # Legacy versions built the alias from the original primary hash
+        # and subsequently accumulated other hashes. Only the exact digest
+        # encoded in that alias can recover its original identity.
+        hashes = old.get("hashes")
+        if not isinstance(hashes, list):
+            raise ValueError("BANKING_ACCOUNT_CONFLICT")
+        candidates = {h for h in hashes if isinstance(h, str) and h.strip()
+                      and len(h) <= 2048 and _account_alias(h, kind) == alias}
+        if len(candidates) != 1:
+            raise ValueError("BANKING_ACCOUNT_CONFLICT")
+        primary = candidates.pop()
+    if _account_alias(primary, kind) != alias:
+        raise ValueError("BANKING_ACCOUNT_CONFLICT")
+    return {"alias": alias, "primary_hash": primary, "kind": kind, "currency": currency}
 
 
 def normalize_session(raw: dict, previous: dict | None = None) -> dict:
@@ -125,10 +151,11 @@ def normalize_session(raw: dict, previous: dict | None = None) -> dict:
     if expiration <= datetime.now(timezone.utc):
         raise ValueError("BANKING_SESSION_EXPIRED")
     session_id = _uuid(raw["session_id"])
-    bindings = []
-    for old in (previous or {}).get("bindings", []):
-        bindings.append({"alias": old["alias"], "hashes": list(old["hashes"]),
-                         "kind": old["kind"], "currency": old["currency"]})
+    bindings = [_previous_binding(old) for old in (previous or {}).get("bindings", [])]
+    by_primary = {binding["primary_hash"]: binding for binding in bindings}
+    aliases = {binding["alias"] for binding in bindings}
+    if len(by_primary) != len(bindings) or len(aliases) != len(bindings):
+        raise ValueError("BANKING_ACCOUNT_AMBIGUOUS")
     accounts = []
     active_aliases = set()
     active_uids = set()
@@ -138,24 +165,22 @@ def normalize_session(raw: dict, previous: dict | None = None) -> dict:
         if kind is None or currency != "SEK":
             continue
         uid = _uuid(item["uid"])
-        hashes = _hashes(item)
-        matched = [b for b in bindings if set(hashes).intersection(b["hashes"])]
-        if len(matched) > 1:
-            raise ValueError("BANKING_ACCOUNT_AMBIGUOUS")
-        if matched:
-            binding = matched[0]
+        primary = _primary_hash(item)
+        # Enable Banking documents alternative hashes as non-unique.
+        # Neither an alternative hash nor the session UID can establish
+        # continuity with a stored account or its financial history.
+        binding = by_primary.get(primary)
+        if binding is not None:
             if (binding["kind"], binding["currency"]) != (kind, currency):
                 raise ValueError("BANKING_ACCOUNT_CONFLICT")
-            binding["hashes"] = sorted(set(binding["hashes"]).union(hashes))
         else:
-            # Provider identity, not session UID or account-list position.
-            # Keep pseudonymous aliases in the private DB, never in Git or logs.
-            suffix = hashlib.sha256(item["identification_hash"].encode()).hexdigest()[:32]
-            alias = "seb-" + kind + "-" + suffix
-            if any(b["alias"] == alias for b in bindings):
+            alias = _account_alias(primary, kind)
+            if alias in aliases:
                 raise ValueError("BANKING_ACCOUNT_CONFLICT")
-            binding = {"alias": alias, "hashes": hashes, "kind": kind, "currency": currency}
+            binding = {"alias": alias, "primary_hash": primary, "kind": kind, "currency": currency}
             bindings.append(binding)
+            by_primary[primary] = binding
+            aliases.add(alias)
         if binding["alias"] in active_aliases or uid in active_uids:
             raise ValueError("BANKING_ACCOUNT_AMBIGUOUS")
         active_aliases.add(binding["alias"])
