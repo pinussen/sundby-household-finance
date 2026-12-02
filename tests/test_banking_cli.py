@@ -184,3 +184,62 @@ def test_authorization_accepts_both_documented_enable_banking_hosts(host):
 def test_authorization_rejects_untrusted_or_ambiguous_urls(url):
     with pytest.raises(ValueError, match="^BANKING_AUTH_URL_INVALID$"):
         authorization_url(url)
+
+
+def test_distinct_primary_hashes_can_share_alternative_hashes_and_renew():
+    first = normalize_session(session([
+        account(A, "primary-a", identification_hashes=["primary-a", "shared"]),
+        account(B, "primary-b", identification_hashes=["primary-b", "shared"]),
+    ]))
+    aliases = {b["primary_hash"]: b["alias"] for b in first["bindings"]}
+    assert len(set(aliases.values())) == 2
+    assert "shared" not in json.dumps(first)
+    first["last_sync_on"] = "2030-01-05"
+    renewed = normalize_session(session([
+        account(A, "primary-b", identification_hashes=["primary-a", "shared"]),
+        account(B, "primary-a", identification_hashes=["primary-b", "shared"]),
+    ]), first)
+    assert [(a["uid"], a["alias"]) for a in renewed["accounts"]] == [
+        (A, aliases["primary-b"]), (B, aliases["primary-a"])]
+    assert renewed["last_sync_on"] == "2030-01-05"
+
+
+def test_duplicate_primary_or_session_uid_is_still_ambiguous():
+    with pytest.raises(ValueError, match="BANKING_ACCOUNT_AMBIGUOUS"):
+        normalize_session(session([account(A,"primary-a"), account(B,"primary-a")]))
+    with pytest.raises(ValueError, match="BANKING_ACCOUNT_AMBIGUOUS"):
+        normalize_session(session([account(A,"primary-a"), account(A,"primary-b")]))
+    first = normalize_session(session([account(A,"primary-a")]))
+    changed = account(B,"primary-a")
+    changed["cash_account_type"] = "CACC"
+    with pytest.raises(ValueError, match="BANKING_ACCOUNT_CONFLICT"):
+        normalize_session(session([changed]), first)
+
+
+def test_legacy_binding_recovers_only_original_primary_from_alias():
+    item = account(A, "original")
+    item["cash_account_type"] = "CACC"
+    first = normalize_session(session([item]))
+    alias = first["accounts"][0]["alias"]
+    first["balance_bindings"] = balance_binding(first, alias, A)
+    first["last_sync_on"] = "2030-01-05"
+    first["bindings"][0].pop("primary_hash")
+    first["bindings"][0]["hashes"] = ["original","other-primary","shared"]
+    new = account(B,"other-primary",identification_hashes=["original","shared"])
+    new["cash_account_type"] = "CACC"
+    renewed = normalize_session(session([new,item]), first)
+    assert renewed["accounts"][1]["alias"] == alias
+    assert renewed["accounts"][0]["alias"] != alias
+    assert renewed["balance_bindings"] == {alias:A}
+    assert renewed["last_sync_on"] == "2030-01-05"
+    assert renewed["bindings"][0]["primary_hash"] == "original"
+    first["bindings"][0]["hashes"] = ["other-primary","shared"]
+    with pytest.raises(ValueError, match="BANKING_ACCOUNT_CONFLICT"):
+        normalize_session(session([item]), first)
+
+
+def test_ambiguous_stored_bindings_are_not_silently_overwritten():
+    first = normalize_session(session([account(A,"primary-a")]))
+    first["bindings"].append(dict(first["bindings"][0]))
+    with pytest.raises(ValueError, match="BANKING_ACCOUNT_AMBIGUOUS"):
+        normalize_session(session([account(B,"primary-a")]), first)
