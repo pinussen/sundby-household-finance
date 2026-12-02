@@ -6,7 +6,7 @@ import subprocess
 import httpx
 import pytest
 
-from household_finance.banking_cli import Callback, REDIRECT, normalize_session, fetch_batches, jwt, balance_binding, balance_batches, sync_window, run_sync
+from household_finance.banking_cli import Callback, REDIRECT, normalize_session, fetch_batches, jwt, balance_binding, balance_batches, sync_window, run_sync, authorization_url
 from household_finance.enable_banking import EnableBankingClient, save_session, load_session
 
 
@@ -155,3 +155,32 @@ def test_scheduled_sync_imports_spending_and_explicitly_bound_balances(storage):
     assert second["inserted"] == 0 and second["unchanged"] == 2
     assert len(load_account_data(database,plan_id)["records"]) == 1
     assert len(monthly_details(database,today.year,today.month)["rows"]) == 2
+
+
+@pytest.mark.parametrize("host", ["auth.enablebanking.com", "tilisy.enablebanking.com"])
+def test_authorization_accepts_both_documented_enable_banking_hosts(host):
+    url = f"https://{host}/synthetic-auth?request=synthetic%2Fvalue"
+    assert authorization_url(url) == url
+
+
+@pytest.mark.parametrize("url", [
+    "http://tilisy.enablebanking.com/",
+    "https://tilisy.enablebanking.com.example.invalid/",
+    "https://other.enablebanking.com/",
+    "https://tilisy.enablebanking.com@evil.example/",
+    "https://user@auth.enablebanking.com/",
+    "https://auth.enablebanking.com:443/",
+    "https://auth.enablebanking.com./",
+    "https://auth.enablebanking.com/#fragment",
+    "https://auth.enablebanking.com/#",
+    "https://auth.enablebanking.com/\\evil.example",
+    "https://auth.enablebanking.com/\nexample",
+    " https://auth.enablebanking.com/",
+    "//auth.enablebanking.com/",
+    "https://[malformed/",
+    None,
+    "https://auth.enablebanking.com/" + "a" * 17000,
+])
+def test_authorization_rejects_untrusted_or_ambiguous_urls(url):
+    with pytest.raises(ValueError, match="^BANKING_AUTH_URL_INVALID$"):
+        authorization_url(url)
