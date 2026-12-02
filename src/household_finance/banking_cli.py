@@ -25,6 +25,24 @@ from .enable_banking import EnableBankingClient, adapt_balances, adapt_transacti
 
 REDIRECT = "https://localhost:8765/callback"
 BANK = {"name": "SEB", "country": "SE"}
+# Enable Banking's documented migration from tilisy to auth is ongoing.
+# Accept only these exact HTTPS authorities, not arbitrary subdomains.
+AUTH_AUTHORITIES = frozenset({"auth.enablebanking.com", "tilisy.enablebanking.com"})
+
+
+def authorization_url(value):
+    """Validate the API-supplied URL before presenting it to the user."""
+    if (not isinstance(value, str) or not value or len(value) > 16384
+            or "\\" in value or "#" in value
+            or any(ord(char) <= 32 or ord(char) == 127 for char in value)):
+        raise ValueError("BANKING_AUTH_URL_INVALID")
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.netloc not in AUTH_AUTHORITIES or url.fragment:
+            raise ValueError("BANKING_AUTH_URL_INVALID")
+    except ValueError:
+        raise ValueError("BANKING_AUTH_URL_INVALID") from None
+    return value
 
 
 def jwt(app_id: str, key: Path) -> str:
@@ -375,11 +393,9 @@ def main(argv=None):
                     "aspsp": BANK, "state": callback.state, "redirect_url": REDIRECT,
                     "psu_type": "personal", "language": "sv",
                 })
-                url = urlsplit(raw["url"])
-                if url.scheme != "https" or url.netloc != "auth.enablebanking.com" or url.fragment:
-                    raise ValueError("BANKING_AUTH_URL_INVALID")
+                url = authorization_url(raw.get("url"))
                 print("Open this link locally (do not share or log it):")
-                print(raw["url"], flush=True)
+                print(url, flush=True)
                 code = callback.take(getpass.getpass("Paste callback URL: "))
                 session = normalize_session(client.exchange_code(code), session)
                 save_session(directory, session)
