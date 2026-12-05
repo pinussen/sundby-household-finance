@@ -302,3 +302,21 @@ def test_all_bank_sync_continues_when_one_bank_fails(tmp_path,monkeypatch):
     assert result["banks"]["seb"]["error"]=="BANKING_SESSION_EXPIRED"
     assert result["banks"]["nordea"]["result"]=="BANKING_SYNC_DONE"
     assert calls==[("seb",root),("nordea",root/"nordea")]
+
+
+def test_scheduled_sync_honors_pause_and_manual_sync_overrides(tmp_path,monkeypatch):
+    from household_finance import banking_cli as cli
+    root=tmp_path/"secure"
+    first=normalize_session(session([account(A,"synthetic-a")]))
+    first["auto_sync"]=False
+    save_session(root,first)
+    calls=[]
+    def fake(*args,**kwargs):
+        calls.append(True)
+        return {"result":"BANKING_SYNC_DONE"}
+    monkeypatch.setattr(cli,"run_sync",fake)
+    assert cli.run_all_banks(None,None,root,scheduled=True)["banks"]["seb"]["result"]=="BANKING_SYNC_SKIPPED"
+    assert not calls
+    assert cli.run_all_banks(None,None,root)["banks"]["seb"]["result"]=="BANKING_SYNC_DONE"
+    assert len(calls)==1
+    assert normalize_session(session([account(B,"synthetic-a")]),first)["auto_sync"] is False

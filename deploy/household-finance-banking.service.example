@@ -1,5 +1,5 @@
 [Unit]
-Description=Private household finance SEB read-only sync
+Description=Private household finance scheduled bank information sync
 After=network-online.target
 Wants=network-online.target
 
