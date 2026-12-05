@@ -27,3 +27,5 @@
 #spending-rows td{padding-top:10px;padding-bottom:10px}#spending-rows .spending-date{white-space:nowrap}#spending-rows td:last-child{min-width:170px}#spending-rows td:last-child input,#spending-rows td:last-child select{width:100%;margin-bottom:4px}#spending-rows td small{line-height:1.35}
 
 #spending-rows td:last-child{min-width:100px}#spending-rows td:last-child:has(select){min-width:240px}#spending-rows td:last-child .checkbox{margin:8px 0;align-items:center;font-size:12px}#spending-rows td:last-child .checkbox input{width:auto;min-height:0;margin:0}#spending-rows td:last-child button.quiet{min-height:32px;padding:5px 10px}#spending-rows td:last-child small{margin:6px 0}
+
+.bank-admin-bank{border-top:1px solid var(--line);margin-top:20px;padding-top:12px}.bank-admin-bank .section-heading h3{margin:8px 0}.bank-admin-bank .sync-actions{flex-wrap:wrap}.bank-admin-bank td:last-child{white-space:normal}.bank-admin-bank select{min-width:160px}#bank-admin-auth a{color:var(--teal);font-weight:650}

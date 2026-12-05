@@ -12,6 +12,7 @@
   <script src="/assets/spending.js" defer></script>
   <script src="/assets/amex-import.js" defer></script>
   <script src="/assets/bank-reconcile.js" defer></script>
+  <script src="/assets/bank-admin.js" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span> Ekonomikontroll</a><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></header>
@@ -194,6 +195,23 @@
       <section class="panel import-panel"><span class="eyebrow">STRUKTURERAT UNDERLAG</span><h2>Importera en JSON-fil</h2><p>Välj JSON-filen, granska innehållet och bekräfta sedan. Inga betalningar skickas till banken.</p><form id="import-form"><label>JSON-fil<input id="import-file" type="file" accept="application/json,.json" required></label><label class="checkbox"><input id="confirm-mapping" type="checkbox" required> Jag kopplar uppgifterna till vald räkningsplan eller konto och kontrollerar avgränsningen i förhandsgranskningen.</label><button type="submit">Förhandsgranska</button></form><div id="preview" hidden><h3>Granska före import</h3><p id="preview-summary"></p><ul id="preview-warnings"></ul><div class="table-scroll"><table><thead><tr><th>Typ / mottagare</th><th class="number">Belopp</th><th>Status</th><th>Ändring</th></tr></thead><tbody id="preview-rows"></tbody></table></div><details><summary>Alla fält, kontokopplingar och datum</summary><pre id="preview-json"></pre></details><button id="commit-import">Bekräfta och spara importen</button><button id="cancel-import" class="quiet">Avbryt</button></div></section>
       </section>
       <section id="tab-connections" class="tab-panel" role="tabpanel" aria-labelledby="tab-connections-button" tabindex="0" hidden>
+        <section id="bank-admin-panel" class="panel">
+          <div class="section-heading"><div><span class="eyebrow">BANKADMINISTRATION</span><h2>Bankkonton och synk</h2></div><button id="bank-admin-reload" type="button" class="quiet">Uppdatera</button></div>
+          <p>Hantera Enable Banking-medgivanden, autosynk och kopplingar till räkningsplaner. Manuell synk fungerar även om autosynken är pausad. Inga betalningar skickas till banken.</p>
+          <p id="bank-admin-status" role="status" aria-live="polite"></p>
+          <div id="bank-admin-content" hidden>
+            <button id="bank-admin-sync-all" type="button">Synka alla banker nu</button>
+            <div id="bank-admin-banks"></div>
+            <div id="bank-admin-auth" class="notice" hidden>
+              <h3 id="bank-admin-auth-title">Anslut bank</h3>
+              <p>Öppna länken och välj konton i banken. Efter BankID, kopiera hela callback-adressen från adressfältet (även om localhost-sidan inte laddas). Klistra in den här, inte i en chatt.</p>
+              <p><a id="bank-admin-auth-link" target="_blank" rel="noopener noreferrer">Öppna bankauktorisering</a></p>
+              <label>Callback-adress<input id="bank-admin-callback" type="password" maxlength="16384" autocomplete="off" spellcheck="false"></label>
+              <div class="sync-actions"><button id="bank-admin-finish" type="button">Slutför anslutning</button><button id="bank-admin-cancel" type="button" class="quiet">Avbryt</button></div>
+            </div>
+            <p class="small muted">Autosynk gäller nästa körning av installationens systemd-timer (normalt kl. 06 och 18). En borttagen saldokoppling stoppar framtida saldouppdateringar, men bevarar äldre underlag; använd inte en gammal räkningsplan för ett annat verkligt bankkonto.</p>
+          </div>
+        </section>
         <section id="sync-connection-panel" class="panel">
           <div class="section-heading"><div><span class="eyebrow">WEBBLÄSARTILLÄGGET</span><h2>Dina kopplingar</h2></div><button id="sync-reload-keys" type="button" class="quiet">Uppdatera listan</button></div>
           <p>Spara en koppling för varje källa i samma tillägg. SEB och Nordea omfattar fakturor och kommande betalningar; Kivra omfattar fakturor. Här kan du visa nycklarna igen, ersätta och återkalla dem.</p>
