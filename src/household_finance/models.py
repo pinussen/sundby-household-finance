@@ -50,6 +50,13 @@ class Account(Base):
     )
 
 
+class PlanArchive(Base):
+    """Archive state is separate from the plan's immutable identity and history."""
+    __tablename__ = "plan_archives"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), primary_key=True)
+    archived_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=_now)
+
+
 class BalanceSnapshot(Base):
     """An observed balance, with observation and effective times kept separate."""
 
