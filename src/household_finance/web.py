@@ -36,7 +36,7 @@ from .models import Account
 from . import sync_service
 from .spending import classify_transaction, monthly_details
 from . import amex_csv, amex_pdf, amex_import
-from . import bank_reconcile_web
+from . import bank_reconcile_web, bank_admin
 
 
 COOKIE = "household_session"
@@ -91,6 +91,22 @@ class AmexPreviewInput(BaseModel):
 class AmexCommitInput(AmexPreviewInput):
     preview_token: str = Field(min_length=1,max_length=100)
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class BankAdminAutoInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    enabled: bool
+
+
+class BankAdminBindingInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    account_alias: str = Field(pattern=r"^(?:seb|nordea)-bank-[a-f0-9]{32}$")
+    plan_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
+class BankAdminCallbackInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    callback_url: str = Field(min_length=1,max_length=16384)
 
 
 class BankReviewInput(BaseModel):
@@ -180,6 +196,8 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     settings = settings or Settings.from_env(environ)
     config = WebSettings.from_env(settings, environ)
     sessions = Sessions(config.auth_file)
+    bank_admin_users = bank_admin.admin_names(environ)
+    bank_authorizations = bank_admin.Authorizations()
     amex_preview_secret = secrets.token_bytes(32)
     own_database = database is None
     database = database or create_database(settings)
@@ -286,6 +304,11 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                 raise WebError("REQUEST_CSRF_DENIED", 403)
         return session
 
+    def require_bank_admin(user=Depends(current_user)):
+        if user["username"] not in bank_admin_users:
+            raise WebError("BANKING_ADMIN_REQUIRED",403)
+        return user
+
     @app.get("/", response_class=HTMLResponse)
     def index():
         return files("household_finance").joinpath("static/index.html").read_text(encoding="utf-8")
@@ -297,6 +320,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  "spending.js": "application/javascript",
                  "amex-import.js": "application/javascript",
                  "bank-reconcile.js": "application/javascript",
+                 "bank-admin.js": "application/javascript",
                  "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
@@ -437,6 +461,38 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                 code = "BANKING_COMMAND_FAILED"
             raise WebError(code, 409 if code in {"BANKING_BUSY","BANKING_RECONCILE_STALE",
                                                 "BANKING_RECONCILE_SELECTION_CONFLICT"} else 400) from None
+
+    @app.get("/api/bank-admin")
+    def bank_admin_status(_user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_admin.status(database,settings))
+
+    @app.post("/api/bank-admin/{bank}/auto")
+    def bank_admin_auto(bank: Literal["seb","nordea"], body: BankAdminAutoInput,
+                        _user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_admin.set_auto(settings,bank,body.enabled))
+
+    @app.post("/api/bank-admin/{bank}/bind")
+    def bank_admin_bind(bank: Literal["seb","nordea"], body: BankAdminBindingInput,
+                        _user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_admin.bind(database,settings,bank,body.account_alias,body.plan_id))
+
+    @app.post("/api/bank-admin/{bank}/unlink")
+    def bank_admin_unlink(bank: Literal["seb","nordea"], body: BankAdminBindingInput,
+                          _user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_admin.unlink(settings,bank,body.account_alias,body.plan_id))
+
+    @app.post("/api/bank-admin/{bank}/sync")
+    def bank_admin_sync(bank: Literal["seb","nordea","all"], _user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_admin.sync(database,settings,bank,environ))
+
+    @app.post("/api/bank-admin/{bank}/authorize")
+    def bank_admin_authorize(bank: Literal["seb","nordea"],user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_authorizations.start(settings,bank,user["username"],environ))
+
+    @app.post("/api/bank-admin/{bank}/callback")
+    def bank_admin_callback(bank: Literal["seb","nordea"],body: BankAdminCallbackInput,
+                            user=Depends(require_bank_admin)):
+        return bank_review_call(lambda: bank_authorizations.finish(settings,bank,user["username"],body.callback_url,environ))
 
     @app.post("/api/bank-reconcile/preview")
     async def bank_review_preview(request: Request, user=Depends(current_user)):
