@@ -48,14 +48,29 @@
       $("spending-summary").append(tr);
     }
     $("spending-rows").replaceChildren();
+    const mode=$("spending-filter").value;
     for(const row of rows) {
+      if(mode==="unknown"&&row.event_type!=="unknown")continue;
+      if(mode==="reconciled"&&!row.reconciliation)continue;
       const tr=document.createElement("tr");
-      cell(tr,row.date);cell(tr,row.account);cell(tr,row.merchant);cell(tr,money(row.amount_minor)+" "+row.currency).className="number";
-      cell(tr,types[row.event_type] || "Okänd");
+      cell(tr,row.date).className="spending-date";cell(tr,row.account);
+      const merchantCell=cell(tr,row.merchant);
+      if(row.reconciliation){
+        const note=document.createElement("small");
+        note.textContent="Avstämd · "+(row.reconciliation.invoice?"Faktura":"Betalningsuppdrag")+
+          (row.reconciliation.plan?" · "+row.reconciliation.plan:"");
+        merchantCell.append(note);
+      }
+      cell(tr,money(row.amount_minor)+" "+row.currency).className="number";
+      const typeCell=cell(tr,types[row.event_type] || "Okänd");
+      if(row.reconciliation&&row.event_type==="purchase"&&!row.manual_event_type)typeCell.textContent="Fakturautgift";
+      if(row.reconciliation&&row.event_type==="unknown"){
+        const note=document.createElement("small");note.textContent="Avstämd, utgiftstyp ej fastställd";typeCell.append(note);
+      }
       cell(tr,row.category || "—");
       const controls=cell(tr,""), select=document.createElement("select"), category=document.createElement("input"), save=document.createElement("button");
       select.setAttribute("aria-label","Manuell transaktionstyp");
-      option(select,"","Automatisk ("+(types[row.provider_event_type]||"Okänd")+")");
+      option(select,"","Automatisk ("+(types[row.automatic_event_type||row.provider_event_type]||"Okänd")+")");
       for(const [value,label] of Object.entries(types)) {
         if((["purchase","fee","interest"].includes(value) && BigInt(row.amount_minor)>=0n) ||
            (value==="refund" && BigInt(row.amount_minor)<=0n)) continue;
@@ -80,7 +95,7 @@
       controls.append(select,category,save);
       $("spending-rows").append(tr);
     }
-    status(rows.length+" bokförda poster. "+unknown+" med okänd typ (ingår inte i nettoutgiften). Täckningen kan vara ofullständig.");
+    status(rows.length+" bokförda poster. "+rows.filter(r=>r.reconciliation).length+" avstämda, "+unknown+" med okänd typ (ingår inte i nettoutgiften). Täckningen kan vara ofullständig.");
   }
   async function load() {
     if(!active) return;
@@ -113,6 +128,7 @@
   document.addEventListener("finance:tab-changed",e=>{if(e.detail?.name==="spending") load();});
   $("spending-month").addEventListener("change",load);
   $("spending-account").addEventListener("change",render);
+  $("spending-filter").addEventListener("change",render);
   $("spending-reload").addEventListener("click",load);
   document.addEventListener("finance:spending-updated",load);
 })();

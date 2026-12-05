@@ -74,3 +74,78 @@ def test_migration_preserves_existing_bill_data(storage):
     with db.session() as session:
         assert session.scalar(select(Account).where(Account.alias == "synthetic-existing-plan")) is not None
         assert session.scalar(select(FinancialAccount)) is None
+
+
+def test_reconciliation_enriches_existing_spending_without_reimport(storage):
+    from household_finance.spending import monthly_details, classify_transaction
+    from household_finance.import_service import preview_import, commit_import
+    from household_finance.models import Account
+    db,_=storage
+    alias="seb-bank-"+"a"*32
+    with db.session() as session:
+        plan=Account(alias="Invented bills");session.add(plan);session.flush();pid=plan.id
+    cases=[("waste","PREZERO RECYCLING AB BG","purchase","Avfall och återvinning"),
+           ("insurance","FOLKSAM","purchase","Försäkring"),
+           ("card","AMERICAN EXPRESS 1234/56","card_payment","Kreditkort"),
+           ("loan","LÅN 11112222","unknown","Lån"),
+           ("other","Invented invoice","unknown",None)]
+    transactions=[purchase(source,merchant=name,type="unknown") for source,name,_,_ in cases]
+    bank_payload=payload(*transactions,transport="enable-banking")
+    bank_payload["account"]={"alias":alias,"kind":"bank","currency":"SEK"}
+    import_booked(db,bank_payload)
+    assert all(r["event_type"]=="unknown" for r in monthly_details(db,2026,11)["rows"])
+    stamp="2026-11-03T12:00:00+00:00"
+    def put(source,kind,records,actor="tester"):
+        view={"invoice":"invoices","booked_transaction":"booked_transactions"}[kind]
+        batch={"schema_version":"1","batch_id":source+"-"+kind,"source":source,
+            "source_user_alias":"member" if kind=="invoice" else "local-enable-banking-reconcile",
+            "captured_at":stamp,"parser_version":"invented","data_classification":"private",
+            "collections":[{"view_type":view,"observed_at":stamp,"scope":{},
+                "coverage":{"state":"partial","rows_observed":len(records),"pagination_state":"unknown"},
+                "records":[{"record_type":kind,"observed_at":stamp,"amount_minor":12345,
+                            "currency":"SEK",**r} for r in records]}]}
+        p=preview_import(db,batch,pid,actor,confirm_account_mapping=True)
+        commit_import(db,p["preview_id"],actor)
+    put("seb","invoice",[{"source_record_id":"bill-"+source,"counterparty":name,
+        "evidence_kind":"bank_ui","invoice_due_date":"2026-11-02","invoice_state":"open",
+        "payment_state":"unknown"} for source,name,_,_ in cases])
+    put("enable-banking-seb","booked_transaction",[{"source_record_id":alias+":"+source,
+        "counterparty":name,"evidence_kind":"statement_import","booked_date":"2026-11-02",
+        "direction":"out","payment_state":"booked","match_state":"linked",
+        "linked_invoice":{"source":"seb","source_user_alias":"member","source_record_id":"bill-"+source}}
+        for source,name,_,_ in cases])
+    result=monthly_details(db,2026,11)
+    rows={r["merchant"]:r for r in result["rows"]}
+    for _,name,kind,category in cases:
+        row=rows[name]
+        assert row["event_type"]==kind
+        assert row["category"]==category
+        assert row["reconciliation"]["invoice"] is True
+        assert row["account"]=="SEB · Invented bills"
+    assert len(monthly_spending(db,2026,11))==2
+    classify_transaction(db,rows["FOLKSAM"]["id"],"transfer","Custom")
+    import_booked(db,bank_payload)
+    manual=next(r for r in monthly_details(db,2026,11)["rows"] if r["merchant"]=="FOLKSAM")
+    assert manual["event_type"]=="transfer" and manual["category"]=="Custom"
+    assert manual["automatic_event_type"]=="purchase" and manual["reconciliation"]["invoice"]
+
+
+def test_reconciliation_requires_exact_account_and_transaction_identity(storage):
+    from household_finance.spending import monthly_details
+    from household_finance.spending_evidence import evidence_for_month
+    from household_finance.import_models import CurrentRecord
+    from household_finance.models import Account
+    from datetime import datetime,timezone
+    db,_=storage
+    alias="seb-bank-"+"a"*32
+    p=payload(purchase("actual",merchant="FOLKSAM",type="unknown"),transport="enable-banking")
+    p["account"]={"alias":alias,"kind":"bank","currency":"SEK"}
+    import_booked(db,p)
+    with db.session() as session:
+        plan=Account(alias="Invented");session.add(plan);session.flush()
+        session.add(CurrentRecord(record_id="unrelated",account_id=plan.id,record_type="booked_transaction",
+            observed_at=datetime.now(timezone.utc),data={"source":"enable-banking-seb",
+                "source_record_id":alias+":different","account_id":plan.id,"record_id":"unrelated",
+                "amount_minor":12345,"booked_date":"2026-11-02"}))
+    row=monthly_details(db,2026,11)["rows"][0]
+    assert row["event_type"]=="unknown" and row["reconciliation"] is None
