@@ -306,7 +306,8 @@ def _invoice_report(session,statement,plan_id):
     if not batch["collections"][0]["records"]:
         return {"action":"no_amount_due","sources":[]}
     from .import_service import _normalise
-    records,_=_normalise(batch,plan_id)
+    from .import_schema import parse_import
+    records,_=_normalise(parse_import(batch).model_dump(mode="json"),plan_id)
     doc=records[0]
     current=[{**r.data,"conflicted":r.conflicted} for r in session.scalars(
         select(CurrentRecord).where(CurrentRecord.account_id==plan_id,CurrentRecord.record_type=="invoice"))]

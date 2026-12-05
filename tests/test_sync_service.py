@@ -146,7 +146,7 @@ def test_upgrade_from_0002_preserves_finances_and_enables_scoped_upload(storage)
     upgrade_database(database)
     assert load_account_data(database, account_id) == before
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0008_manual_spending_type"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0009_amex_observations"
         assert session.get(Account, account_id).alias == "Invented plan before extension migration"
         assert session.get(ImportRevision, 1).revision == receipt["revision"] == 1
         assert session.get(ImportReceipt, receipt["receipt_id"]).counts == receipt["counts"]

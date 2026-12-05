@@ -435,7 +435,7 @@ def test_provider_migration_preserves_existing_keys_pending_previews_and_matches
     assert get_draft(database, job["id"], ACTOR)["preview_id"] == preview["preview_id"]
     assert upload(database, issued, payload(later=2))["summary"]["unchanged"] == 1
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0008_manual_spending_type"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0009_amex_observations"
         assert session.get(UploadCapability, issued["capability"]["id"]).source == "seb"
         assert session.get(ImportPreview, preview["preview_id"]) is not None
     if database.engine.dialect.name == "sqlite":

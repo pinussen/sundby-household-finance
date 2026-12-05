@@ -66,3 +66,39 @@ def test_overlap_conflict_and_stale_preview_never_inserts(storage):
         commit_csv(db,payload(),draft["fingerprint"])
     with db.session() as session:
         assert session.scalar(select(func.count()).select_from(SpendingTransaction))==3
+
+
+@pytest.mark.parametrize("bank_first",[True,False])
+@pytest.mark.parametrize("bank",["seb","nordea"])
+def test_invoice_bank_and_pdf_import_order(storage,bank_first,bank):
+    db,_=storage
+    statement=parse_text(SUMMARY,COLS)
+    with db.session() as session:
+        plan=Account(alias="Invented plan")
+        session.add(plan);session.flush();pid=plan.id
+    stamp="2030-12-03T12:00:00+00:00"
+    bank_batch={"schema_version":"1","batch_id":"invented-bank-invoice","source":bank,
+        "source_user_alias":"invented-owner","captured_at":stamp,"parser_version":"invented",
+        "data_classification":"private","collections":[{"view_type":"invoices","observed_at":stamp,
+            "scope":{},"coverage":{"state":"partial","rows_observed":1,"pagination_state":"unknown"},
+            "records":[{"record_type":"invoice","source_record_id":"bank-invoice","observed_at":stamp,
+                "evidence_kind":"bank_ui","counterparty":"American Express 1234/5678",
+                "amount_minor":12550,"invoice_due_date":"2030-12-27","invoice_state":"open",
+                "payment_state":"not_scheduled"}]}]}
+    def bank_import():
+        draft=preview_import(db,bank_batch,pid,"test",confirm_account_mapping=True)
+        commit_import(db,draft["preview_id"],"test")
+    def pdf_import():
+        report=preview_pdf(db,statement,pid)
+        assert report["invoice"]["action"]==("linked" if bank_first else "new")
+        commit_pdf(db,statement,pid,"test",report["fingerprint"])
+    if bank_first:
+        bank_import();pdf_import()
+    else:
+        pdf_import();bank_import()
+    data=load_account_data(db,pid)
+    assert len(data["records"])==2 # preserve both source observations
+    result=build_overview(data["records"],data["collections"],as_of=date(2030,12,4))
+    assert len(result["invoices"])==1
+    assert {s["source"] for s in result["invoices"][0]["sources"]}=={bank,"amex-pdf"}
+    assert result["payment_schedule"]["total_outgoing_minor"]==12550
