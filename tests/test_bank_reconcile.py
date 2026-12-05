@@ -198,3 +198,18 @@ def test_recipient_variants_and_weekend_bookings():
     assert match([tx("AMERICAN EXPRESS 1234/56")],
                  [order("American express 1234/5678","a"),
                   order("American express 1234/5699","b")])[0]==[]
+
+
+def test_identical_loan_amounts_stay_distinct_even_after_partial_reconciliation():
+    a=payment(record_id="a",source_record_id="a",counterparty="Lån 11112222",linked_invoice_id=None)
+    b=payment(record_id="b",source_record_id="b",counterparty="Lån 11112223",linked_invoice_id=None)
+    booked={"record_id":"prior","record_type":"booked_transaction","source":"enable-banking-seb",
+            "source_user_alias":"local-enable-banking-reconcile","linked_payment_id":"a",
+            "counterparty":"LÅN 11112222","amount_minor":12345,"booked_date":DAY,"direction":"out","currency":"SEK"}
+    row=transaction(merchant="LÅN 11112223",payment_reference=None)
+    records,counts=match([row],[a,b,booked])
+    assert counts["matched_payment"]==1
+    assert records[0]["linked_payment"]["source_record_id"]=="b"
+    entries=[]
+    match_bookings([row],[a],alias="invented",plan_id="plan",observed=NOW,review=entries)
+    assert entries[0]["options"]==[]
