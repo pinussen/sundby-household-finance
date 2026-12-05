@@ -36,7 +36,7 @@ from .models import Account, PlanArchive
 from . import sync_service
 from .spending import classify_transaction, monthly_details
 from . import amex_csv, amex_pdf, amex_import
-from . import bank_reconcile_web, bank_admin, plan_admin
+from . import bank_reconcile_web, bank_admin, plan_admin, plan_transfer
 
 
 COOKIE = "household_session"
@@ -91,6 +91,18 @@ class AmexPreviewInput(BaseModel):
 class AmexCommitInput(AmexPreviewInput):
     preview_token: str = Field(min_length=1,max_length=100)
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PlanMoveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid",strict=True,hide_input_in_errors=True)
+    source_plan_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    target_plan_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    source: Literal["seb","nordea","kivra"]
+
+
+class PlanMoveCommitInput(PlanMoveInput):
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    preview_token: str = Field(min_length=1,max_length=100)
 
 
 class PlanArchiveInput(BaseModel):
@@ -203,6 +215,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     sessions = Sessions(config.auth_file)
     bank_admin_users = bank_admin.admin_names(environ)
     bank_authorizations = bank_admin.Authorizations()
+    plan_move_secret = secrets.token_bytes(32)
     amex_preview_secret = secrets.token_bytes(32)
     own_database = database is None
     database = database or create_database(settings)
@@ -487,6 +500,17 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     @app.post("/api/bank-admin/plans/{account_id}/archive")
     def archive_plan(account_id:str,body:PlanArchiveInput,_user=Depends(require_bank_admin)):
         return plan_admin_call(lambda: plan_admin.set_archived(database,settings,account_id,body.archived))
+
+    @app.post("/api/bank-admin/plan-move/preview")
+    def plan_move_preview(body:PlanMoveInput,user=Depends(require_bank_admin)):
+        return plan_admin_call(lambda: plan_transfer.preview(database,settings,
+            body.source_plan_id,body.target_plan_id,body.source,user["username"],plan_move_secret))
+
+    @app.post("/api/bank-admin/plan-move/commit")
+    def plan_move_commit(body:PlanMoveCommitInput,user=Depends(require_bank_admin)):
+        return plan_admin_call(lambda: plan_transfer.commit(database,settings,
+            body.source_plan_id,body.target_plan_id,body.source,user["username"],plan_move_secret,
+            body.fingerprint,body.preview_token))
 
     @app.get("/api/bank-admin")
     def bank_admin_status(_user=Depends(require_bank_admin)):
