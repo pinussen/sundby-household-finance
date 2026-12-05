@@ -211,6 +211,23 @@
               <p class="small muted">Skapa, döp om eller arkivera planer. Arkivering tar inte bort historik; aktiva bank- och webbläsarkopplingar måste först tas bort och väntande importer hanteras.</p>
               <form id="account-form" class="inline-form"><label>Ny räkningsplan<input id="new-alias" maxlength="100" placeholder="Till exempel Räkningar" required></label><button type="submit">Skapa räkningsplan</button></form>
               <div id="plan-admin-list"></div>
+              <details id="plan-move">
+                <summary>Flytta underlag och webbläsarkopplingar mellan planer</summary>
+                <p class="small muted">Flytta en hel källa, exempelvis Nordea, inklusive befintliga betalningskopplingar. Saldon flyttas inte. Kontrollera att mottagarplanen hör till rätt bankkonto.</p>
+                <div class="image-form-grid">
+                  <label>Från plan<select id="plan-move-from"></select></label>
+                  <label>Källa<select id="plan-move-source"></select></label>
+                  <label>Till plan<select id="plan-move-to"></select></label>
+                </div>
+                <button id="plan-move-preview" type="button">Förhandsgranska flytt</button>
+                <div id="plan-move-review" hidden>
+                  <p id="plan-move-summary" class="small"></p>
+                  <ul id="plan-move-blockers"></ul>
+                  <div class="table-scroll"><table><thead><tr><th>Typ / mottagare</th><th>Datum</th><th>Belopp</th><th>Status</th></tr></thead><tbody id="plan-move-rows"></tbody></table></div>
+                  <label class="checkbox"><input id="plan-move-confirm" type="checkbox">Jag har granskat posterna och bekräftar att de hör till målplanen. Framtida importer från källan ska gå dit.</label>
+                  <button id="plan-move-commit" type="button" disabled>Bekräfta flytt</button>
+                </div>
+              </details>
             </section>
             <h3>Bankanslutningar</h3>
             <button id="bank-admin-sync-all" type="button">Synka alla banker nu</button>
