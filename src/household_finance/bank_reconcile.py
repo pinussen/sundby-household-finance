@@ -66,6 +66,16 @@ def _recipient_match(left, right):
     return None
 
 
+def _loan_number(value):
+    match = re.fullmatch(r"lån ([0-9]{6,20})",_name(value))
+    return match[1] if match else None
+
+
+def _different_loans(left, right):
+    a,b=_loan_number(left),_loan_number(right)
+    return bool(a and b and a!=b)
+
+
 def _booking_day_matches(day, scheduled):
     delta = (day-scheduled).days
     if 0 <= delta <= 3:
@@ -175,6 +185,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         # could be the same transaction. Do not introduce a second settlement.
         if any(r.get("amount_minor")==amount and r.get("booked_date")==day.isoformat()
                and r.get("direction")=="out" and r.get("currency")==row["currency"]
+               and not (r.get("source")==source and r.get("source_user_alias")==ACTOR
+                        and _different_loans(row["merchant"],r.get("counterparty")))
                for r in booked):
             entry["reason"] = "possible_duplicate"
             counts["needs_review"] += 1
@@ -241,7 +253,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             # duplicate settlement or unaccounted linked payment.
             for p in nearby_payments:
                 if (p.get("source")!=bank or p.get("payment_state")!="scheduled"
-                        or not _usable(p) or ref_conflict(p) or p["record_id"] in occupied):
+                        or not _usable(p) or ref_conflict(p) or p["record_id"] in occupied
+                        or _different_loans(row["merchant"],p.get("counterparty"))):
                     continue
                 linked=p.get("linked_invoice_id")
                 if linked:
