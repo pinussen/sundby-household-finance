@@ -147,6 +147,9 @@ def _master(session, database, *, creating=False):
 
 
 def _new_capability(session, database, context, actor, now):
+    from .plan_admin import is_archived
+    if is_archived(session,context["account_id"]):
+        raise SyncError("PLAN_ARCHIVED",409)
     master = _master(session, database, creating=True)
     identifier, nonce = str(uuid4()), secrets.token_hex(32)
     token = derive_token(master, identifier, nonce, RECOVERY_VERSION)
@@ -280,6 +283,9 @@ def _authenticated_capability(session, token, now):
     ))
     if capability is None or capability.revoked_at is not None or capability.expires_at <= now:
         raise SyncError("SYNC_AUTH_REQUIRED", 401)
+    from .plan_admin import is_archived
+    if is_archived(session,capability.account_id):
+        raise SyncError("PLAN_ARCHIVED",409)
     return capability
 
 

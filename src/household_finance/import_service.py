@@ -275,6 +275,9 @@ def _preview_in_session(
     account = session.get(Account, account_id)
     if account is None:
         raise ImportError("ACCOUNT_NOT_FOUND")
+    from .plan_admin import is_archived
+    if is_archived(session,account_id):
+        raise ImportError("PLAN_ARCHIVED")
     existing_receipt = session.scalar(_receipt_query(batch))
     _matching_receipt(existing_receipt, digest, account_id)
     revision = session.get(ImportRevision, 1)
@@ -328,6 +331,9 @@ def _commit_in_session(session, preview_id, actor, *, skip_unchanged_history=Fal
         if existing_receipt is not None:
             return _receipt_result(existing_receipt, replayed=True)
         raise ImportError("PREVIEW_STALE")
+    from .plan_admin import is_archived
+    if is_archived(session,preview.account_id):
+        raise ImportError("PLAN_ARCHIVED")
     receipt = ImportReceipt(
         id=str(uuid4()), source=batch["source"], batch_id=batch["batch_id"],
         payload_hash=preview.payload_hash, account_id=preview.account_id,

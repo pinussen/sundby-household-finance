@@ -305,6 +305,9 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
     with database.session() as db:
         if any(db.get(Account, plan) is None for plan, _ in balances):
             raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+        from .plan_admin import is_archived
+        if any(is_archived(db,plan) for plan,_ in balances):
+            raise ValueError("BANKING_PLAN_ARCHIVED")
     reports = Counter()
     for payload, report in transactions:
         reports.update(import_booked(database, payload))
@@ -477,6 +480,9 @@ def main(argv=None):
                     plan = db.scalar(select(Account).where(Account.alias == args.plan))
                     if plan is None:
                         raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+                    from .plan_admin import is_archived
+                    if is_archived(db,plan.id):
+                        raise ValueError("BANKING_PLAN_ARCHIVED")
                     mappings = balance_binding(session, args.account, plan.id)
                     updated = {**session, "balance_bindings":mappings}
                     _check_plan_bindings([updated, *(read_bank_session(root, other) for other in BANKS if other != bank)])

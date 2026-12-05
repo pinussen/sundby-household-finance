@@ -52,10 +52,12 @@ def _status(session):
 
 def status(database,settings):
     with bank_lock(settings) as root:
-        banks={bank:_status(session) for bank,session in _sessions(root).items()}
+        sessions=_sessions(root)
+        banks={bank:_status(session) for bank,session in sessions.items()}
+        from .plan_admin import summaries
         with database.session() as db:
-            plans=[{"id":a.id,"alias":a.alias} for a in db.scalars(select(Account).order_by(Account.alias))]
-    return {"banks":banks,"plans":plans}
+            plans=summaries(db,sessions)
+    return {"banks":banks,"plans":[p for p in plans if not p["archived"]],"all_plans":plans}
 
 
 def set_auto(settings,bank,enabled):
@@ -73,6 +75,8 @@ def bind(database,settings,bank,alias,plan_id):
         if not session.get("balance_access"):raise ValueError("BANKING_BALANCE_CONSENT_REQUIRED")
         with database.session() as db:
             if db.get(Account,plan_id) is None:raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+            from .plan_admin import is_archived
+            if is_archived(db,plan_id):raise ValueError("BANKING_PLAN_ARCHIVED")
             # A plan with imported balance history belongs to that real
             # account. Never silently replace its baseline with another.
             for rec in db.scalars(select(CurrentRecord).where(CurrentRecord.account_id==plan_id,

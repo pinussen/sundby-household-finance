@@ -32,11 +32,11 @@ from .import_models import ImportPreview
 from .import_schema import ImportError as ImportFailure
 from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
-from .models import Account
+from .models import Account, PlanArchive
 from . import sync_service
 from .spending import classify_transaction, monthly_details
 from . import amex_csv, amex_pdf, amex_import
-from . import bank_reconcile_web, bank_admin
+from . import bank_reconcile_web, bank_admin, plan_admin
 
 
 COOKIE = "household_session"
@@ -91,6 +91,11 @@ class AmexPreviewInput(BaseModel):
 class AmexCommitInput(AmexPreviewInput):
     preview_token: str = Field(min_length=1,max_length=100)
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PlanArchiveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    archived: bool
 
 
 class BankAdminAutoInput(BaseModel):
@@ -462,6 +467,27 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             raise WebError(code, 409 if code in {"BANKING_BUSY","BANKING_RECONCILE_STALE",
                                                 "BANKING_RECONCILE_SELECTION_CONFLICT"} else 400) from None
 
+    def plan_admin_call(action):
+        try:
+            return _reply(action())
+        except DatabaseError:
+            raise
+        except ValueError as exc:
+            code=str(exc)
+            raise WebError(code if re.fullmatch(r"(?:PLAN|BANKING|SESSION|CONFIG|SYNC)_[A-Z0-9_]+",code) else "PLAN_ACTION_FAILED",409) from None
+
+    @app.post("/api/bank-admin/plans")
+    def create_plan(body: AccountInput,_user=Depends(require_bank_admin)):
+        return plan_admin_call(lambda: plan_admin.create(database,body.alias))
+
+    @app.post("/api/bank-admin/plans/{account_id}/rename")
+    def rename_plan(account_id:str,body:AccountInput,_user=Depends(require_bank_admin)):
+        return plan_admin_call(lambda: plan_admin.rename(database,account_id,body.alias))
+
+    @app.post("/api/bank-admin/plans/{account_id}/archive")
+    def archive_plan(account_id:str,body:PlanArchiveInput,_user=Depends(require_bank_admin)):
+        return plan_admin_call(lambda: plan_admin.set_archived(database,settings,account_id,body.archived))
+
     @app.get("/api/bank-admin")
     def bank_admin_status(_user=Depends(require_bank_admin)):
         return bank_review_call(lambda: bank_admin.status(database,settings))
@@ -511,7 +537,9 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     def accounts(_user=Depends(current_user)):
         with database.session() as session:
             rows = session.scalars(select(Account).order_by(Account.alias)).all()
-            return _reply({"accounts": [{"id": row.id, "alias": row.alias} for row in rows]})
+            archived=set(session.scalars(select(PlanArchive.account_id)))
+            return _reply({"accounts": [{"id": row.id, "alias": row.alias} for row in rows if row.id not in archived],
+                           "archived_accounts":[{"id": row.id, "alias": row.alias} for row in rows if row.id in archived]})
 
     @app.post("/api/accounts")
     async def add_account(request: Request, _user=Depends(current_user)):
