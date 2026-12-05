@@ -28,6 +28,55 @@ def _name(value):
     return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
 
 
+def _recipient_match(left, right):
+    """Recognize only bounded formatting/truncation variants.
+
+    Preserve loan numbers and explicit bankgiro identifiers. Never use
+    edit-distance, generic prefix matching or strip arbitrary digits.
+    """
+    left, right = _name(left), _name(right)
+    if not left or not right or "okänd mottagare" in (left,right):
+        return None
+    if left == right:
+        return "recipient_date"
+
+    def bankgiro(value):
+        # Bank UI sometimes appends "|bg 123-4567" while statement
+        # only contains " BG". Require the explicit terminal marker.
+        match = re.fullmatch(r"(.+?)\s*(?:\|\s*|\s+)bg(?:\s+([0-9]{3,4})-([0-9]{4}))?",value)
+        if not match:
+            return value, None
+        return match[1].strip(), (match[2]+match[3] if match[2] else None)
+
+    a, ag = bankgiro(left)
+    b, bg = bankgiro(right)
+    if a == b and len(a) >= 5 and not (ag and bg and ag != bg):
+        return "recipient_bankgiro"
+
+    # Amex statement may truncate the numeric suffix of a displayed
+    # payment recipient. The prefix must be long, structured and
+    # the company name identical; do not generalize to other names.
+    def amex(value):
+        return re.fullmatch(r"american express ([0-9]{4}/[0-9]{2,6})",value)
+    x,y=amex(left),amex(right)
+    if x and y:
+        short,long=sorted((x[1],y[1]),key=len)
+        if long.startswith(short) and 0<len(long)-len(short)<=2:
+            return "recipient_truncated"
+    return None
+
+
+def _booking_day_matches(day, scheduled):
+    delta = (day-scheduled).days
+    if 0 <= delta <= 3:
+        return True
+    # A payment due on Saturday/Sunday may be booked on the preceding
+    # Friday. Do not extend the early window to ordinary weekdays.
+    if scheduled.weekday() in (5,6):
+        return day == scheduled-timedelta(days=scheduled.weekday()-4)
+    return False
+
+
 def _ref(value):
     return value if isinstance(value, str) and re.fullmatch(r"[0-9]{2,40}", value) else None
 
@@ -62,8 +111,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
     """Return only unique full matches; reject collisions on either side.
 
     Strong invoice evidence requires reference, amount and a close date.
-    A signed payment from the same bank can alternatively match exact recipient, amount and
-    booking day (or the next three days). Never match an unsigned order,
+    A signed payment from the same bank can alternatively match a known recipient variant,
+    amount and compatible booking date. Never match an unsigned order,
     another bank's order, or a numeric amount by itself.
     """
     if bank not in {"seb","nordea"}:
@@ -108,7 +157,6 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             counts["needs_review"] += 1
             continue
         reference = _ref(row.get("payment_reference"))
-        name = _name(row["merchant"])
         source_id = _source_id(alias, row)
         rid = record_identity(source, ACTOR, plan_id, "booked_transaction", source_id)
         existing = by_id.get(rid)
@@ -139,7 +187,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             return bool(reference and reference == _ref(record.get("reference")))
 
         def name_match(record):
-            return bool(name and name != "okänd mottagare" and name == _name(record.get("counterparty")))
+            return _recipient_match(row["merchant"],record.get("counterparty"))
 
         def ref_conflict(record):
             return bool(reference and _ref(record.get("reference")) and not ref_match(record))
@@ -152,7 +200,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         eligible_payments = [p for p in plausible_payments if p.get("source")==bank
             and p.get("payment_state")=="scheduled" and _usable(p) and not ref_conflict(p)
             and (ref_match(p) or (p.get("bank_payment_date") and
-                 0 <= (day-date.fromisoformat(p["bank_payment_date"])).days <= 3))]
+                 _booking_day_matches(day,date.fromisoformat(p["bank_payment_date"]))))]
         nearby_invoices = [i for i in invoices if same_amount(i) and _near(i,day,7)
                            and i.get("invoice_state")!="cancelled"]
         plausible_invoices = [i for i in nearby_invoices if ref_match(i) or name_match(i)]
@@ -181,7 +229,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             return {"targets":ids,"record":make_record(payment,invoice),
                     "matches":[display(r) for r in targets],
                     "evidence":"reference" if any(ref_match(r) for r in targets)
-                      else "recipient_date" if any(name_match(r) for r in targets) else "amount_date"}
+                      else next((match for r in targets if (match:=name_match(r))),"amount_date")}
 
         if review is not None:
             entry["candidates"] = [display(p) for p in (nearby_payments+nearby_invoices)[:25]]
