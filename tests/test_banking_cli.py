@@ -320,3 +320,35 @@ def test_scheduled_sync_honors_pause_and_manual_sync_overrides(tmp_path,monkeypa
     assert cli.run_all_banks(None,None,root)["banks"]["seb"]["result"]=="BANKING_SYNC_DONE"
     assert len(calls)==1
     assert normalize_session(session([account(B,"synthetic-a")]),first)["auto_sync"] is False
+
+
+def test_rate_limit_persists_skips_without_extending_and_keeps_other_bank_running(tmp_path,monkeypatch):
+    from household_finance import banking_cli as cli
+    from household_finance.enable_banking import BankRateLimited
+    root=tmp_path/"secure"
+    seb=normalize_session(session([account(A,"synthetic-a")]))
+    raw=session([account(B,"synthetic-b")]);raw["aspsp"]=cli.BANKS["nordea"]
+    nordea=normalize_session(raw,bank="nordea")
+    save_session(root,seb);save_session(root/"nordea",nordea)
+    calls=[]
+    def fake(client,db,directory,current,**kwargs):
+        calls.append(current["bank"])
+        if current["bank"]=="seb":raise BankRateLimited("28800")
+        return {"result":"BANKING_SYNC_DONE"}
+    monkeypatch.setattr(cli,"run_sync",fake)
+    report=cli.run_all_banks(None,None,root)
+    assert report["banks"]["seb"]["error"]=="ENABLE_BANKING_HTTP_429"
+    stored=load_session(root)
+    until=stored["retry_not_before"]
+    assert cli._expiry(until)>datetime.now(timezone.utc)+timedelta(hours=7)
+    assert calls==["seb","nordea"]
+    assert cli.run_all_banks(None,None,root)["banks"]["seb"]["result"]=="BANKING_SYNC_DEFERRED"
+    assert calls==["seb","nordea","nordea"]
+    assert load_session(root)==stored
+    renewed=normalize_session(session([account(A,"synthetic-a")]),stored)
+    assert renewed["retry_not_before"]==until
+    assert cli.retry_active({"last_sync_result":{"error":"ENABLE_BANKING_HTTP_429",
+                            "at":datetime.now(timezone.utc).isoformat()}})
+    with pytest.raises(ValueError,match="BANKING_RATE_LIMIT_PAUSED"):
+        with cli.account_read_guard(root,stored):
+            pytest.fail("A blocked read must not run")

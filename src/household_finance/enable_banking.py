@@ -61,6 +61,13 @@ def load_session(directory: Path) -> dict:
     return data
 
 
+class BankRateLimited(RuntimeError):
+    """Only retain safe timing metadata from a 429 response."""
+    def __init__(self, retry_after=None):
+        super().__init__("ENABLE_BANKING_HTTP_429")
+        self.retry_after=retry_after
+
+
 class EnableBankingClient:
     def __init__(self, token, *, transport=None, base_url: str = API):
         if not token:
@@ -81,6 +88,8 @@ class EnableBankingClient:
             response.raise_for_status()
             payload = response.json()
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                raise BankRateLimited(exc.response.headers.get("Retry-After")) from None
             raise RuntimeError("ENABLE_BANKING_HTTP_" + str(exc.response.status_code)) from None
         except (httpx.HTTPError, ValueError):
             raise RuntimeError("ENABLE_BANKING_REQUEST_FAILED") from None

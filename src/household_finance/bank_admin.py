@@ -43,11 +43,11 @@ def _status(session):
     public_result=None
     if isinstance(result,dict):
         public_result={key:result[key] for key in ("at","error","result","inserted","updated","unchanged",
-                     "accepted","balance_accounts","from","to") if key in result}
+                     "accepted","balance_accounts","from","to","retry_not_before") if key in result}
     return {"connected":cli._expiry(session["valid_until"])>datetime.now(timezone.utc),
         "valid_until":session["valid_until"],"balance_access":session.get("balance_access") is True,
         "auto_sync":session.get("auto_sync",True) is True,"last_sync_on":session.get("last_sync_on"),
-        "last_sync_result":public_result,"accounts":accounts}
+        "last_sync_result":public_result,"retry_not_before":cli.retry_active(session),"accounts":accounts}
 
 
 def status(database,settings):
@@ -115,14 +115,9 @@ def sync(database,settings,bank,environ=None):
             session=sessions[bank]
             if not session:raise ValueError("BANKING_CONNECT_REQUIRED")
             directory=cli.bank_directory(root,bank)
-            try:
-                result=cli.run_sync(client,database,directory,session)
-            except Exception as exc:
-                result={"error":cli._error_code(exc)}
-                save_session(directory,{**session,"last_sync_result":{
-                    **result,"at":datetime.now(timezone.utc).isoformat()}})
-                return {"result":"BANKING_SYNC_PARTIAL","banks":{bank:result}}
-            return {"result":"BANKING_SYNC_DONE","banks":{bank:result}}
+            result=cli.sync_one(client,database,directory,session)
+            return {"result":"BANKING_SYNC_PARTIAL" if "error" in result else "BANKING_SYNC_DONE",
+                    "banks":{bank:result}}
 
 
 def _session_marker(session):
