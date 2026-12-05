@@ -10,6 +10,7 @@
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
   <script src="/assets/spending.js" defer></script>
+  <script src="/assets/bank-reconcile.js" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span> Ekonomikontroll</a><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></header>
@@ -28,6 +29,7 @@
       <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panelens delar">
         <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Översikt</button>
         <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
+        <button id="tab-reconcile-button" type="button" role="tab" aria-controls="tab-reconcile" aria-selected="false" tabindex="-1" data-tab="reconcile">Avstämning</button>
         <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
         <button id="tab-connections-button" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections">Kopplingar</button>
         <button id="tab-spending-button" type="button" role="tab" aria-controls="tab-spending" aria-selected="false" tabindex="-1" data-tab="spending">Utgifter</button>
@@ -73,6 +75,28 @@
         <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
       </section>
       </div>
+      <section id="tab-reconcile" class="tab-panel" role="tabpanel" aria-labelledby="tab-reconcile-button" tabindex="0" hidden>
+        <section class="panel">
+          <h2>Stäm av bokförda betalningar</h2>
+          <p>Kontrollera bankens bokförda utbetalningar mot fakturor och betalningsuppdrag i vald räkningsplan. Inget bokförs i panelen förrän du godkänner de valda kopplingarna. Ingen betalning skickas till banken.</p>
+          <div class="inline-form">
+            <label>Historik<select id="reconcile-days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90" selected>90 dagar</option></select></label>
+            <button type="button" id="reconcile-preview">Hämta matchningar</button>
+          </div>
+          <p id="reconcile-status" role="status" aria-live="polite"></p>
+          <div id="reconcile-review" hidden>
+            <p id="reconcile-summary"></p>
+            <div class="inline-form">
+              <label>Visa<select id="reconcile-filter"><option value="action">Förslag och osäkra träffar</option><option value="all">Alla utbetalningar</option><option value="needs_review">Behöver granskas</option></select></label>
+              <button type="button" id="reconcile-select-suggested" class="quiet">Välj entydiga förslag</button>
+              <button type="button" id="reconcile-clear" class="quiet">Rensa val</button>
+            </div>
+            <div class="table-scroll"><table class="reconcile-table"><thead><tr><th>Bokförd banktransaktion</th><th>Möjlig faktura / betalning</th><th>Ditt val</th></tr></thead><tbody id="reconcile-rows"></tbody></table></div>
+            <p class="small muted">Omarkerade rader hoppas över i denna avstämning. Osäkra kopplingar utan säkert granskningsalternativ kan inte importeras. Underlaget gäller i 30 minuter och kan bli inaktuellt om en ny synk eller import ändrar uppgifterna.</p>
+            <button type="button" id="reconcile-commit" disabled>Godkänn valda kopplingar (0)</button>
+          </div>
+        </section>
+      </section>
       <section id="tab-import" class="tab-panel" role="tabpanel" aria-labelledby="tab-import-button" tabindex="0" hidden>
       <section id="extension-sync-panel" class="panel">
         <div class="section-heading"><div><span class="eyebrow">FRÅN WEBBLÄSAREN</span><h2>Avläsningar från SEB</h2></div><button id="sync-reload" type="button" class="quiet">Hämta avläsningar</button></div>
