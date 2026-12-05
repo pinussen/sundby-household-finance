@@ -231,7 +231,8 @@ def test_legacy_binding_recovers_only_original_primary_from_alias():
     assert renewed["accounts"][1]["alias"] == alias
     assert renewed["accounts"][0]["alias"] != alias
     assert renewed["balance_bindings"] == {alias:A}
-    assert renewed["last_sync_on"] == "2030-01-05"
+    # The newly discovered account has never been synced.
+    assert renewed["last_sync_on"] is None
     assert renewed["bindings"][0]["primary_hash"] == "original"
     first["bindings"][0]["hashes"] = ["other-primary","shared"]
     with pytest.raises(ValueError, match="BANKING_ACCOUNT_CONFLICT"):
