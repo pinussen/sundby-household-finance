@@ -423,6 +423,29 @@ def build_overview(
         if payment.get("payment_state") == "booked" and _id(payment) not in linked_payment_ids:
             actuals.append({**payment, "linked_payment_id": _id(payment)})
 
+    # Booked history is separate from future cash events. It remains visible
+    # after reconciliation, even when no invoice needs further action.
+    payment_history=[]
+    for transaction in actuals:
+        payment=payments.get(transaction.get("linked_payment_id"),{})
+        invoice_id=transaction.get("linked_invoice_id") or payment.get("linked_invoice_id")
+        invoice=by_id.get(invoice_id,{})
+        booked_day=_day(transaction.get("booked_date"))
+        exact_time=_instant(transaction.get("effective_at")) or _instant(transaction.get("bank_debit_at"))
+        if not booked_day and exact_time:
+            booked_day=exact_time.astimezone(STOCKHOLM).date()
+        if not booked_day and transaction.get("record_type")=="payment":
+            booked_day=_day(transaction.get("bank_payment_date"))
+        payment_history.append({"record_id":_id(transaction),
+            "counterparty":transaction.get("counterparty"),"amount_minor":_amount(transaction),
+            "currency":transaction.get("currency","SEK"),"direction":transaction.get("direction","out"),
+            "date":booked_day.isoformat() if booked_day else None,
+            "source":transaction.get("source"),"record_type":transaction.get("record_type"),
+            "linked_invoice":bool(invoice),"linked_payment":bool(payment),
+            "invoice_counterparty":invoice.get("counterparty"),
+            "needs_review":not _trusted(transaction) or bool(booked_day and booked_day>as_of)})
+    payment_history.sort(key=lambda r:(r["date"] or "",r["record_id"]),reverse=True)
+
     for transaction in actuals:
         value = _amount(transaction)
         if value is None or transaction.get("currency", "SEK") != "SEK":
@@ -718,6 +741,7 @@ def build_overview(
             "available_minor": _amount(available_balance) if available_balance else None,
         },
         "invoices": invoice_rows, "events": sorted(events, key=_sort_event),
+        "payment_history":payment_history,
         **scenarios["planned"], "scenarios": scenarios,
         "warnings": warnings, "unknown_items": unknown,
         "last_observations": last_observations, "provisional": bool(warnings or unknown),
