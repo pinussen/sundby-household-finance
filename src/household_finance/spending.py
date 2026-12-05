@@ -192,8 +192,8 @@ EXPENSE_TYPES = {"purchase", "refund", "fee", "interest"}
 EVENT_TYPES = EXPENSE_TYPES | {"transfer", "card_payment", "unknown"}
 
 
-def effective_event_type(tx):
-    event = tx.manual_event_type or tx.event_type
+def effective_event_type(tx, inferred=None):
+    event = tx.manual_event_type or (inferred if tx.event_type=="unknown" and inferred else tx.event_type)
     if (event not in EVENT_TYPES
             or (event in {"purchase", "fee", "interest"} and tx.amount_minor >= 0)
             or (event == "refund" and tx.amount_minor <= 0)):
@@ -238,13 +238,32 @@ def monthly_details(database, year: int, month: int) -> dict:
         ).all()
         if len(rows) > 10000:
             raise ValueError("SPENDING_REPORT_TOO_LARGE")
-        return {"accounts": [{"id": a.id, "alias": a.alias, "kind": a.kind, "currency": a.currency} for a in accounts],
-                "rows": [{"id": tx.id, "account_id": acct.id, "account": acct.alias, "merchant": tx.merchant,
-                          "date": tx.booked_on.isoformat(), "amount_minor": tx.amount_minor, "currency": tx.currency,
-                          "event_type": effective_event_type(tx), "provider_event_type": tx.event_type,
-                          "manual_event_type": tx.manual_event_type, "manual_category": tx.manual_category,
-                          "category": tx.manual_category or tx.category}
-                         for tx, acct in rows]}
+        from .spending_evidence import evidence_for_month, display_alias
+        evidence, labels = evidence_for_month(session, rows, accounts)
+        def label(acct):
+            return labels.get(acct.id, display_alias(acct.alias))
+        result=[]
+        for tx,acct in rows:
+            match=evidence.get(tx.id)
+            inferred=match["event_type"] if match else None
+            automatic=inferred if tx.event_type=="unknown" and inferred else tx.event_type
+            # A confirmed Amex settlement is not consumption, even if a
+            # provider mislabels it as a purchase. Explicit manual choices
+            # remain authoritative and are never overwritten.
+            if inferred=="card_payment":
+                automatic="card_payment"
+            event=tx.manual_event_type or automatic
+            if ((event in {"purchase","fee","interest"} and tx.amount_minor>=0)
+                    or (event=="refund" and tx.amount_minor<=0) or event not in EVENT_TYPES):
+                event="unknown"
+            result.append({"id":tx.id,"account_id":acct.id,"account":label(acct),"merchant":tx.merchant,
+                "date":tx.booked_on.isoformat(),"amount_minor":tx.amount_minor,"currency":tx.currency,
+                "event_type":event,"provider_event_type":tx.event_type,"automatic_event_type":automatic,
+                "manual_event_type":tx.manual_event_type,"manual_category":tx.manual_category,
+                "category":tx.manual_category or tx.category or (match["category"] if match else None),
+                "reconciliation":({k:match[k] for k in ("plan","invoice","payment","counterparty")} if match else None)})
+        return {"accounts":[{"id":a.id,"alias":label(a),"kind":a.kind,"currency":a.currency} for a in accounts],
+                "rows":result}
 
 
 def monthly_spending(database, year: int, month: int) -> list[dict]:

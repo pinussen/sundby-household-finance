@@ -19,6 +19,7 @@ test("spending excludes invoice settlements, supports account filter and clears 
   const response={accounts:[{id:"card",alias:"Invented card"},{id:"bank",alias:"Invented bank"}],
     rows:[row("purchase","card","purchase","-1234"),row("refund","card","refund","200"),
           row("settlement","bank","card_payment","-1034"),row("unknown","bank","unknown","-1234")]};
+  response.rows[3].reconciliation={invoice:true,payment:true,plan:"Invented bills"};
   const calls=[];
   window.api=async (path,options)=>{calls.push({path,options});return response;};
   window.eval(tabs);window.eval(spending);
@@ -28,6 +29,14 @@ test("spending excludes invoice settlements, supports account filter and clears 
   assert.equal($("spending-rows").children.length,4);
   assert.match($("spending-summary").textContent,/10,34/);
   assert.match($("spending-status").textContent,/1 med okänd typ/);
+  assert.match($("spending-rows").textContent,/Avstämd · Faktura/);
+  $("spending-filter").value="unknown";
+  $("spending-filter").dispatchEvent(new window.Event("change"));
+  assert.equal($("spending-rows").children.length,1);
+  assert.match($("spending-rows").textContent,/utgiftstyp ej fastställd/);
+  assert.match($("spending-summary").textContent,/10,34/);
+  $("spending-filter").value="all";
+  $("spending-filter").dispatchEvent(new window.Event("change"));
   $("spending-account").value="bank";
   $("spending-account").dispatchEvent(new window.Event("change"));
   assert.equal($("spending-rows").children.length,2);

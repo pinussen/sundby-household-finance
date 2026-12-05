@@ -87,7 +87,8 @@
           </details>
           <h3>Nettoutgift per kategori och valuta</h3>
           <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Valuta</th><th class="number">Nettoutgift</th></tr></thead><tbody id="spending-summary"></tbody></table></div>
-          <h3>Bokförda transaktioner</h3><p class="muted small">Granska särskilt okända poster. En manuell klassificering bevaras vid ny hämtning.</p>
+          <h3>Bokförda transaktioner</h3><p class="muted small">Avstämda fakturor och betalningar visas med sin koppling. En avstämd betalning är inte alltid en utgift. En manuell klassificering bevaras vid ny hämtning.</p>
+          <label>Visa<select id="spending-filter"><option value="all">Alla transaktioner</option><option value="unknown">Okänd typ</option><option value="reconciled">Avstämda betalningar</option></select></label>
           <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th class="number">Belopp</th><th>Typ</th><th>Kategori</th><th>Ändra</th></tr></thead><tbody id="spending-rows"></tbody></table></div>
         </section>
       </section>
