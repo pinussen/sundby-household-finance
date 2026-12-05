@@ -34,8 +34,8 @@ from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
 from . import sync_service
-from .spending import classify_transaction, monthly_details, import_booked
-from . import amex_csv
+from .spending import classify_transaction, monthly_details
+from . import amex_csv, amex_pdf, amex_import
 from . import bank_reconcile_web
 
 
@@ -88,6 +88,7 @@ class AmexPreviewInput(BaseModel):
 
 class AmexCommitInput(AmexPreviewInput):
     preview_token: str = Field(min_length=1,max_length=100)
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class BankReviewInput(BaseModel):
@@ -145,6 +146,18 @@ async def _body(request: Request, limit=2 * 1024 * 1024) -> bytes:
         size += len(chunk)
         if size > limit:
             raise WebError("IMPORT_TOO_LARGE", 413)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _pdf_body(request: Request) -> bytes:
+    if request.headers.get("content-type","").split(";",1)[0].lower()!="application/pdf":
+        raise WebError("AMEX_PDF_CONTENT_TYPE_REQUIRED",415)
+    chunks,size=[],0
+    async for chunk in request.stream():
+        size+=len(chunk)
+        if size>amex_pdf.MAX_PDF_BYTES:
+            raise WebError("IMPORT_TOO_LARGE",413)
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -312,32 +325,82 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         response.delete_cookie(COOKIE, path="/", secure=config.secure_cookie, httponly=True, samesite="strict")
         return response
 
+    def amex_error(exc):
+        code=str(exc)
+        return WebError(code if re.fullmatch(r"AMEX_[A-Z0-9_]+",code) else "AMEX_FILE_INVALID",
+                        409 if code in {"AMEX_REFERENCE_CONFLICT","AMEX_PREVIEW_EXPIRED",
+                                        "AMEX_PREVIEW_STALE","AMEX_OVERLAP_REVIEW_REQUIRED"} else 400)
+
     @app.post("/api/spending/amex/preview")
     async def amex_preview(request: Request, user=Depends(current_user)):
         value=AmexPreviewInput.model_validate_json(await _body(request, 8*1024*1024))
         try:
-            report=await run_in_threadpool(partial(amex_csv.preview,value.csv_text,
-                date_order=value.date_order,positive_charges=value.positive_charges))
-            report["preview_token"]=amex_csv.token(amex_preview_secret,user["username"],value.csv_text,
-                value.date_order,value.positive_charges)
-            return _reply(report)
+            def prepare():
+                payload,skipped=amex_csv.parse_activity(value.csv_text,date_order=value.date_order,
+                    positive_charges=value.positive_charges)
+                report=amex_import.preview_csv(database,payload)
+                report["duplicates_in_file"]=skipped
+                if not report["counts"]["conflict"]:
+                    report["preview_token"]=amex_csv.token(amex_preview_secret,user["username"],
+                        value.csv_text+"\x00"+report["fingerprint"],value.date_order,value.positive_charges)
+                return report
+            return _reply(await run_in_threadpool(prepare))
         except ValueError as exc:
-            code=str(exc)
-            raise WebError(code if re.fullmatch(r"AMEX_[A-Z0-9_]+",code) else "AMEX_FILE_INVALID") from None
+            raise amex_error(exc) from None
 
     @app.post("/api/spending/amex/commit")
     async def amex_commit(request: Request, user=Depends(current_user)):
         value=AmexCommitInput.model_validate_json(await _body(request,8*1024*1024))
         try:
-            amex_csv.verify_token(amex_preview_secret,user["username"],value.csv_text,
-                value.date_order,value.positive_charges,value.preview_token)
-            payload,_=await run_in_threadpool(partial(amex_csv.parse_activity,value.csv_text,
-                date_order=value.date_order,positive_charges=value.positive_charges))
-            return _reply(await run_in_threadpool(partial(import_booked,database,payload,reject_changes=True)))
+            amex_csv.verify_token(amex_preview_secret,user["username"],
+                value.csv_text+"\x00"+value.fingerprint,value.date_order,value.positive_charges,value.preview_token)
+            def commit():
+                payload,_=amex_csv.parse_activity(value.csv_text,date_order=value.date_order,
+                    positive_charges=value.positive_charges)
+                return amex_import.commit_csv(database,payload,value.fingerprint)
+            return _reply(await run_in_threadpool(commit))
         except ValueError as exc:
-            code=str(exc)
-            raise WebError(code if re.fullmatch(r"AMEX_[A-Z0-9_]+",code) else "AMEX_FILE_INVALID",
-                           409 if code in {"AMEX_REFERENCE_CONFLICT","AMEX_PREVIEW_EXPIRED"} else 400) from None
+            raise amex_error(exc) from None
+
+    def amex_plan(request):
+        plan=request.headers.get("x-amex-plan") or None
+        if plan is not None and not re.fullmatch(r"[a-f0-9-]{36}",plan):
+            raise WebError("AMEX_PLAN_INVALID")
+        return plan
+
+    @app.post("/api/spending/amex/pdf/preview")
+    async def amex_pdf_preview(request: Request, user=Depends(current_user)):
+        plan=amex_plan(request)
+        raw=await _pdf_body(request)
+        try:
+            def prepare():
+                statement=amex_pdf.parse_pdf(raw)
+                report=amex_import.preview_pdf(database,statement,plan)
+                if not report["counts"]["conflict"] and report["invoice"]["action"]!="conflict":
+                    context=sha256(raw).hexdigest()+":"+(plan or "")+":"+report["fingerprint"]
+                    report["preview_token"]=amex_csv.token(amex_preview_secret,user["username"],context,"pdf",True)
+                return report
+            return _reply(await run_in_threadpool(prepare))
+        except ValueError as exc:
+            raise amex_error(exc) from None
+
+    @app.post("/api/spending/amex/pdf/commit")
+    async def amex_pdf_commit(request: Request, user=Depends(current_user)):
+        plan=amex_plan(request)
+        raw=await _pdf_body(request)
+        fingerprint=request.headers.get("x-amex-fingerprint","")
+        token=request.headers.get("x-amex-preview","")
+        if not re.fullmatch(r"[a-f0-9]{64}",fingerprint):
+            raise WebError("AMEX_PREVIEW_INVALID")
+        try:
+            context=sha256(raw).hexdigest()+":"+(plan or "")+":"+fingerprint
+            amex_csv.verify_token(amex_preview_secret,user["username"],context,"pdf",True,token)
+            def commit():
+                statement=amex_pdf.parse_pdf(raw)
+                return amex_import.commit_pdf(database,statement,plan,user["username"],fingerprint)
+            return _reply(await run_in_threadpool(commit))
+        except ValueError as exc:
+            raise amex_error(exc) from None
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):
