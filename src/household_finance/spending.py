@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 import re
+import unicodedata
 
 from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, mapped_column
@@ -70,6 +72,54 @@ class SpendingRule(Base):
     id: Mapped[str] = mapped_column(NonemptyText(36), primary_key=True, default=_new_id)
     merchant_pattern: Mapped[str] = mapped_column(NonemptyText(200), nullable=False, unique=True)
     category: Mapped[str] = mapped_column(NonemptyText(100), nullable=False)
+
+
+class LearnedSpendingRule(Base):
+    """Explicit user opt-in: exact normalized name, account and direction."""
+    __tablename__ = "learned_spending_rules"
+    __table_args__ = (
+        UniqueConstraint("account_id","merchant_key","direction",name="uq_learned_spending_rule"),
+        CheckConstraint("direction IN ('in','out')",name="direction"),
+    )
+    id: Mapped[str] = mapped_column(NonemptyText(36),primary_key=True,default=_new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    merchant_key: Mapped[str] = mapped_column(String(64),nullable=False)
+    direction: Mapped[str] = mapped_column(String(3),nullable=False)
+    event_type: Mapped[str | None] = mapped_column(String(20),nullable=True)
+    category: Mapped[str | None] = mapped_column(String(100),nullable=True)
+
+
+DEFAULT_CATEGORIES = ("Livsmedel","Restaurang och café","Boende","El och energi","Sophämtning",
+    "Avfall och återvinning","Vatten och avlopp","Försäkring","Lån","Kreditkort","Transport",
+    "Bil","Kollektivtrafik","Hälsa","Kläder","Hem och trädgård","Abonnemang","Telefon och internet",
+    "Nöjen","Resor","Barn och familj","Sparande","Övrigt")
+
+
+def _learned_key(tx):
+    name=" ".join(unicodedata.normalize("NFKC",tx.merchant).casefold().split())
+    return (tx.account_id,sha256(name.encode()).hexdigest(),"in" if tx.amount_minor>0 else "out")
+
+
+def _can_learn(tx):
+    name=" ".join(unicodedata.normalize("NFKC",tx.merchant).casefold().split())
+    return bool(name and name not in {"okänd mottagare","unknown","okänd","unknown recipient"})
+
+
+def _automatic(tx,match,rule):
+    inferred=match["event_type"] if match else None
+    event=inferred if tx.event_type=="unknown" and inferred else tx.event_type
+    if rule and rule.event_type:
+        event=rule.event_type
+    # Never let a learned rule turn confirmed card-bill settlement into
+    # consumption. An explicit per-transaction manual choice still wins.
+    if inferred=="card_payment":
+        event="card_payment"
+    category=(rule.category if rule else None) or tx.category or (match["category"] if match else None)
+    if tx.manual_category and tx.category==tx.manual_category:
+        # tx.category also caches manual values; don't use it as automatic
+        # fallback when the manual override is being cleared.
+        category=(rule.category if rule else None) or (match["category"] if match else None)
+    return event,category
 
 
 def _minor(value: object) -> int:
@@ -201,12 +251,15 @@ def effective_event_type(tx, inferred=None):
     return event
 
 
-def classify_transaction(database, transaction_id, event_type=None, category=None):
+def classify_transaction(database, transaction_id, event_type=None, category=None, *,
+                         remember_merchant=False, forget_merchant=False):
     if event_type is not None and event_type not in EVENT_TYPES:
         raise ValueError("INVALID_EVENT_TYPE")
     if category is not None and (not isinstance(category, str) or not category.strip()
                                  or len(category) > 100 or any(ord(c) < 32 for c in category)):
         raise ValueError("INVALID_CATEGORY")
+    if type(remember_merchant) is not bool or type(forget_merchant) is not bool or (remember_merchant and forget_merchant):
+        raise ValueError("INVALID_RULE")
     with database.session() as session:
         tx = session.get(SpendingTransaction, transaction_id)
         if tx is None:
@@ -214,6 +267,35 @@ def classify_transaction(database, transaction_id, event_type=None, category=Non
         if (event_type in {"purchase", "fee", "interest"} and tx.amount_minor >= 0
                 or event_type == "refund" and tx.amount_minor <= 0):
             raise ValueError("INVALID_DIRECTION")
+        if remember_merchant or forget_merchant:
+            from sqlalchemy import update
+            from .import_models import ImportRevision
+            session.execute(update(ImportRevision).where(ImportRevision.id==1)
+                            .values(revision=ImportRevision.revision))
+            account_id,key,direction=_learned_key(tx)
+            rule=session.scalar(select(LearnedSpendingRule).where(
+                LearnedSpendingRule.account_id==account_id,LearnedSpendingRule.merchant_key==key,
+                LearnedSpendingRule.direction==direction))
+            if forget_merchant:
+                if rule:
+                    session.delete(rule)
+            else:
+                if not _can_learn(tx):
+                    raise ValueError("INVALID_RULE")
+                from .spending_evidence import evidence_for_month
+                acct=session.get(FinancialAccount,tx.account_id)
+                evidence,_=evidence_for_month(session,[(tx,acct)],[acct])
+                automatic,automatic_category=_automatic(tx,evidence.get(tx.id),rule)
+                learned_type=event_type or automatic
+                learned_type=None if learned_type=="unknown" else learned_type
+                learned_category=category.strip() if category is not None else automatic_category
+                if not learned_type and not learned_category:
+                    raise ValueError("INVALID_RULE")
+                if rule is None:
+                    rule=LearnedSpendingRule(account_id=account_id,merchant_key=key,direction=direction)
+                    session.add(rule)
+                rule.event_type=learned_type
+                rule.category=learned_category
         tx.manual_event_type = event_type
         tx.manual_category = category.strip() if category is not None else None
         if tx.manual_category is None:
@@ -242,16 +324,15 @@ def monthly_details(database, year: int, month: int) -> dict:
         evidence, labels = evidence_for_month(session, rows, accounts)
         def label(acct):
             return labels.get(acct.id, display_alias(acct.alias))
+        learned={(r.account_id,r.merchant_key,r.direction):r for r in session.scalars(select(LearnedSpendingRule))}
+        categories=set(DEFAULT_CATEGORIES)
+        categories.update(v for v in session.scalars(select(SpendingTransaction.category).distinct()) if v)
+        categories.update(r.category for r in learned.values() if r.category)
         result=[]
         for tx,acct in rows:
             match=evidence.get(tx.id)
-            inferred=match["event_type"] if match else None
-            automatic=inferred if tx.event_type=="unknown" and inferred else tx.event_type
-            # A confirmed Amex settlement is not consumption, even if a
-            # provider mislabels it as a purchase. Explicit manual choices
-            # remain authoritative and are never overwritten.
-            if inferred=="card_payment":
-                automatic="card_payment"
+            rule=learned.get(_learned_key(tx))
+            automatic,automatic_category=_automatic(tx,match,rule)
             event=tx.manual_event_type or automatic
             if ((event in {"purchase","fee","interest"} and tx.amount_minor>=0)
                     or (event=="refund" and tx.amount_minor<=0) or event not in EVENT_TYPES):
@@ -260,10 +341,11 @@ def monthly_details(database, year: int, month: int) -> dict:
                 "date":tx.booked_on.isoformat(),"amount_minor":tx.amount_minor,"currency":tx.currency,
                 "event_type":event,"provider_event_type":tx.event_type,"automatic_event_type":automatic,
                 "manual_event_type":tx.manual_event_type,"manual_category":tx.manual_category,
-                "category":tx.manual_category or tx.category or (match["category"] if match else None),
+                "category":tx.manual_category or automatic_category,"automatic_category":automatic_category,
+                "learned_rule":bool(rule),"can_learn":_can_learn(tx),
                 "reconciliation":({k:match[k] for k in ("plan","invoice","payment","counterparty")} if match else None)})
         return {"accounts":[{"id":a.id,"alias":label(a),"kind":a.kind,"currency":a.currency} for a in accounts],
-                "rows":result}
+                "rows":result,"categories":sorted(categories,key=str.casefold)}
 
 
 def monthly_spending(database, year: int, month: int) -> list[dict]:
