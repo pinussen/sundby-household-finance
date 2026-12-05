@@ -149,3 +149,46 @@ def test_reconciliation_requires_exact_account_and_transaction_identity(storage)
                 "amount_minor":12345,"booked_date":"2026-11-02"}))
     row=monthly_details(db,2026,11)["rows"][0]
     assert row["event_type"]=="unknown" and row["reconciliation"] is None
+
+
+def test_remember_merchant_is_explicit_scoped_and_retroactive(storage):
+    from household_finance.spending import classify_transaction,monthly_details
+    db,_=storage
+    a=purchase("a",merchant="Invented service",type="unknown")
+    b=purchase("b",merchant="  INVENTED   SERVICE ",type="unknown")
+    credit=purchase("credit",merchant="Invented service",amount="10.00",type="unknown")
+    other=purchase("other",merchant="Invented service annex",type="unknown")
+    import_booked(db,payload(a,b,credit,other))
+    with db.session() as session:
+        ids={r.source_id:r.id for r in session.scalars(select(SpendingTransaction))}
+    classify_transaction(db,ids["b"],"fee","Custom")
+    classify_transaction(db,ids["a"],"purchase","Sophämtning",remember_merchant=True)
+    future=purchase("future",merchant="Invented service",type="unknown",booked_on="2026-12-03")
+    import_booked(db,payload(future))
+    p=payload(purchase("different-account",merchant="Invented service",type="unknown"))
+    p["account"]["alias"]="invented-card-02"
+    import_booked(db,p)
+    rows={r["id"]:r for r in monthly_details(db,2026,11)["rows"]}
+    assert rows[ids["a"]]["learned_rule"]
+    assert rows[ids["b"]]["event_type"]=="fee" and rows[ids["b"]]["category"]=="Custom"
+    assert rows[ids["b"]]["automatic_category"]=="Sophämtning"
+    assert rows[ids["credit"]]["event_type"]=="unknown"
+    assert rows[ids["other"]]["event_type"]=="unknown"
+    assert next(r for r in rows.values() if r["account"]=="invented-card-02")["event_type"]=="unknown"
+    dec=monthly_details(db,2026,12)
+    assert dec["rows"][0]["event_type"]=="purchase" and dec["rows"][0]["category"]=="Sophämtning"
+    assert "Sophämtning" in dec["categories"] and "Custom" in dec["categories"]
+    classify_transaction(db,ids["a"],None,None,forget_merchant=True)
+    assert monthly_details(db,2026,12)["rows"][0]["event_type"]=="unknown"
+    assert next(r for r in monthly_details(db,2026,11)["rows"] if r["id"]==ids["b"])["category"]=="Custom"
+
+
+def test_remember_automatic_category_without_individual_override(storage):
+    from household_finance.spending import classify_transaction,monthly_details
+    db,_=storage
+    import_booked(db,payload(purchase("a"),purchase("b")))
+    rows=monthly_details(db,2026,11)["rows"]
+    classify_transaction(db,rows[0]["id"],None,"New category",remember_merchant=True)
+    rows=monthly_details(db,2026,11)["rows"]
+    assert all(r["category"]=="New category" and r["learned_rule"] for r in rows)
+    assert sum(r["manual_category"] is None for r in rows)==1

@@ -77,6 +77,8 @@ class SpendingClassificationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     event_type: Literal["purchase", "refund", "fee", "interest", "transfer", "card_payment", "unknown"] | None = None
     category: str | None = Field(default=None, min_length=1, max_length=100)
+    remember_merchant: bool = False
+    forget_merchant: bool = False
 
 
 class AmexPreviewInput(BaseModel):
@@ -418,7 +420,8 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         if not re.fullmatch(r"[0-9a-f-]{36}", transaction_id):
             raise WebError("INVALID_REQUEST")
         try:
-            classify_transaction(database, transaction_id, body.event_type, body.category)
+            classify_transaction(database, transaction_id, body.event_type, body.category,
+                                 remember_merchant=body.remember_merchant,forget_merchant=body.forget_merchant)
         except ValueError:
             raise WebError("INVALID_SPENDING_CLASSIFICATION") from None
         return _reply({"ok": True})
