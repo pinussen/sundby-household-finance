@@ -2,9 +2,9 @@
 (() => {
   const $ = id => document.getElementById(id);
   if (!$("spending-month")) return;
-  const types = {purchase:"Köp",refund:"Retur",fee:"Avgift",interest:"Ränta",transfer:"Överföring",card_payment:"Kortfakturabetalning",unknown:"Okänd"};
+  const types = {purchase:"Utgift",refund:"Retur",fee:"Avgift",interest:"Ränta",transfer:"Överföring",card_payment:"Kortfakturabetalning",unknown:"Okänd"};
   const expenses = new Set(["purchase","refund","fee","interest"]);
-  let generation = 0, active = false, data = null;
+  let generation = 0, active = false, data = null, editing = null;
   const status = text => {$("spending-status").textContent = text;};
   function money(value) {
     const n = BigInt(value), a = n < 0n ? -n : n;
@@ -22,7 +22,7 @@
   }
   function clear() {
     generation++;
-    data = null;
+    data = null; editing = null;
     $("spending-summary").replaceChildren();
     $("spending-rows").replaceChildren();
     $("spending-account").replaceChildren();
@@ -68,31 +68,74 @@
         const note=document.createElement("small");note.textContent="Avstämd, utgiftstyp ej fastställd";typeCell.append(note);
       }
       cell(tr,row.category || "—");
-      const controls=cell(tr,""), select=document.createElement("select"), category=document.createElement("input"), save=document.createElement("button");
-      select.setAttribute("aria-label","Manuell transaktionstyp");
-      option(select,"","Automatisk ("+(types[row.automatic_event_type||row.provider_event_type]||"Okänd")+")");
-      for(const [value,label] of Object.entries(types)) {
-        if((["purchase","fee","interest"].includes(value) && BigInt(row.amount_minor)>=0n) ||
-           (value==="refund" && BigInt(row.amount_minor)<=0n)) continue;
-        option(select,value,label);
+      const controls=cell(tr,"");
+      const edit=document.createElement("button");
+      edit.type="button";edit.className="quiet";edit.textContent="Ändra";
+      edit.setAttribute("aria-label","Ändra "+row.merchant+" "+row.date);
+      if(editing!==row.id){
+        edit.addEventListener("click",()=>{editing=row.id;render();});
+        controls.append(edit);
+        if(row.learned_rule){
+          const note=document.createElement("small");note.textContent="Sparad regel";controls.append(note);
+        }
+      }else{
+        const select=document.createElement("select"),category=document.createElement("input"),
+          remember=document.createElement("input"),forget=document.createElement("input"),
+          save=document.createElement("button"),cancel=document.createElement("button");
+        const auto=row.automatic_event_type||row.provider_event_type;
+        select.setAttribute("aria-label","Manuell transaktionstyp");
+        option(select,"","Automatisk ("+(types[auto]||"Okänd")+")");
+        for(const [value,label] of Object.entries(types)){
+          if((["purchase","fee","interest"].includes(value)&&BigInt(row.amount_minor)>=0n)||
+             (value==="refund"&&BigInt(row.amount_minor)<=0n))continue;
+          option(select,value,label);
+        }
+        select.value=row.manual_event_type||"";
+        category.type="text";category.maxLength=100;category.value=row.manual_category||"";
+        category.placeholder=row.automatic_category?"Automatisk: "+row.automatic_category:"Välj eller skriv kategori";
+        category.setAttribute("aria-label","Manuell kategori");
+        category.setAttribute("list","spending-categories");
+        const list=$("spending-categories");list.replaceChildren();
+        for(const value of data.categories||[])option(list,value,value);
+        const rememberLabel=document.createElement("label");
+        rememberLabel.className="checkbox";remember.type="checkbox";
+        remember.disabled=row.can_learn===false;
+        rememberLabel.append(remember,document.createTextNode(row.learned_rule?"Uppdatera sparad regel":"Kom ihåg för denna mottagare"));
+        const scope=document.createElement("small");
+        scope.textContent="Samma mottagare, konto och betalningsriktning. Gäller även äldre poster.";
+        const forgetLabel=document.createElement("label");
+        forgetLabel.className="checkbox";forget.type="checkbox";
+        forgetLabel.append(forget,document.createTextNode("Ta bort sparad regel"));
+        forgetLabel.hidden=!row.learned_rule;
+        save.type="button";save.textContent="Spara";save.disabled=true;
+        cancel.type="button";cancel.className="quiet";cancel.textContent="Avbryt";
+        const changed=()=>{save.disabled=!(select.value!==(row.manual_event_type||"")||
+          category.value.trim()!==(row.manual_category||"")||remember.checked||forget.checked);};
+        select.addEventListener("change",changed);category.addEventListener("input",changed);
+        remember.addEventListener("change",()=>{if(remember.checked)forget.checked=false;changed();});
+        forget.addEventListener("change",()=>{if(forget.checked)remember.checked=false;changed();});
+        cancel.addEventListener("click",()=>{editing=null;render();});
+        save.addEventListener("click",async()=>{
+          const requestGeneration=generation;
+          save.disabled=true;
+          for(const node of [select,category,remember,forget,cancel])node.disabled=true;
+          try{
+            await api("/api/spending/"+encodeURIComponent(row.id)+"/classification",{
+              method:"POST",body:JSON.stringify({event_type:select.value||null,category:category.value.trim()||null,
+                remember_merchant:remember.checked,forget_merchant:forget.checked})
+            });
+            if(active&&generation===requestGeneration){editing=null;await load();}
+          }catch{
+            if(active&&generation===requestGeneration){
+              status("Klassificeringen kunde inte sparas.");
+              for(const node of [select,category,forget,cancel])node.disabled=false;
+              remember.disabled=row.can_learn===false;
+              changed();
+            }
+          }
+        });
+        controls.append(select,category,rememberLabel,scope,forgetLabel,save,cancel);
       }
-      select.value=row.manual_event_type || "";
-      category.type="text";category.maxLength=100;category.value=row.manual_category || "";
-      category.placeholder="Manuell kategori"; category.setAttribute("aria-label","Manuell kategori");
-      save.type="button";save.textContent="Spara";
-      save.addEventListener("click",async()=>{
-        const requestGeneration=generation;
-        save.disabled=true;
-        try {
-          await api("/api/spending/"+encodeURIComponent(row.id)+"/classification", {
-            method:"POST", body:JSON.stringify({event_type:select.value || null,category:category.value.trim() || null})
-          });
-          if(active && generation===requestGeneration) await load();
-        } catch {
-          if(active && generation===requestGeneration) status("Klassificeringen kunde inte sparas.");
-        } finally {save.disabled=false;}
-      });
-      controls.append(select,category,save);
       $("spending-rows").append(tr);
     }
     status(rows.length+" bokförda poster. "+rows.filter(r=>r.reconciliation).length+" avstämda, "+unknown+" med okänd typ (ingår inte i nettoutgiften). Täckningen kan vara ofullständig.");
@@ -101,7 +144,7 @@
     if(!active) return;
     const requestGeneration=++generation;
     const selected=$("spending-account").value;
-    data=null;$("spending-summary").replaceChildren();$("spending-rows").replaceChildren();
+    data=null;editing=null;$("spending-summary").replaceChildren();$("spending-rows").replaceChildren();
     if(!$("spending-month").value) return;
     status("Hämtar transaktioner…");
     try {
@@ -127,8 +170,8 @@
   document.addEventListener("finance:signed-out",()=>{active=false;clear();});
   document.addEventListener("finance:tab-changed",e=>{if(e.detail?.name==="spending") load();});
   $("spending-month").addEventListener("change",load);
-  $("spending-account").addEventListener("change",render);
-  $("spending-filter").addEventListener("change",render);
+  $("spending-account").addEventListener("change",()=>{editing=null;render();});
+  $("spending-filter").addEventListener("change",()=>{editing=null;render();});
   $("spending-reload").addEventListener("click",load);
   document.addEventListener("finance:spending-updated",load);
 })();

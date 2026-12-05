@@ -25,3 +25,5 @@
 .reconcile-table td{vertical-align:top;min-width:170px}.reconcile-table td:nth-child(2){min-width:250px}.reconcile-table td:last-child{min-width:200px}.reconcile-table select{width:100%;margin-top:8px}.reconcile-table small{white-space:normal;overflow-wrap:anywhere}.reconcile-table .badge{margin-bottom:5px}.reconcile-table p{margin:4px 0 8px}.reconcile-table details{margin-top:4px}
 
 #spending-rows td{padding-top:10px;padding-bottom:10px}#spending-rows .spending-date{white-space:nowrap}#spending-rows td:last-child{min-width:170px}#spending-rows td:last-child input,#spending-rows td:last-child select{width:100%;margin-bottom:4px}#spending-rows td small{line-height:1.35}
+
+#spending-rows td:last-child{min-width:100px}#spending-rows td:last-child:has(select){min-width:240px}#spending-rows td:last-child .checkbox{margin:8px 0;align-items:center;font-size:12px}#spending-rows td:last-child .checkbox input{width:auto;min-height:0;margin:0}#spending-rows td:last-child button.quiet{min-height:32px;padding:5px 10px}#spending-rows td:last-child small{margin:6px 0}

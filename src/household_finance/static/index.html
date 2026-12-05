@@ -59,7 +59,7 @@
         <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
       </section>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>
-        <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Köp, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>
+        <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Utgifter, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>
           <label>Månad<input id="spending-month" type="month"></label>
           <label>Konto<select id="spending-account"><option value="">Alla konton</option></select></label>
           <button id="spending-reload" type="button">Uppdatera</button>
@@ -87,7 +87,8 @@
           </details>
           <h3>Nettoutgift per kategori och valuta</h3>
           <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Valuta</th><th class="number">Nettoutgift</th></tr></thead><tbody id="spending-summary"></tbody></table></div>
-          <h3>Bokförda transaktioner</h3><p class="muted small">Avstämda fakturor och betalningar visas med sin koppling. En avstämd betalning är inte alltid en utgift. En manuell klassificering bevaras vid ny hämtning.</p>
+          <h3>Bokförda transaktioner</h3><p class="muted small">Avstämda fakturor och betalningar visas med sin koppling. En avstämd betalning är inte alltid en utgift. Automatiskt klassificerade rader behöver inte sparas. Ändra endast vid behov; du kan välja att komma ihåg en regel för samma mottagare.</p>
+          <datalist id="spending-categories"></datalist>
           <label>Visa<select id="spending-filter"><option value="all">Alla transaktioner</option><option value="unknown">Okänd typ</option><option value="reconciled">Avstämda betalningar</option></select></label>
           <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th class="number">Belopp</th><th>Typ</th><th>Kategori</th><th>Ändra</th></tr></thead><tbody id="spending-rows"></tbody></table></div>
         </section>
