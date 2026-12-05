@@ -209,7 +209,9 @@ def normalize_session(raw: dict, previous: dict | None = None, *, bank="seb") ->
             "accounts": accounts, "bindings": bindings,
             "balance_access": raw["access"].get("balances") is True,
             "balance_bindings": old.get("balance_bindings", {}),
-            "last_sync_on": checkpoint}
+            "last_sync_on": checkpoint,
+            "auto_sync": old.get("auto_sync", True) is True,
+            "last_sync_result": old.get("last_sync_result")}
 
 
 def fetch_batches(client, session, start=None, end=None):
@@ -315,9 +317,11 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
             raise ValueError("BANKING_BALANCE_IMPORT_CONFLICT")
     # Atomic owner-only checkpoint; on any error the previous successful
     # checkpoint remains, so retries replay the overlap using stable IDs.
-    save_session(directory, {**session, "last_sync_on":today.isoformat()})
-    return {"result":"BANKING_SYNC_DONE","accounts":len(transactions),"balance_accounts":len(balances),
-            "from":start.isoformat(),"to":end.isoformat(),**dict(reports)}
+    result = {"result":"BANKING_SYNC_DONE","accounts":len(transactions),"balance_accounts":len(balances),
+              "from":start.isoformat(),"to":end.isoformat(),**dict(reports)}
+    save_session(directory, {**session, "last_sync_on":today.isoformat(),
+                            "last_sync_result":{**result,"at":datetime.now(timezone.utc).isoformat()}})
+    return result
 
 
 def bank_directory(root, bank):
@@ -353,7 +357,7 @@ def _error_code(exc):
     return code if re.fullmatch(r"(?:BANKING|ENABLE_BANKING|SESSION|CONFIG|DATABASE)_[A-Z0-9_]+", code) else "BANKING_COMMAND_FAILED"
 
 
-def run_all_banks(client, database, root, *, initial_days=90, overlap_days=7):
+def run_all_banks(client, database, root, *, initial_days=90, overlap_days=7, scheduled=False):
     results = {}
     sessions = {}
     for bank in BANKS:
@@ -365,11 +369,16 @@ def run_all_banks(client, database, root, *, initial_days=90, overlap_days=7):
             results[bank] = {"error": _error_code(exc)}
     _check_plan_bindings(sessions.values())
     for bank, session in sessions.items():
+        if scheduled and session.get("auto_sync", True) is not True:
+            results[bank] = {"result":"BANKING_SYNC_SKIPPED"}
+            continue
         try:
             results[bank] = run_sync(client, database, bank_directory(root,bank),session,
                                      initial_days=initial_days, overlap_days=overlap_days)
         except Exception as exc:
             results[bank] = {"error": _error_code(exc)}
+            save_session(bank_directory(root,bank), {**session,"last_sync_result":{
+                "error":results[bank]["error"],"at":datetime.now(timezone.utc).isoformat()}})
     if not results:
         raise ValueError("BANKING_CONNECT_REQUIRED")
     return {"result":"BANKING_SYNC_PARTIAL" if any("error" in r for r in results.values()) else "BANKING_SYNC_DONE",
@@ -393,6 +402,7 @@ def _parser():
     sync = commands.add_parser("sync")
     sync.add_argument("--initial-days", type=int, choices=range(1, 366), default=90, metavar="1-365")
     sync.add_argument("--overlap-days", type=int, choices=range(1, 31), default=7, metavar="1-30")
+    sync.add_argument("--manual", action="store_true", help="Run all connected banks regardless of auto-sync settings")
     reconcile = commands.add_parser("reconcile")
     reconcile.add_argument("--plan", required=True, help="Local plan alias, explicitly bound to a bank account")
     reconcile.add_argument("--days", type=int, choices=range(1, 366), default=90, metavar="1-365")
@@ -507,7 +517,8 @@ def main(argv=None):
                 return 0
             if args.command == "sync" and args.bank is None:
                 database = create_database(settings)
-                result = run_all_banks(client,database,root,initial_days=args.initial_days,overlap_days=args.overlap_days)
+                result = run_all_banks(client,database,root,initial_days=args.initial_days,overlap_days=args.overlap_days,
+                                       scheduled=not args.manual)
                 print(json.dumps(result))
                 return int(result["result"] != "BANKING_SYNC_DONE")
             if session is None:
