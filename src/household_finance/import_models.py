@@ -70,3 +70,16 @@ class CollectionObservation(Base):
     scope_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     data: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class PlanTransfer(Base):
+    """Audit of a reviewed source relocation; receipt/observation payloads stay original."""
+    __tablename__ = "plan_transfers"
+    id: Mapped[str] = mapped_column(String(36),primary_key=True,default=_new_id)
+    source_plan_id: Mapped[str] = mapped_column(ForeignKey("accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    target_plan_id: Mapped[str] = mapped_column(ForeignKey("accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    source: Mapped[str] = mapped_column(String(64),nullable=False)
+    actor: Mapped[str] = mapped_column(String(100),nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger,nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(),nullable=False,default=_now)
+    detail: Mapped[dict] = mapped_column(JSON,nullable=False)
