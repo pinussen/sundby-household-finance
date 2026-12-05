@@ -4,7 +4,6 @@ The browser receives only display fields and opaque choice indexes. The
 server retains the actual proposed records in a revision-bound private
 preview; it never accepts arbitrary payment links from the client.
 """
-from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -96,6 +95,17 @@ def _public_review(entries):
     return result
 
 
+def purge_expired_reviews(database):
+    """Expire private review rows alongside the other panel draft cleanup."""
+    now = datetime.now(timezone.utc)
+    with database.session() as db:
+        rows = db.scalars(select(ImportPreview).where(
+            ImportPreview.actor.like("bank-review:%"), ImportPreview.expires_at <= now)).all()
+        for row in rows:
+            if row.payload.get("parser_version")==PARSER:
+                db.delete(row)
+
+
 def preview_review(database, settings, plan_id, username, *, days=90, environ=None):
     with bank_lock(settings) as root:
         with database.session() as db:
@@ -123,7 +133,6 @@ def preview_review(database, settings, plan_id, username, *, days=90, environ=No
                                       plan_id=plan_id,observed=observed,bank=bank,review=entries)
             # Review may expose extra manually selectable candidates which
             # the strict CLI matcher correctly counts as unmatched.
-            counts.update(Counter(e["status"] for e in entries))
             for status in ("matched_payment","matched_invoice","already_imported","needs_review","unmatched"):
                 counts[status] = sum(e["status"]==status for e in entries)
             report = {"bank":bank,"from":start.isoformat(),"to":today.isoformat(),

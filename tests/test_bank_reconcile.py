@@ -138,3 +138,26 @@ def test_nordea_reconciliation_uses_only_its_bank():
     assert records[0]["linked_payment"]["source"]=="nordea"
     assert match_bookings([transaction()],[invoice(),payment()],
         alias="nordea-invented",plan_id="plan",observed=NOW,bank="nordea")[0]==[]
+
+
+def test_review_exposes_manual_candidates_without_changing_strict_match():
+    rows = [transaction(payment_reference=None)]
+    entries = []
+    records, counts = match_bookings(rows,[invoice(),invoice(record_id="other",source_record_id="other")],
+        alias="invented",plan_id="plan",observed=NOW,review=entries)
+    assert records == []
+    assert entries[0]["status"] == "needs_review"
+    assert len(entries[0]["options"]) == 2
+    assert {o["record"]["linked_invoice"]["source_record_id"] for o in entries[0]["options"]} == {"bill","other"}
+    blocked = []
+    match_bookings([transaction(payment_reference="99999")],[invoice()],
+        alias="invented",plan_id="plan",observed=NOW,review=blocked)
+    assert blocked[0]["options"] == []
+
+
+def test_review_never_offers_other_bank_or_unsigned_order():
+    for order in [payment(source="nordea"),payment(payment_state="draft")]:
+        entries=[]
+        match_bookings([transaction()],[invoice(),order],
+            alias="invented",plan_id="plan",observed=NOW,review=entries)
+        assert not entries[0]["options"]

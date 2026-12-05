@@ -163,6 +163,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             try:
                 await run_in_threadpool(images.purge_expired)
                 await run_in_threadpool(sync_service.purge_expired, database)
+                await run_in_threadpool(bank_reconcile_web.purge_expired_reviews, database)
             except Exception:
                 logging.getLogger("household_finance").warning("PRIVATE_DRAFT_CLEANUP_FAILED")
 
@@ -170,6 +171,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     async def lifespan(_app):
         await run_in_threadpool(images.purge_expired)
         await run_in_threadpool(sync_service.purge_expired, database)
+        await run_in_threadpool(bank_reconcile_web.purge_expired_reviews, database)
         cleanup = asyncio.create_task(clean_images())
         try:
             yield
@@ -320,7 +322,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     def bank_review_call(action):
         try:
             return _reply(action())
-        except ImportFailure:
+        except (ImportFailure, DatabaseError):
             raise
         except (ValueError, RuntimeError) as exc:
             code = str(exc)
