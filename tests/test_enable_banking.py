@@ -122,3 +122,15 @@ def test_balance_amount_rejects_fractional_ore_overflow_and_invalid_formats(raw)
         "balance_amount":{"amount":raw,"currency":"SEK"},
         "reference_date":"2030-01-05"}],
         alias="fake", observed_at=observed) == []
+
+
+def test_remittance_reference_is_preserved_only_when_unambiguous():
+    base={"status":"BOOK","entry_reference":"entry","booking_date":"2033-04-17",
+          "transaction_amount":{"amount":"12.34","currency":"SEK"},
+          "credit_debit_indicator":"DBIT"}
+    for remittance, expected in [
+        (["OCR: 00012345"],"00012345"), (["00012345","OCR 00012345"],"00012345"),
+        (["OCR 00012345","00067890"],None), (["Shop 12345"],None),
+        (["123-4567"],None), (["private prose"],None)]:
+        row=adapt_transactions([{**base,"remittance_information":remittance}],alias="invented")["transactions"][0]
+        assert row.get("payment_reference")==expected

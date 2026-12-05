@@ -180,6 +180,18 @@ def adapt_transactions(items: list[dict], *, alias: str, kind: str = "bank", cur
         merchant = " ".join(merchant.split()) or "Okänd mottagare"
         row = {"source_id": source_id, "merchant": merchant[:200], "booked_on": booked.isoformat(),
                "amount": str(numeric), "currency": curr, "type": _event(item) if numeric < 0 else "unknown"}
+        # A remittance is not automatically an OCR. Preserve only one
+        # complete numeric reference (or explicitly labelled OCR/reference),
+        # not arbitrary descriptions, account numbers or raw provider bodies.
+        payment_refs = set()
+        for value in remittance:
+            if not isinstance(value, str) or len(value) > 160:
+                continue
+            match = re.fullmatch(r"\s*(?:(?:OCR(?:-nummer)?|referens(?:nummer)?)\s*:?\s*)?([0-9]{2,40})\s*", value, re.IGNORECASE)
+            if match:
+                payment_refs.add(match[1])
+        if len(payment_refs) == 1:
+            row["payment_reference"] = payment_refs.pop()
         if source_id in seen:
             if seen[source_id] != row:
                 raise ValueError("CONFLICTING_ENTRY_REFERENCE")

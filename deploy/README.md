@@ -51,3 +51,23 @@ och checkpoint flyttas inte. Förnyelse av medgivande är manuell.
 Kontrollera leverantörens tillåtna intervall för bakgrundsåtkomst innan
 ändring av schemat. Inga kontonummer, saldo, transaktionsuppgifter eller
 API-nycklar skrivs ut av den schemalagda synken.
+
+
+### Förhandsgranska avstämning av fakturor
+
+Med redan anslutet och uttryckligen bundet bankkonto:
+household-finance-banking reconcile --plan PLANALIAS
+läser de senaste 90 dagarnas bokförda transaktioner på just det kontot.
+Kommandot visar antal matchade betalningar/fakturor, redan importerade,
+osäkra, ej matchade och inkommande. Ingen ändring av ekonomidata eller
+checkpoint. Referenser används endast om remitteringsfältet innehåller en
+entydig komplett sifferreferens, inte ett godtyckligt textfragment.
+
+När förhandsgranskningen har verifierats lokalt kan --prepare spara en
+privat, revisionsbunden importförhandsgranskning. Granska den lokalt före
+reconcile-commit PREVIEW_ID. Den förfaller efter 30 minuter; ändrad
+importrevision gör den inaktuell. Bara unika fullständiga matchningar
+importeras. Osäkra matchningar ändrar aldrig fakturastatus. Samma bokförda
+transaktion har stabil identitet och kan inte importeras på nytt.
+Inget nytt schema, ingen aktivering i den schemalagda synken och ännu
+ingen särskild GUI-vy för osäkra träffar.
