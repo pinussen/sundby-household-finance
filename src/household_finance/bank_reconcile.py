@@ -1,0 +1,267 @@
+"""Conservative first-pass reconciliation, separate from unattended sync.
+
+Only a reviewed, revision-bound import can create settlement evidence.
+No raw provider response, arbitrary remittance or account identifier is printed.
+"""
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+import re
+import unicodedata
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from .enable_banking import adapt_transactions
+from .import_models import CurrentRecord, ImportPreview, ImportRevision
+from .import_service import _preview_in_session, _commit_in_session, record_identity
+from .models import Account
+
+SOURCE = "enable-banking-seb"
+ACTOR = "local-enable-banking-reconcile"
+PARSER = "enable-banking-reconcile-v1"
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
+
+
+def _name(value):
+    return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
+
+
+def _ref(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9]{2,40}", value) else None
+
+
+def _dates(record):
+    return [date.fromisoformat(record[field]) for field in ("bank_payment_date", "invoice_due_date")
+            if record.get(field)]
+
+
+def _near(record, day, days):
+    return any(abs((day - candidate).days) <= days for candidate in _dates(record))
+
+
+def _usable(record):
+    return (not record.get("conflicted") and record.get("data_classification") == "private"
+            and bool(record.get("source_record_id")) and record.get("currency") == "SEK"
+            and record.get("match_state") != "needs_review"
+            and (not record.get("needs_review") or
+                 record["record_type"] == "invoice" and set(record.get("warnings", [])) == {"UNKNOWN_STATUS"}))
+
+
+def _link(record):
+    return {"source_record_id":record["source_record_id"], "source":record["source"],
+            "source_user_alias":record["source_user_alias"]}
+
+
+def _source_id(alias, row):
+    return alias + ":" + row["source_id"]
+
+
+def match_bookings(rows, current, *, alias, plan_id, observed):
+    """Return only unique full matches; reject collisions on either side.
+
+    Strong invoice evidence requires reference, amount and a close date.
+    A signed SEB payment can alternatively match exact recipient, amount and
+    booking day (or the next three days). Never match an unsigned order,
+    another bank's order, or a numeric amount by itself.
+    """
+    by_id = {r["record_id"]:r for r in current}
+    payments = [r for r in current if r["record_type"] == "payment"
+                and r.get("direction") == "out"]
+    invoices = [r for r in current if r["record_type"] == "invoice"]
+    booked = [r for r in current if r["record_type"] == "booked_transaction"]
+    occupied = set()
+    for r in booked:
+        for field in ("linked_payment_id", "linked_invoice_id"):
+            if r.get(field):
+                occupied.add(r[field])
+        target = by_id.get(r.get("linked_payment_id"), {})
+        if target.get("linked_invoice_id"):
+            occupied.add(target["linked_invoice_id"])
+    for payment in payments:
+        if payment.get("payment_state") == "booked":
+            occupied.add(payment["record_id"])
+            if payment.get("linked_invoice_id"):
+                occupied.add(payment["linked_invoice_id"])
+    counts = Counter({"matched_payment":0, "matched_invoice":0, "already_imported":0,
+                      "needs_review":0, "unmatched":0, "ignored_incoming":0})
+    proposals = []
+    for row in rows:
+        minor = int(Decimal(row["amount"]) * 100)
+        if minor >= 0:
+            counts["ignored_incoming"] += 1
+            continue
+        amount = -minor
+        day = date.fromisoformat(row["booked_on"])
+        if day > observed.astimezone(STOCKHOLM).date():
+            counts["needs_review"] += 1
+            continue
+        reference = _ref(row.get("payment_reference"))
+        name = _name(row["merchant"])
+        source_id = _source_id(alias, row)
+        rid = record_identity(SOURCE, ACTOR, plan_id, "booked_transaction", source_id)
+        existing = by_id.get(rid)
+        if existing:
+            key = (existing.get("amount_minor"),existing.get("booked_date"),existing.get("currency"),
+                   existing.get("direction"))
+            same = key == (amount, day.isoformat(), row["currency"], "out")
+            old_reference = _ref(existing.get("reference"))
+            counts["already_imported" if same and not existing.get("conflicted")
+                   and not (old_reference and reference and old_reference != reference)
+                   else "needs_review"] += 1
+            continue
+        # An independently imported booking with the same cash evidence
+        # could be the same transaction. Do not introduce a second settlement.
+        if any(r.get("amount_minor")==amount and r.get("booked_date")==day.isoformat()
+               and r.get("direction")=="out" and r.get("currency")==row["currency"]
+               for r in booked):
+            counts["needs_review"] += 1
+            continue
+
+        def same_amount(record):
+            return record.get("amount_minor")==amount and record.get("currency")==row["currency"]
+
+        def ref_match(record):
+            return bool(reference and reference == _ref(record.get("reference")))
+
+        def name_match(record):
+            return bool(name and name != "okänd mottagare" and name == _name(record.get("counterparty")))
+
+        def ref_conflict(record):
+            return bool(reference and _ref(record.get("reference")) and not ref_match(record))
+
+        nearby_payments = [p for p in payments if same_amount(p) and _near(p,day,7)
+                           and p.get("payment_state") not in {"cancelled","failed"}]
+        # Include plausible but untrusted/other-bank candidates when deciding
+        # ambiguity; they must not be silently ignored to manufacture a match.
+        plausible_payments = [p for p in nearby_payments if ref_match(p) or name_match(p)]
+        eligible_payments = [p for p in plausible_payments if p.get("source")=="seb"
+            and p.get("payment_state")=="scheduled" and _usable(p) and not ref_conflict(p)
+            and (ref_match(p) or (p.get("bank_payment_date") and
+                 0 <= (day-date.fromisoformat(p["bank_payment_date"])).days <= 3))]
+        nearby_invoices = [i for i in invoices if same_amount(i) and _near(i,day,7)
+                           and i.get("invoice_state")!="cancelled"]
+        plausible_invoices = [i for i in nearby_invoices if ref_match(i) or name_match(i)]
+        eligible_invoices = [i for i in plausible_invoices if i.get("source") in {"seb","kivra"}
+                             and _usable(i) and ref_match(i)]
+        payment = invoice = None
+        if len(eligible_payments)==1 and len(plausible_payments)==1:
+            payment = eligible_payments[0]
+            linked = payment.get("linked_invoice_id")
+            if linked:
+                invoice = by_id.get(linked)
+                if (not invoice or invoice["record_type"]!="invoice" or not _usable(invoice)
+                        or invoice.get("invoice_state")=="cancelled" or ref_conflict(invoice)
+                        or invoice.get("amount_minor")!=amount
+                        or any(i["record_id"]!=linked for i in plausible_invoices)):
+                    counts["needs_review"] += 1
+                    continue
+            elif plausible_invoices:
+                if len(plausible_invoices)!=1 or len(eligible_invoices)!=1:
+                    counts["needs_review"] += 1
+                    continue
+                invoice = eligible_invoices[0]
+                if any(p.get("linked_invoice_id")==invoice["record_id"] for p in payments
+                       if p["record_id"]!=payment["record_id"] and p.get("payment_state") not in {"cancelled","failed"}):
+                    counts["needs_review"] += 1
+                    continue
+        elif (len(eligible_invoices)==1 and len(plausible_invoices)==1 and not nearby_payments
+              and not any(p.get("linked_invoice_id")==eligible_invoices[0]["record_id"]
+                          for p in payments if p.get("payment_state") not in {"cancelled","failed"})):
+            invoice = eligible_invoices[0]
+        else:
+            counts["needs_review" if nearby_payments or plausible_invoices else "unmatched"] += 1
+            continue
+        targets = {r["record_id"] for r in (payment, invoice) if r is not None}
+        if targets & occupied:
+            counts["needs_review"] += 1
+            continue
+        record = {"record_type":"booked_transaction","source_record_id":source_id,
+                  "observed_at":observed.isoformat(),"evidence_kind":"statement_import",
+                  "counterparty":row["merchant"],"amount_minor":amount,"currency":row["currency"],
+                  "reference":reference,"direction":"out","payment_state":"booked",
+                  "booked_date":day.isoformat(),"match_state":"linked"}
+        if payment:
+            record["linked_payment"] = _link(payment)
+        if invoice:
+            record["linked_invoice"] = _link(invoice)
+        proposals.append((targets,record,"matched_payment" if payment else "matched_invoice"))
+    target_counts = Counter(target for targets, _, _ in proposals for target in targets)
+    records = []
+    for targets, record, kind in proposals:
+        if any(target_counts[target]>1 for target in targets):
+            counts["needs_review"] += 1
+            continue
+        counts[kind] += 1
+        records.append(record)
+    return records, dict(counts)
+
+
+def _bound_account(session, plan_id):
+    if session is None:
+        raise ValueError("BANKING_CONNECT_REQUIRED")
+    aliases = [alias for alias, target in session.get("balance_bindings",{}).items() if target==plan_id]
+    accounts = [a for a in session["accounts"] if a["alias"] in aliases and a["kind"]=="bank"]
+    if len(aliases)!=1 or len(accounts)!=1:
+        raise ValueError("BANKING_RECONCILE_BINDING_REQUIRED")
+    return accounts[0]
+
+
+def reconcile_account(client, database, session, plan_alias, *, days=90, prepare=False):
+    """Read-only default. --prepare saves an expiring local import preview."""
+    with database.session() as db:
+        plan = db.scalar(select(Account).where(Account.alias==plan_alias))
+        if plan is None:
+            raise ValueError("BANKING_BALANCE_PLAN_MISSING")
+        plan_id = plan.id
+    account = _bound_account(session,plan_id)
+    now = datetime.now(timezone.utc)
+    if datetime.fromisoformat(session["valid_until"]) <= now:
+        raise ValueError("BANKING_SESSION_EXPIRED")
+    today = now.astimezone(STOCKHOLM).date()
+    raw = client.transactions(account,date_from=today-timedelta(days=days),date_to=today)
+    payload = adapt_transactions(raw,alias=account["alias"],kind=account["kind"],currency=account["currency"])
+    observed = datetime.now(timezone.utc)
+    with database.session() as db:
+        revision = db.get(ImportRevision,1).revision
+        current = [{**r.data,"conflicted":r.conflicted} for r in db.scalars(
+            select(CurrentRecord).where(CurrentRecord.account_id==plan_id))]
+        records,counts = match_bookings(payload["transactions"],current,alias=account["alias"],
+                                       plan_id=plan_id,observed=observed)
+        report = {"result":"BANKING_RECONCILE_PREVIEW","fetched":len(raw),
+                  "accepted":len(payload["transactions"]),"references":sum(bool(r.get("payment_reference")) for r in payload["transactions"]),
+                  **counts,"preview_id":None}
+        if prepare and records:
+            # One bounded batch. Do not silently truncate eligible matches.
+            if len(records)>2000:
+                raise ValueError("BANKING_RECONCILE_TOO_MANY")
+            stamp = observed.isoformat()
+            batch = {"schema_version":"1","batch_id":"enable-banking-reconcile-"+str(uuid4()),
+                     "source":SOURCE,"source_user_alias":ACTOR,"captured_at":stamp,
+                     "parser_version":PARSER,"data_classification":"private","collections":[{
+                         "view_type":"booked_transactions","observed_at":stamp,
+                         "scope":{"source_account_alias":account["alias"]},
+                         "coverage":{"state":"partial","rows_observed":len(records),
+                                     "displayed_total":None,"pagination_state":"unknown",
+                                     "reason":"Only uniquely matched booked entries; not a full statement."},
+                         "records":records}]}
+            preview = _preview_in_session(db,batch,plan_id,ACTOR,confirm_account_mapping=True)
+            if preview["revision"]!=revision or preview["counts"]["new"]!=len(records):
+                raise ValueError("BANKING_RECONCILE_STALE")
+            report["preview_id"] = preview["preview_id"]
+        return report
+
+
+def commit_reconciliation(database, preview_id, session):
+    """Commit exactly the separately prepared, still-current preview."""
+    with database.session() as db:
+        preview = db.get(ImportPreview,preview_id)
+        if (preview is None or preview.actor!=ACTOR or preview.payload.get("parser_version")!=PARSER
+                or preview.payload.get("source")!=SOURCE):
+            raise ValueError("BANKING_RECONCILE_PREVIEW_INVALID")
+        account = _bound_account(session,preview.account_id)
+        if any(c["scope"]["source_account_alias"]!=account["alias"] for c in preview.payload["collections"]):
+            raise ValueError("BANKING_RECONCILE_BINDING_CHANGED")
+        receipt = _commit_in_session(db,preview_id,ACTOR)
+        return {"result":"BANKING_RECONCILE_COMMITTED","counts":receipt["counts"],"replayed":receipt["replayed"]}

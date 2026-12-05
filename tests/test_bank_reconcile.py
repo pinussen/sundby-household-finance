@@ -1,0 +1,129 @@
+from datetime import datetime, timezone
+from copy import deepcopy
+
+from household_finance.bank_reconcile import match_bookings, reconcile_account, commit_reconciliation
+from household_finance.import_service import preview_import, commit_import, load_account_data
+from household_finance.forecast import build_overview
+from household_finance.models import Account
+
+
+NOW = datetime(2030,11,26,12,tzinfo=timezone.utc)
+DAY = "2030-11-25"
+
+
+def invoice(**extra):
+    return {"record_id":"invoice","record_type":"invoice","source_record_id":"bill",
+            "source":"kivra","source_user_alias":"member","data_classification":"private",
+            "currency":"SEK","counterparty":"Invented Shop","amount_minor":12345,
+            "reference":"00012345","invoice_due_date":DAY,"invoice_state":"unknown",
+            "payment_state":"unknown","needs_review":True,"warnings":["UNKNOWN_STATUS"],**extra}
+
+
+def payment(**extra):
+    return {"record_id":"payment","record_type":"payment","source_record_id":"order",
+            "source":"seb","source_user_alias":"member","data_classification":"private",
+            "currency":"SEK","counterparty":"Invented Shop","amount_minor":12345,
+            "bank_payment_date":DAY,"payment_state":"scheduled","direction":"out",
+            "linked_invoice_id":"invoice",**extra}
+
+
+def transaction(**extra):
+    return {"source_id":"entry","merchant":"Invented Shop","amount":"-123.45",
+            "booked_on":DAY,"currency":"SEK","payment_reference":"00012345",**extra}
+
+
+def match(rows, current):
+    return match_bookings(rows,current,alias="invented",plan_id="plan",observed=NOW)
+
+
+def test_matching_prefers_signed_payment_and_its_invoice():
+    records, counts=match([transaction()],[invoice(),payment()])
+    assert counts["matched_payment"]==1 and len(records)==1
+    assert records[0]["linked_payment"]["source_record_id"]=="order"
+    assert records[0]["linked_invoice"]["source_record_id"]=="bill"
+    assert records[0]["reference"]=="00012345"
+
+
+def test_invoice_requires_reference_and_no_plausible_order():
+    assert match([transaction()],[invoice()])[1]["matched_invoice"]==1
+    assert match([transaction(payment_reference=None)],[invoice()])[0]==[]
+    assert match([transaction(payment_reference="98765")],[invoice()])[0]==[]
+    assert match([transaction()],[invoice(),payment(source="nordea")])[0]==[]
+    assert match([transaction()],[invoice(),payment(payment_state="draft")])[0]==[]
+
+
+def test_repeated_or_ambiguous_evidence_is_never_applied():
+    assert match([transaction(),transaction(source_id="other")],[invoice(),payment()])[0]==[]
+    assert match([transaction()],[invoice(),payment(),payment(record_id="other",source_record_id="other")])[0]==[]
+    assert match([transaction()],[invoice(),invoice(record_id="other",source_record_id="other")])[0]==[]
+    assert match([transaction()],[invoice(),payment(conflicted=True)])[0]==[]
+    assert match([transaction()],[invoice(),payment(),{"record_id":"old","record_type":"booked_transaction",
+        "linked_invoice_id":"invoice"}])[0]==[]
+    assert match([transaction(amount="123.45")],[invoice(),payment()])[1]["ignored_incoming"]==1
+
+
+def test_signed_payment_without_invoice_can_be_settled_by_name_amount_and_date():
+    order=payment(linked_invoice_id=None)
+    records,counts=match([transaction(payment_reference=None)],[order])
+    assert counts["matched_payment"]==1 and "linked_invoice" not in records[0]
+    assert match([transaction(payment_reference=None,booked_on="2030-11-24")],[order])[0]==[]
+    assert match([transaction(payment_reference=None,merchant="different")],[order])[0]==[]
+
+
+def test_reconcile_preview_commit_is_idempotent_and_removes_paid_need(storage):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    db,_=storage
+    today=datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    day=(today-timedelta(days=1)).isoformat()
+    stamp=datetime.now(timezone.utc).isoformat()
+    with db.session() as s:
+        plan=Account(alias="invented-plan")
+        s.add(plan);s.flush();plan_id=plan.id
+        other=Account(alias="other-plan")
+        s.add(other);s.flush();other_id=other.id
+    def put(plan_id, source, kind, raw):
+        view={"invoice":"invoices","payment":"payments","balance":"balances"}[kind]
+        batch={"schema_version":"1","batch_id":source+kind+plan_id,"source":source,
+            "source_user_alias":"member","captured_at":stamp,"parser_version":"invented",
+            "data_classification":"private","collections":[{"view_type":view,"observed_at":stamp,
+            "scope":{},"coverage":{"state":"partial","rows_observed":1,"pagination_state":"unknown"},
+            "records":[{"record_type":kind,"observed_at":stamp,"evidence_kind":"bank_ui",
+                        "currency":"SEK",**raw}]}]}
+        p=preview_import(db,batch,plan_id,"tester",confirm_account_mapping=True)
+        commit_import(db,p["preview_id"],"tester")
+    bill={"source_record_id":"bill","counterparty":"Invented Shop","amount_minor":12345,
+          "reference":"00012345","invoice_due_date":day,"invoice_state":"unknown","payment_state":"unknown"}
+    put(plan_id,"kivra","invoice",bill)
+    put(other_id,"kivra","invoice",{**bill,"source_record_id":"other-bill"})
+    put(plan_id,"seb","payment",{"source_record_id":"order","counterparty":"Invented Shop",
+        "amount_minor":12345,"bank_payment_date":day,"payment_state":"scheduled",
+        "match_state":"linked","linked_invoice":{"source":"kivra","source_user_alias":"member","source_record_id":"bill"}})
+    put(plan_id,"manual","balance",{"source_record_id":"balance","balance_type":"booked","amount_minor":500000})
+    session={"valid_until":(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
+             "balance_bindings":{"invented":plan_id},
+             "accounts":[{"alias":"invented","kind":"bank","currency":"SEK","uid":"invented"}]}
+    class Client:
+        def transactions(self,account,**kwargs):
+            assert account["alias"]=="invented"
+            return [{"status":"BOOK","entry_reference":"bank-entry","booking_date":day,
+                     "credit_debit_indicator":"DBIT","transaction_amount":{"amount":"123.45","currency":"SEK"},
+                     "creditor":{"name":"Invented Shop"},"remittance_information":["OCR 00012345"]}]
+    before=load_account_data(db,plan_id)
+    preview=reconcile_account(Client(),db,session,"invented-plan")
+    assert preview["matched_payment"]==1 and preview["preview_id"] is None
+    assert load_account_data(db,plan_id)==before
+    saved=reconcile_account(Client(),db,session,"invented-plan",prepare=True)
+    assert saved["preview_id"]
+    assert load_account_data(db,plan_id)==before
+    result=commit_reconciliation(db,saved["preview_id"],session)
+    assert result["counts"]["new"]==1
+    assert commit_reconciliation(db,saved["preview_id"],session)["replayed"]
+    data=load_account_data(db,plan_id)
+    shown=build_overview(data["records"],data["collections"],as_of=today)
+    assert shown["invoices"][0]["status"]=="booked"
+    assert shown["invoices"][0]["remaining_minor"]==0
+    assert shown["payment_schedule"]["total_outgoing_minor"]==0
+    assert shown["end_balance_minor"]==500000
+    assert len(load_account_data(db,other_id)["records"])==1
+    assert reconcile_account(Client(),db,session,"invented-plan")["already_imported"]==1

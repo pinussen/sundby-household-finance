@@ -329,6 +329,12 @@ def _parser():
     sync = commands.add_parser("sync")
     sync.add_argument("--initial-days", type=int, choices=range(1, 366), default=90, metavar="1-365")
     sync.add_argument("--overlap-days", type=int, choices=range(1, 31), default=7, metavar="1-30")
+    reconcile = commands.add_parser("reconcile")
+    reconcile.add_argument("--plan", required=True, help="Local plan alias, explicitly bound to a bank account")
+    reconcile.add_argument("--days", type=int, choices=range(1, 366), default=90, metavar="1-365")
+    reconcile.add_argument("--prepare", action="store_true", help="Save a private preview for a separate explicit commit")
+    commit_reconcile = commands.add_parser("reconcile-commit")
+    commit_reconcile.add_argument("preview_id")
     fetch = commands.add_parser("fetch")
     fetch.add_argument("--from", dest="start", type=date.fromisoformat)
     fetch.add_argument("--to", dest="end", type=date.fromisoformat)
@@ -400,6 +406,11 @@ def main(argv=None):
                 save_session(directory, {**session, "balance_bindings":mappings})
                 print("BANKING_BALANCE_BOUND")
                 return 0
+            if args.command == "reconcile-commit":
+                from .bank_reconcile import commit_reconciliation
+                database = create_database(settings)
+                print(json.dumps(commit_reconciliation(database, args.preview_id, session)))
+                return 0
             if args.key is None:
                 raise ValueError("BANKING_KEY_MISSING")
             app_id = os.environ.get("ENABLE_BANKING_APPLICATION_ID")
@@ -429,6 +440,12 @@ def main(argv=None):
                 return 0
             if session is None:
                 raise ValueError("BANKING_CONNECT_REQUIRED")
+            if args.command == "reconcile":
+                from .bank_reconcile import reconcile_account
+                database = create_database(settings)
+                print(json.dumps(reconcile_account(client, database, session, args.plan,
+                                                   days=args.days, prepare=args.prepare)))
+                return 0
             if args.command == "sync":
                 database = create_database(settings)
                 print(json.dumps(run_sync(client, database, directory, session,
