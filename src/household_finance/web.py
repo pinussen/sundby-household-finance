@@ -35,6 +35,7 @@ from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
 from . import sync_service
 from .spending import classify_transaction, monthly_details
+from . import bank_reconcile_web
 
 
 COOKIE = "household_session"
@@ -75,6 +76,25 @@ class SpendingClassificationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     event_type: Literal["purchase", "refund", "fee", "interest", "transfer", "card_payment", "unknown"] | None = None
     category: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class BankReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    account_id: str = Field(min_length=1, max_length=36)
+    days: Literal[30, 60, 90] = 90
+
+
+class BankReviewChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    row: int = Field(ge=0, lt=500)
+    choice: int = Field(ge=0, lt=25)
+
+
+class BankReviewCommitInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    account_id: str = Field(min_length=1, max_length=36)
+    preview_id: str = Field(min_length=36, max_length=36)
+    selections: list[BankReviewChoice] = Field(min_length=1, max_length=500)
 
 
 class SyncCapabilityInput(sync_service.CapabilityInput):
@@ -245,6 +265,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
                  "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
                  "spending.js": "application/javascript",
+                 "bank-reconcile.js": "application/javascript",
                  "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
@@ -296,6 +317,31 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             raise WebError("INVALID_SPENDING_CLASSIFICATION") from None
         return _reply({"ok": True})
 
+    def bank_review_call(action):
+        try:
+            return _reply(action())
+        except ImportFailure:
+            raise
+        except (ValueError, RuntimeError) as exc:
+            code = str(exc)
+            if not re.fullmatch(r"(?:BANKING|ENABLE_BANKING|SESSION|CONFIG)_[A-Z0-9_]+",code):
+                code = "BANKING_COMMAND_FAILED"
+            raise WebError(code, 409 if code in {"BANKING_BUSY","BANKING_RECONCILE_STALE",
+                                                "BANKING_RECONCILE_SELECTION_CONFLICT"} else 400) from None
+
+    @app.post("/api/bank-reconcile/preview")
+    async def bank_review_preview(request: Request, user=Depends(current_user)):
+        value=BankReviewInput.model_validate_json(await _body(request,8192))
+        return await run_in_threadpool(bank_review_call, lambda: bank_reconcile_web.preview_review(
+            database, settings, value.account_id,user["username"],days=value.days,environ=environ))
+
+    @app.post("/api/bank-reconcile/commit")
+    async def bank_review_commit(request: Request, user=Depends(current_user)):
+        value=BankReviewCommitInput.model_validate_json(await _body(request,65536))
+        return await run_in_threadpool(bank_review_call, lambda: bank_reconcile_web.commit_review(
+            database,settings,value.account_id,user["username"],value.preview_id,
+            [s.model_dump() for s in value.selections]))
+
     @app.get("/api/accounts")
     def accounts(_user=Depends(current_user)):
         with database.session() as session:
@@ -337,6 +383,8 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                 if (preview is not None and preview.actor == user["username"]
                         and preview.payload.get("parser_version") in {sync_service.SYNC_PARSER_VERSION, sync_service.AUTO_PARSER_VERSION}):
                     raise ImportFailure("SYNC_PREVIEW_REQUIRES_SYNC_ROUTE")
+                if (preview is not None and preview.payload.get("parser_version")==bank_reconcile_web.PARSER):
+                    raise ImportFailure("BANK_RECONCILE_PREVIEW_REQUIRES_BANK_ROUTE")
             return commit_import(database, value.preview_id, user["username"])
         return _reply(await run_in_threadpool(commit_json))
 

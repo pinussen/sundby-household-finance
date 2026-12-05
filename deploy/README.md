@@ -92,3 +92,6 @@ identiteter gör tidigare poster idempotenta. Ingen databasändring behövs.
 Detta steg hanterar en personlig session per bank; flera kontoinnehavare
 på samma bank och administration i GUI kräver ytterligare utveckling.
 Nordea behöver verkligt BankID- och importprov innan funktionen anses verifierad.
+
+### Avstämning i panelen
+Fliken Avstämning använder den valda räkningsplanens explicita kontokoppling och hämtar bokförda transaktioner på begäran. Granskaren väljer enskilda förslag eller manuella kandidater; ingenting är förvalt. Omarkerade rader hoppas över endast för aktuell granskning. Förhandsgranskning och godkännande använder samma banklås som CLI-synken och en användarbunden, revisionskontrollerad importförhandsgranskning. Ingen extern betalning initieras. Begränsat till 500 lästa transaktioner och 25 kandidater per rad; välj kortare period vid behov. Automatisk avstämning och bestående avvisningsregler återstår.
