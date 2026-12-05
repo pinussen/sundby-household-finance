@@ -25,6 +25,7 @@ from .enable_banking import EnableBankingClient, adapt_balances, adapt_transacti
 
 REDIRECT = "https://localhost:8765/callback"
 BANK = {"name": "SEB", "country": "SE"}
+BANKS = {"seb": BANK, "nordea": {"name": "Nordea", "country": "SE"}}
 # Enable Banking's documented migration from tilisy to auth is ongoing.
 # Accept only these exact HTTPS authorities, not arbitrary subdomains.
 AUTH_AUTHORITIES = frozenset({"auth.enablebanking.com", "tilisy.enablebanking.com"})
@@ -115,11 +116,11 @@ def _primary_hash(account):
     return primary
 
 
-def _account_alias(primary, kind):
-    return "seb-" + kind + "-" + hashlib.sha256(primary.encode()).hexdigest()[:32]
+def _account_alias(primary, kind, bank="seb"):
+    return bank + "-" + kind + "-" + hashlib.sha256(primary.encode()).hexdigest()[:32]
 
 
-def _previous_binding(old):
+def _previous_binding(old, bank="seb"):
     """Recover the original primary from legacy aliases, never fuzzy match."""
     kind, currency, alias = old["kind"], old["currency"], old["alias"]
     if kind not in {"bank", "card"} or currency != "SEK":
@@ -134,24 +135,26 @@ def _previous_binding(old):
         if not isinstance(hashes, list):
             raise ValueError("BANKING_ACCOUNT_CONFLICT")
         candidates = {h for h in hashes if isinstance(h, str) and h.strip()
-                      and len(h) <= 2048 and _account_alias(h, kind) == alias}
+                      and len(h) <= 2048 and _account_alias(h, kind, bank) == alias}
         if len(candidates) != 1:
             raise ValueError("BANKING_ACCOUNT_CONFLICT")
         primary = candidates.pop()
-    if _account_alias(primary, kind) != alias:
+    if _account_alias(primary, kind, bank) != alias:
         raise ValueError("BANKING_ACCOUNT_CONFLICT")
     return {"alias": alias, "primary_hash": primary, "kind": kind, "currency": currency}
 
 
-def normalize_session(raw: dict, previous: dict | None = None) -> dict:
+def normalize_session(raw: dict, previous: dict | None = None, *, bank="seb") -> dict:
     """Retain only allowlisted session metadata and persistent account bindings."""
-    if raw.get("aspsp") != BANK or raw.get("psu_type") != "personal":
+    if bank not in BANKS or raw.get("aspsp") != BANKS[bank] or raw.get("psu_type") != "personal":
+        raise ValueError("BANKING_WRONG_PROVIDER")
+    if previous and previous.get("bank", "seb") != bank:
         raise ValueError("BANKING_WRONG_PROVIDER")
     expiration = _expiry(raw["access"]["valid_until"])
     if expiration <= datetime.now(timezone.utc):
         raise ValueError("BANKING_SESSION_EXPIRED")
     session_id = _uuid(raw["session_id"])
-    bindings = [_previous_binding(old) for old in (previous or {}).get("bindings", [])]
+    bindings = [_previous_binding(old, bank) for old in (previous or {}).get("bindings", [])]
     by_primary = {binding["primary_hash"]: binding for binding in bindings}
     aliases = {binding["alias"] for binding in bindings}
     if len(by_primary) != len(bindings) or len(aliases) != len(bindings):
@@ -174,7 +177,7 @@ def normalize_session(raw: dict, previous: dict | None = None) -> dict:
             if (binding["kind"], binding["currency"]) != (kind, currency):
                 raise ValueError("BANKING_ACCOUNT_CONFLICT")
         else:
-            alias = _account_alias(primary, kind)
+            alias = _account_alias(primary, kind, bank)
             if alias in aliases:
                 raise ValueError("BANKING_ACCOUNT_CONFLICT")
             binding = {"alias": alias, "primary_hash": primary, "kind": kind, "currency": currency}
@@ -198,11 +201,15 @@ def normalize_session(raw: dict, previous: dict | None = None) -> dict:
     if not accounts:
         raise ValueError("BANKING_NO_SUPPORTED_ACCOUNTS")
     old = previous or {}
-    return {"session_id": session_id, "valid_until": expiration.isoformat(),
+    previous_active = {a["alias"] for a in old.get("accounts", [])}
+    # A newly authorized account needs the initial history, not just the
+    # overlap since a different account was last synced.
+    checkpoint = old.get("last_sync_on") if active_aliases <= previous_active else None
+    return {"bank": bank, "session_id": session_id, "valid_until": expiration.isoformat(),
             "accounts": accounts, "bindings": bindings,
             "balance_access": raw["access"].get("balances") is True,
             "balance_bindings": old.get("balance_bindings", {}),
-            "last_sync_on": old.get("last_sync_on")}
+            "last_sync_on": checkpoint}
 
 
 def fetch_batches(client, session, start=None, end=None):
@@ -272,7 +279,7 @@ def balance_batches(client, session):
         timestamp = observed.isoformat()
         result.append((plan, {
             "schema_version":"1", "batch_id":"enable-banking-"+str(uuid4()),
-            "source":"enable-banking-seb", "source_user_alias":"local-enable-banking",
+            "source":"enable-banking-"+session.get("bank","seb"), "source_user_alias":"local-enable-banking",
             "captured_at":timestamp, "parser_version":"enable-banking-balance-v1",
             "data_classification":"private", "collections":[{
                 "view_type":"balances", "observed_at":timestamp,
@@ -313,8 +320,65 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
             "from":start.isoformat(),"to":end.isoformat(),**dict(reports)}
 
 
+def bank_directory(root, bank):
+    if bank not in BANKS:
+        raise ValueError("BANKING_WRONG_PROVIDER")
+    # Keep the existing SEB file and all aliases exactly where they are.
+    return root if bank == "seb" else root / bank
+
+
+def read_bank_session(root, bank):
+    try:
+        session = load_session(bank_directory(root, bank))
+    except FileNotFoundError:
+        return None
+    if session.get("bank", "seb") != bank:
+        raise ValueError("BANKING_WRONG_PROVIDER")
+    return session
+
+
+def _check_plan_bindings(sessions):
+    plans = set()
+    for session in sessions:
+        if not session:
+            continue
+        for plan in session.get("balance_bindings", {}).values():
+            if plan in plans:
+                raise ValueError("BANKING_BALANCE_BINDING_CONFLICT")
+            plans.add(plan)
+
+
+def _error_code(exc):
+    code = str(exc)
+    return code if re.fullmatch(r"(?:BANKING|ENABLE_BANKING|SESSION|CONFIG|DATABASE)_[A-Z0-9_]+", code) else "BANKING_COMMAND_FAILED"
+
+
+def run_all_banks(client, database, root, *, initial_days=90, overlap_days=7):
+    results = {}
+    sessions = {}
+    for bank in BANKS:
+        try:
+            session = read_bank_session(root, bank)
+            if session:
+                sessions[bank] = session
+        except Exception as exc:
+            results[bank] = {"error": _error_code(exc)}
+    _check_plan_bindings(sessions.values())
+    for bank, session in sessions.items():
+        try:
+            results[bank] = run_sync(client, database, bank_directory(root,bank),session,
+                                     initial_days=initial_days, overlap_days=overlap_days)
+        except Exception as exc:
+            results[bank] = {"error": _error_code(exc)}
+    if not results:
+        raise ValueError("BANKING_CONNECT_REQUIRED")
+    return {"result":"BANKING_SYNC_PARTIAL" if any("error" in r for r in results.values()) else "BANKING_SYNC_DONE",
+            "banks":results}
+
+
 def _parser():
     p = argparse.ArgumentParser(description="Private local read-only bank integration")
+    p.add_argument("--bank", choices=tuple(BANKS), help="Bank for command (default SEB; sync without selection runs all connected banks)")
     p.add_argument("--key", type=Path, default=os.environ.get("ENABLE_BANKING_KEY_FILE"))
     commands = p.add_subparsers(dest="command", required=True)
     connect = commands.add_parser("connect")
@@ -370,10 +434,11 @@ def main(argv=None):
                 print(json.dumps([{"currency": c, "category": k, "net_expense_minor": v}
                                   for (c, k), v in sorted(totals.items())], ensure_ascii=False))
                 return 0
-            try:
-                session = load_session(directory)
-            except FileNotFoundError:
-                session = None
+            root = directory
+            bank = args.bank or "seb"
+            directory = bank_directory(root,bank)
+            # All banks share the existing global lock, but never a session file.
+            session = None if args.command=="sync" and args.bank is None else read_bank_session(root,bank)
             if args.command == "status":
                 print(json.dumps({"connected": session is not None and _expiry(session["valid_until"]) > datetime.now(timezone.utc),
                                   "valid_until": session["valid_until"] if session else None,
@@ -403,7 +468,9 @@ def main(argv=None):
                     if plan is None:
                         raise ValueError("BANKING_BALANCE_PLAN_MISSING")
                     mappings = balance_binding(session, args.account, plan.id)
-                save_session(directory, {**session, "balance_bindings":mappings})
+                    updated = {**session, "balance_bindings":mappings}
+                    _check_plan_bindings([updated, *(read_bank_session(root, other) for other in BANKS if other != bank)])
+                save_session(directory, updated)
                 print("BANKING_BALANCE_BOUND")
                 return 0
             if args.command == "reconcile-commit":
@@ -426,18 +493,23 @@ def main(argv=None):
                 raw = client.start_authorization({
                     "access": {"valid_until": (datetime.now(timezone.utc) + timedelta(days=args.days)).isoformat(),
                                "transactions": True, "balances": not args.transactions_only},
-                    "aspsp": BANK, "state": callback.state, "redirect_url": REDIRECT,
+                    "aspsp": BANKS[bank], "state": callback.state, "redirect_url": REDIRECT,
                     "psu_type": "personal", "language": "sv",
                 })
                 url = authorization_url(raw.get("url"))
                 print("Open this link locally (do not share or log it):")
                 print(url, flush=True)
                 code = callback.take(getpass.getpass("Paste callback URL: "))
-                session = normalize_session(client.exchange_code(code), session)
+                session = normalize_session(client.exchange_code(code), session, bank=bank)
                 save_session(directory, session)
                 print(json.dumps({"result": "BANKING_CONNECTED", "accounts": len(session["accounts"]),
                                   "valid_until": session["valid_until"]}))
                 return 0
+            if args.command == "sync" and args.bank is None:
+                database = create_database(settings)
+                result = run_all_banks(client,database,root,initial_days=args.initial_days,overlap_days=args.overlap_days)
+                print(json.dumps(result))
+                return int(result["result"] != "BANKING_SYNC_DONE")
             if session is None:
                 raise ValueError("BANKING_CONNECT_REQUIRED")
             if args.command == "reconcile":
@@ -447,6 +519,7 @@ def main(argv=None):
                                                    days=args.days, prepare=args.prepare)))
                 return 0
             if args.command == "sync":
+                _check_plan_bindings([session, *(read_bank_session(root, other) for other in BANKS if other != bank)])
                 database = create_database(settings)
                 print(json.dumps(run_sync(client, database, directory, session,
                                           initial_days=args.initial_days, overlap_days=args.overlap_days)))
@@ -467,10 +540,7 @@ def main(argv=None):
         return 1
     except Exception as exc:
         # Never print provider bodies, paths, SQL, account identities or tokens.
-        code = str(exc)
-        if not re.fullmatch(r"(?:BANKING|ENABLE_BANKING|SESSION|CONFIG|DATABASE)_[A-Z0-9_]+", code):
-            code = "BANKING_COMMAND_FAILED"
-        print(code, file=sys.stderr)
+        print(_error_code(exc), file=sys.stderr)
         return 1
     finally:
         if client is not None:
