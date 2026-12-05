@@ -13,7 +13,7 @@ from household_finance.sync_models import SyncMatch
 from household_finance.sync_schema import SyncError
 from household_finance.web import create_app
 from test_sync_providers import key,provider,bank_payment
-from test_sync_automatic import upload
+from test_sync_automatic import upload,payload
 from test_sync_service import ACTOR,_account,_count,_payload
 from test_web import ENV,ORIGIN,PASSWORD,login
 from test_plan_admin import put
@@ -46,7 +46,7 @@ def test_move_linked_bank_records_preserves_history_and_edge_identity(storage):
     assert upload(db,issued,provider("nordea","invoices"))["summary"]["new"]==1
     assert upload(db,issued,provider("nordea","payments",later=1))["summary"]["new"]==1
     unrelated=key(db,"seb",old)
-    assert upload(db,unrelated,provider("seb","invoices",counterparty="Different supplier"))["summary"]["new"]==1
+    assert upload(db,unrelated,payload(counterparty="Different supplier"))["summary"]["new"]==1
     data=load_account_data(db,old)
     invoice=next(r for r in data["records"] if r["source"]=="nordea" and r["record_type"]=="invoice")
     payment=next(r for r in data["records"] if r["source"]=="nordea" and r["record_type"]=="payment")
