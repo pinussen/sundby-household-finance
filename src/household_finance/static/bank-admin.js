@@ -20,10 +20,10 @@
     $("bank-admin-auth-link").removeAttribute("href");$("bank-admin-callback").value="";
   }
   function controls(){
-    for(const node of $("bank-admin-panel").querySelectorAll("button,select,input"))node.disabled=busy;
+    for(const node of $("bank-admin-panel").querySelectorAll("button,select,input"))node.disabled=busy||node.dataset.blocked==="true";
   }
   function clear(){
-    epoch++;busy=false;data=null;closeAuth();$("bank-admin-banks").replaceChildren();
+    epoch++;busy=false;data=null;closeAuth();$("bank-admin-banks").replaceChildren();$("plan-admin-list").replaceChildren();$("new-alias").value="";
     $("bank-admin-content").hidden=true;say("");controls();
   }
   const time=value=>value?new Date(value).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"}):"—";
@@ -43,7 +43,7 @@
       data=result;render();if(!keepMessage)say("");
     }catch(error){
       if(active&&generation===epoch){
-        data=null;$("bank-admin-content").hidden=true;$("bank-admin-banks").replaceChildren();closeAuth();
+        data=null;$("bank-admin-content").hidden=true;$("bank-admin-banks").replaceChildren();$("plan-admin-list").replaceChildren();closeAuth();
         say(error.message||"Bankstatus kunde inte hämtas.");
       }
     }finally{if(generation===epoch){busy=false;controls();}}
@@ -80,8 +80,46 @@
       $("bank-admin-auth").hidden=false;say("Medgivandet måste godkännas av dig i banken.");
     });
   }
+  async function plansChanged(){
+    say("Räkningsplanen uppdaterad.");
+    await load(true);
+    if(active){await loadAccounts();await refresh();}
+  }
+  function renderPlans(){
+    const host=$("plan-admin-list");host.replaceChildren();
+    for(const plan of data.all_plans||data.plans||[]){
+      const row=el("section","",host);row.className="plan-admin-row";
+      const head=el("div","",row),title=el("strong",plan.alias,head);
+      if(plan.archived)el("small","Arkiverad – endast läsning",head);
+      const counts=plan.record_counts||{};
+      el("small",(counts.invoice||0)+" fakturaunderlag · "+(counts.payment||0)+" betalningsuppdrag · "+(counts.booked_transaction||0)+" bokförda händelser",head);
+      const sources=(plan.sources||[]).map(s=>names[s]||s);
+      el("small","Källor: "+(sources.join(", ")||"Inget importerat underlag"),head);
+      const linked=(plan.bank_links||[]).map(l=>(names[l.bank]||l.bank)+" "+(l.tail?"•••• "+l.tail:"Lokalt ID "+l.local_id)+(l.active?"":" (saknas i medgivandet)"));
+      el("small","Bank: "+(linked.join(", ")||"Ingen saldokoppling"),head);
+      el("small","Webbläsare: "+((plan.edge_sources||[]).map(s=>names[s]||s).join(", ")||"Ingen aktiv koppling")+
+        (plan.pending_drafts?" · "+plan.pending_drafts+" väntande importer":""),head);
+      const controls=el("div","",row);controls.className="sync-actions";
+      button(controls,"Byt namn",()=>{
+        controls.replaceChildren();const input=el("input","",controls);input.value=plan.alias;input.maxLength=100;
+        input.setAttribute("aria-label","Nytt namn för "+plan.alias);
+        button(controls,"Spara",()=>{const alias=input.value.trim();if(alias&&alias!==plan.alias)action("plans/"+plan.id+"/rename",{alias},plansChanged);else renderPlans();});
+        button(controls,"Avbryt",renderPlans,true);input.focus();
+      },true);
+      if(plan.archived){
+        button(controls,"Visa historik",()=>{if(typeof viewArchivedPlan==="function")viewArchivedPlan(plan.id);},true);
+        button(controls,"Återställ",()=>action("plans/"+plan.id+"/archive",{archived:false},plansChanged));
+      }else{
+        const archive=button(controls,"Arkivera",()=>{
+          if(window.confirm("Arkivera "+plan.alias+"? Planen döljs från den aktiva översikten. Alla importerade poster sparas, men eventuell kvarvarande betalningsskyldighet visas inte förrän planen återställs."))
+            action("plans/"+plan.id+"/archive",{archived:true},plansChanged);
+        },true);
+        if(plan.can_archive===false){archive.dataset.blocked="true";archive.disabled=true;el("small","Ta först bort kopplingar och hantera väntande importer.",controls);}
+      }
+    }
+  }
   function render(){
-    $("bank-admin-content").hidden=false;
+    $("bank-admin-content").hidden=false;renderPlans();
     const container=$("bank-admin-banks");container.replaceChildren();
     for(const bank of ["seb","nordea"]){
       const value=data.banks[bank];
@@ -134,6 +172,10 @@
     }
     controls();
   }
+  $("account-form").addEventListener("submit",event=>{
+    event.preventDefault();const alias=$("new-alias").value.trim();
+    if(alias)action("plans",{alias},async()=>{$("new-alias").value="";await plansChanged();});
+  });
   $("bank-admin-reload").addEventListener("click",()=>load());
   $("bank-admin-sync-all").addEventListener("click",()=>sync("all"));
   $("bank-admin-cancel").addEventListener("click",closeAuth);

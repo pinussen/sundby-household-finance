@@ -36,6 +36,9 @@ test('tabs separate the working areas while preserving forms and independent imp
   assert.equal($('tab-spending').contains($('spending-rows')), true);
   assert.equal($('results').contains($('tab-import')), false);
   assert.equal($('results').contains($('tab-connections')), false);
+  assert.equal($('results').contains($('tab-spending')), false, 'spending does not depend on a loaded plan');
+  assert.match($('tab-connections-button').textContent,/Inställningar/);
+  assert.equal($('tab-connections').contains($('account-form')),true);
 
   $('sync-owner').value = 'Invented local person';
   $('tab-connections-button').click();
@@ -52,13 +55,13 @@ test('keyboard navigation selects and focuses one labelled tab with wraparound',
   const press = key => document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   $('tab-overview-button').focus();
   press('ArrowLeft');
-  assert.equal(selected(), 'spending');
-  assert.equal(document.activeElement, $('tab-spending-button'));
+  assert.equal(selected(), 'connections');
+  assert.equal(document.activeElement, $('tab-connections-button'));
   press('ArrowRight');
   assert.equal(selected(), 'overview');
   press('End');
-  assert.equal(selected(), 'spending');
-  assert.equal(document.activeElement, $('tab-spending-button'));
+  assert.equal(selected(), 'connections');
+  assert.equal(document.activeElement, $('tab-connections-button'));
   press('Home');
   assert.equal(selected(), 'overview');
   press('ArrowRight');

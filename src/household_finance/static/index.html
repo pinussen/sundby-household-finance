@@ -26,19 +26,23 @@
     <p id="message" role="status" aria-live="polite" hidden></p>
     <div id="dashboard" hidden>
       <div class="page-heading"><div><span class="eyebrow">EKONOMIN FRAMÅT</span><h1>Vad behöver göras?</h1><p class="muted">Räkningar, kommande uttag och utrymmet på kontot.</p></div><span class="privacy-tag">Privat översikt</span></div>
-      <form id="controls" class="controls"><label>Räkningsplan / konto<select id="account" required></select></label><label>Visningsdatum<input id="as-of" type="date" required></label><label>Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button type="submit">Uppdatera</button><button id="add-plan" type="button" class="quiet">Ny räkningsplan</button></form>
-      <section id="empty-account" class="panel" hidden><h2>Skapa en räkningsplan</h2><p>Ge underlaget ett eget namn. Du kan börja med räkningarna innan ett gemensamt bankkonto finns. Använd separata planer för olika verkliga konton.</p><form id="account-form" class="inline-form"><label>Namn på planen<input id="new-alias" maxlength="100" placeholder="Till exempel Räkningar" required></label><button type="submit">Skapa räkningsplan</button></form></section>
+      <form id="controls" class="controls"><label id="plan-control"><span id="plan-control-label">Räkningsplan</span><select id="account"></select></label><label id="overview-scope-control">Visning<select id="overview-scope"><option value="selected">Vald räkningsplan</option><option value="all">Alla aktiva planer</option></select></label><label>Visningsdatum<input id="as-of" type="date" required></label><label>Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button type="submit">Uppdatera</button> </form>
+      <section id="empty-account" class="panel" hidden><h2>Inga aktiva räkningsplaner</h2><p>Skapa eller återställ en räkningsplan under Inställningar. Utgifter och arkiverade planer kan fortfarande visas.</p><button id="add-plan" type="button" class="quiet">Öppna Inställningar</button></section>
+      <p id="plan-scope-note" class="small muted" hidden></p>
       <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panelens delar">
         <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Översikt</button>
         <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
         <button id="tab-reconcile-button" type="button" role="tab" aria-controls="tab-reconcile" aria-selected="false" tabindex="-1" data-tab="reconcile">Avstämning</button>
         <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
-        <button id="tab-connections-button" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections">Kopplingar</button>
         <button id="tab-spending-button" type="button" role="tab" aria-controls="tab-spending" aria-selected="false" tabindex="-1" data-tab="spending">Utgifter</button>
+        <button id="tab-connections-button" class="settings-tab" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections"><span aria-hidden="true">⚙</span> Inställningar</button>
       </div>
       <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
       <div id="results" hidden>
       <section id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview-button" tabindex="0">
+        <div id="all-plan-overview" hidden></div>
+        <div id="single-plan-overview">
+        <p id="plan-record-summary" class="small muted"></p>
         <div id="scenario-notice" class="notice" hidden></div>
         <div id="payments-notice" class="notice" hidden><strong>Räkningsöversikt utan saldo</strong><p>Här ser du betalningsbehovet per datum och samlat framåt. Saldoprognosen visas när ett saldo för rätt konto har importerats.</p></div>
         <section class="cards" aria-label="Sammanfattning">
@@ -56,9 +60,17 @@
           <div id="coverage-warning-group" hidden><h3>Avläsning och status</h3><ul id="coverage-warnings"></ul></div>
         </section>
         <section id="balance-panel" class="panel"><div class="section-heading"><div><h2>Saldo genom perioden</h2><p class="muted small">Datum utan känd ordningsföljd räknas med utgifter före insättningar.</p></div><label>Scenario<select id="scenario"><option value="planned">Planerade hushållsutgifter</option><option value="cautious">Försiktigt scenario</option><option value="registered">Bankens registrerade uppdrag</option></select></label></div><div id="chart" aria-label="Saldoprognos"></div><p id="scenario-summary" class="small"></p><details><summary>Visa saldo dag för dag</summary><div class="table-scroll"><table><thead><tr><th>Datum</th><th class="number">Lägst under dagen</th><th class="number">Vid dagens slut</th></tr></thead><tbody id="daily-rows"></tbody></table></div></details></section>
-        <section id="payments-panel" class="panel" hidden><h2>Betalningsbehov per datum</h2><p class="muted small">Utgående planerade belopp, utan avdrag för insättningar. Känt täckningsdatum används i första hand; annars används betalnings- eller förfallodatum som uppskattning. Tidigare förfallna kostnader tas upp vid visningsdatumet.</p><div class="table-scroll"><table><thead><tr><th>Behövs inför</th><th class="number">Den dagen</th><th class="number">Varav uppskattat</th><th class="number">Summa till datumet</th></tr></thead><tbody id="payment-rows"></tbody></table></div><p id="payment-summary" class="small"></p></section>
+        <section id="payments-panel" class="panel" hidden><h2>Betalningsbehov per datum</h2><p class="muted small">Utgående planerade belopp, utan avdrag för insättningar. Känt täckningsdatum används i första hand; annars används betalnings- eller förfallodatum som uppskattning. Tidigare förfallna kostnader tas upp vid visningsdatumet.</p><div class="table-scroll"><table><thead><tr><th>Behövs inför</th><th class="number">Den dagen</th><th class="number">Varav uppskattat</th><th class="number">Summa till datumet</th></tr></thead><tbody id="payment-rows"></tbody></table></div><div id="payment-chart" class="forecast-chart" aria-label="Ackumulerat betalningsbehov"></div><p id="payment-summary" class="small"></p></section>
         <section class="panel"><h2>Senast observerat</h2><p class="small muted">Varje vy har egen tid och täckning. En uppdaterad saldouppgift säger inget om fakturornas aktualitet.</p><div id="observations" class="observations"></div></section>
+        </div>
       </section>
+      <section id="tab-bills" class="tab-panel" role="tabpanel" aria-labelledby="tab-bills-button" tabindex="0" hidden>
+        <section class="panel"><div class="section-heading"><h2>Fakturor</h2><label>Visa<select id="invoice-filter"><option value="all">Alla fakturor</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallo- / betalningsdag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
+        <section class="panel"><h2 id="events-title">Kommande kontohändelser</h2><div class="table-scroll"><table><thead><tr><th>Händelse</th><th>Datum / täckning</th><th class="number">Belopp</th><th>Underlag</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
+        <section class="panel"><h2>Genomförda betalningar</h2><p class="small muted">Bokförda betalningar och utförandeunderlag. Visas även när inga fakturor återstår att hantera. Detta är inte samma sak som alla transaktioner under Utgifter.</p><div class="table-scroll"><table><thead><tr><th>Mottagare</th><th>Datum</th><th class="number">Belopp</th><th>Underlag / avstämning</th></tr></thead><tbody id="payment-history-rows"></tbody></table></div></section>
+        <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
+      </section>
+      </div>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>
         <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Utgifter, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>
           <label>Månad<input id="spending-month" type="month"></label>
@@ -94,12 +106,6 @@
           <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th class="number">Belopp</th><th>Typ</th><th>Kategori</th><th>Ändra</th></tr></thead><tbody id="spending-rows"></tbody></table></div>
         </section>
       </section>
-      <section id="tab-bills" class="tab-panel" role="tabpanel" aria-labelledby="tab-bills-button" tabindex="0" hidden>
-        <section class="panel"><div class="section-heading"><h2>Fakturor</h2><label>Visa<select id="invoice-filter"><option value="all">Alla fakturor</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallo- / betalningsdag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
-        <section class="panel"><h2 id="events-title">Kommande kontohändelser</h2><div class="table-scroll"><table><thead><tr><th>Händelse</th><th>Datum / täckning</th><th class="number">Belopp</th><th>Underlag</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
-        <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
-      </section>
-      </div>
       <section id="tab-reconcile" class="tab-panel" role="tabpanel" aria-labelledby="tab-reconcile-button" tabindex="0" hidden>
         <section class="panel">
           <h2>Stäm av bokförda betalningar</h2>
@@ -200,6 +206,13 @@
           <p>Hantera Enable Banking-medgivanden, autosynk och kopplingar till räkningsplaner. Manuell synk fungerar även om autosynken är pausad. Inga betalningar skickas till banken.</p>
           <p id="bank-admin-status" role="status" aria-live="polite"></p>
           <div id="bank-admin-content" hidden>
+            <section id="plan-admin-panel" class="plan-admin-section">
+              <h3>Räkningsplaner</h3>
+              <p class="small muted">Skapa, döp om eller arkivera planer. Arkivering tar inte bort historik; aktiva bank- och webbläsarkopplingar måste först tas bort och väntande importer hanteras.</p>
+              <form id="account-form" class="inline-form"><label>Ny räkningsplan<input id="new-alias" maxlength="100" placeholder="Till exempel Räkningar" required></label><button type="submit">Skapa räkningsplan</button></form>
+              <div id="plan-admin-list"></div>
+            </section>
+            <h3>Bankanslutningar</h3>
             <button id="bank-admin-sync-all" type="button">Synka alla banker nu</button>
             <div id="bank-admin-banks"></div>
             <div id="bank-admin-auth" class="notice" hidden>
