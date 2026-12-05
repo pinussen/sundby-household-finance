@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id);
   if(!$("bank-admin-panel"))return;
   const names={seb:"SEB",nordea:"Nordea"};
-  let active=false,epoch=0,busy=false,data=null,authorization=null;
+  let active=false,epoch=0,busy=false,data=null,authorization=null,moveDraft=null;
   const say=text=>{$("bank-admin-status").textContent=text;};
   function el(tag,text,parent){
     const node=document.createElement(tag);node.textContent=text;
@@ -21,9 +21,68 @@
   }
   function controls(){
     for(const node of $("bank-admin-panel").querySelectorAll("button,select,input"))node.disabled=busy||node.dataset.blocked==="true";
+    $("plan-move-preview").disabled=busy||!$("plan-move-from").value||!$("plan-move-source").value||!$("plan-move-to").value||$("plan-move-from").value===$("plan-move-to").value;
+    $("plan-move-commit").disabled=busy||!moveDraft||!$("plan-move-confirm").checked;
+  }
+  function clearMove(){
+    moveDraft=null;$("plan-move-review").hidden=true;
+    $("plan-move-summary").textContent="";$("plan-move-blockers").replaceChildren();$("plan-move-rows").replaceChildren();
+    $("plan-move-confirm").checked=false;
+  }
+  function moveSelectors(){
+    clearMove();
+    for(const id of ["plan-move-from","plan-move-to"]){
+      const select=$(id),prior=select.value;
+      select.replaceChildren();option(select,"","Välj plan");
+      for(const p of data.plans||[])option(select,p.id,p.alias);
+      if([...select.options].some(o=>o.value===prior))select.value=prior;
+    }
+    const source=$("plan-move-source"),prior=source.value;
+    source.replaceChildren();option(source,"","Välj källa");
+    for(const [key,name] of Object.entries({...names,kivra:"Kivra"}))option(source,key,name);
+    if([...source.options].some(o=>o.value===prior))source.value=prior;
+  }
+  const moveErrors={
+    PLAN_MOVE_TARGET_HAS_SOURCE:"Målplanen har redan uppgifter från samma källa. Avstäm befintliga poster innan flytt.",
+    PLAN_MOVE_WRONG_BANK:"Målplanen är kopplad till en annan bank.",
+    PLAN_MOVE_BOOKED_OTHER_ACCOUNT:"En bokförd betalning hör inte till målplanens verifierade bankkonto.",
+    PLAN_MOVE_EXTERNAL_LINK:"En länkad post blir kvar i en annan plan eller källa. Flytten skulle bryta en koppling.",
+    PLAN_MOVE_RECORD_REVIEW:"En post saknar säker identitet eller har motstridiga observationer.",
+    PLAN_MOVE_ID_CONFLICT:"En post kolliderar med en befintlig identitet.",
+    PLAN_MOVE_POSSIBLE_DUPLICATE:"Möjlig fakturadubblett finns i målplanen.",
+    PLAN_MOVE_TARGET_HAS_KEYS:"Målplanen har redan en aktiv webbläsarkoppling för källan.",
+    PLAN_MOVE_PENDING_DRAFTS:"Hantera väntande webbläsarimporter för källan först.",
+    PLAN_MOVE_MIXED_BOOKINGS:"En tidigare bokföringsimport innehåller både poster som ska flyttas och poster som ska vara kvar.",
+    PLAN_MOVE_MULTIPLE_SOURCE_ACCOUNTS:"Källan innehåller flera olika kontoomfattningar. Flytten behöver delas upp.",
+    PLAN_MOVE_EXTERNAL_MATCH_MEMORY:"En post har en källöverskridande eller okänd matchningshistorik.",
+    PLAN_MOVE_MATCH_CONFLICT:"Matchningshistoriken kolliderar med målplanen.",
+    PLAN_MOVE_NOTHING:"Det finns inga uppgifter eller aktiva kopplingar att flytta."
+  };
+  function previewMove(){
+    clearMove();
+    const body={source_plan_id:$("plan-move-from").value,target_plan_id:$("plan-move-to").value,source:$("plan-move-source").value};
+    if(!body.source_plan_id||!body.target_plan_id||!body.source||body.source_plan_id===body.target_plan_id)return;
+    action("plan-move/preview",body,result=>{
+      $("plan-move-review").hidden=false;
+      $("plan-move-summary").textContent=result.source_plan+" → "+result.target_plan+": "+result.records.length+" poster, "+result.edge_connections+" aktiva webbläsarkopplingar. "+
+        (result.balance_bound?"Målplanen har en bankkoppling för källan.":"Ingen verifierad saldokoppling för källan i målplanen.")+" "+
+        (result.connection_names.length?"Kopplingar: "+result.connection_names.join(", ")+".":"");
+      for(const code of result.blockers)el("li",moveErrors[code]||"Flytten kräver ytterligare granskning ("+code+").",$("plan-move-blockers"));
+      for(const item of result.records){
+        const tr=el("tr","",$("plan-move-rows"));
+        el("td",(item.record_type==="invoice"?"Faktura":item.record_type==="payment"?"Betalning":item.record_type==="booked_transaction"?"Bokförd betalning":item.record_type)+" · "+(item.counterparty||"Okänd mottagare"),tr);
+        el("td",item.date||"Okänt",tr);
+        el("td",money(item.amount_minor),tr).className="number";
+        el("td",(item.linked?"Länkad · ":"")+({scheduled:"Inlagd",booked:"Bokförd",unknown:"Okänd status",not_scheduled:"Ej inlagd"}[item.payment_state]||item.payment_state||"—"),tr);
+      }
+      if(result.preview_token)moveDraft={...body,fingerprint:result.fingerprint,preview_token:result.preview_token};
+      $("plan-move-confirm").closest("label").hidden=!moveDraft;
+      $("plan-move-commit").hidden=!moveDraft;
+      say(moveDraft?"Granska flytten innan du godkänner.":"Flytten är blockerad. Inga uppgifter har ändrats.");
+    });
   }
   function clear(){
-    epoch++;busy=false;data=null;closeAuth();$("bank-admin-banks").replaceChildren();$("plan-admin-list").replaceChildren();$("new-alias").value="";
+    epoch++;busy=false;data=null;closeAuth();$("bank-admin-banks").replaceChildren();$("plan-admin-list").replaceChildren();$("new-alias").value="";clearMove();
     $("bank-admin-content").hidden=true;say("");controls();
   }
   const time=value=>value?new Date(value).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"}):"—";
@@ -122,7 +181,7 @@
     }
   }
   function render(){
-    $("bank-admin-content").hidden=false;renderPlans();
+    $("bank-admin-content").hidden=false;renderPlans();moveSelectors();
     const container=$("bank-admin-banks");container.replaceChildren();
     for(const bank of ["seb","nordea"]){
       const value=data.banks[bank];
@@ -179,6 +238,21 @@
     }
     controls();
   }
+  for(const id of ["plan-move-from","plan-move-to","plan-move-source"]){
+    $(id).addEventListener("change",()=>{clearMove();controls();});
+  }
+  $("plan-move-confirm").addEventListener("change",controls);
+  $("plan-move-preview").addEventListener("click",previewMove);
+  $("plan-move-commit").addEventListener("click",()=>{
+    if(!moveDraft||!$("plan-move-confirm").checked)return;
+    const draft=moveDraft;
+    action("plan-move/commit",draft,async result=>{
+      clearMove();say("Flyttad: "+Object.values(result.counts).reduce((a,b)=>a+b,0)+" poster och "+result.edge_connections+" webbläsarkopplingar.");
+      await load(true);
+      if(active){await loadAccounts();await refresh();}
+      document.dispatchEvent(new Event("finance:spending-updated"));
+    });
+  });
   $("account-form").addEventListener("submit",event=>{
     event.preventDefault();const alias=$("new-alias").value.trim();
     if(alias)action("plans",{alias},async()=>{$("new-alias").value="";await plansChanged();});

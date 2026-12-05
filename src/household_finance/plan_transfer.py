@@ -128,6 +128,15 @@ def _plan(db,banks,source_id,target_id,source):
     from .invoice_identity import _compatible
     for rid in moving:
         r=old[rid]
+        if r.record_type=="invoice" and any(_compatible(r.data,other.data) for other in old.values()
+                if other.record_id not in moving and other.record_type=="invoice"):
+            blockers.add("PLAN_MOVE_EXTERNAL_LINK")
+    if moving:
+        for other in db.scalars(select(CurrentRecord).where(CurrentRecord.account_id.notin_([source_id,target_id]))):
+            if any(other.data.get(field) in moving for field in FIELDS):
+                blockers.add("PLAN_MOVE_EXTERNAL_LINK")
+    for rid in moving:
+        r=old[rid]
         if r.record_type!="invoice":
             continue
         copy={**r.data,"account_id":target_id}
