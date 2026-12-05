@@ -161,3 +161,40 @@ def test_review_never_offers_other_bank_or_unsigned_order():
         match_bookings([transaction()],[invoice(),order],
             alias="invented",plan_id="plan",observed=NOW,review=entries)
         assert not entries[0]["options"]
+
+
+def test_recipient_variants_and_weekend_bookings():
+    def order(name, id="order", day="2030-11-25"):
+        return payment(record_id=id,source_record_id=id,counterparty=name,
+                       bank_payment_date=day,linked_invoice_id=None)
+    def tx(name, id="entry", day="2030-11-25"):
+        return transaction(merchant=name,source_id=id,booked_on=day,payment_reference=None)
+    # Synthetic identifiers only; the two names have a known bank UI suffix.
+    for left,right in [
+        ("PREZERO RECYCLING AB BG","Prezero recycling AB |bg 123-4567"),
+        ("AMERICAN EXPRESS 1234/56","American express 1234/5678"),
+        ("FOLKSAM","Folksam"),
+    ]:
+        records,counts=match([tx(left)],[order(right)])
+        assert counts["matched_payment"]==1, (left,right)
+    for left,right in [
+        ("PREZERO RECYCLING AB |bg 123-4567","PREZERO RECYCLING AB |bg 123-4568"),
+        ("LÅN 11112222","Lån 11112223"),
+        ("AMERICAN EXPRESS 1234/56","American express 1234/569999"),
+        ("Invented Shop","Invented Shop Extra"),
+    ]:
+        assert match([tx(left)],[order(right)])[0]==[]
+    # The 23rd is Saturday and 22nd Friday in November 2030.
+    # Instead use known calendar dates explicitly: 2030-11-23 Saturday.
+    records,counts=match(
+        [tx("LÅN 11112222","a","2030-11-22"),tx("LÅN 11112223","b","2030-11-22")],
+        [order("Lån 11112223","other","2030-11-23"),
+         order("Lån 11112222","correct","2030-11-23")])
+    assert counts["matched_payment"]==2
+    assert [r["linked_payment"]["source_record_id"] for r in records]==["correct","other"]
+    assert match([tx("LÅN 11112222",day="2030-11-24")],
+                 [order("Lån 11112222",day="2030-11-25")])[0]==[]
+    # A truncated recipient must never choose between two plausible full names.
+    assert match([tx("AMERICAN EXPRESS 1234/56")],
+                 [order("American express 1234/5678","a"),
+                  order("American express 1234/5699","b")])[0]==[]

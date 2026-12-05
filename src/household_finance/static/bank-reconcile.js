@@ -7,6 +7,8 @@
   const statusLabels={matched_payment:"Betalningsförslag",matched_invoice:"Fakturaförslag",
     needs_review:"Behöver granskas",unmatched:"Ingen matchning",already_imported:"Redan avstämd"};
   const evidenceLabels={reference:"Referens, belopp och datum",recipient_date:"Mottagare, belopp och datum",
+    recipient_bankgiro:"Mottagare med bankgirovariant, belopp och datum",
+    recipient_truncated:"Avkortad Amex-mottagare, belopp och datum – kontrollera suffix",
     amount_date:"Belopp och datum – kontrollera mottagaren själv",candidate_review:"Manuell kontroll",
     no_safe_candidate:"Ingen säker valmöjlighet",possible_duplicate:"Möjlig dubbelbokning",
     existing_booking:"Tidigare bokning",future_booking:"Framtida bokningsdatum",
