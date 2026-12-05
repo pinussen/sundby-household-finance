@@ -117,8 +117,9 @@ def preview_review(database, settings, plan_id, username, *, days=90, environ=No
             raise ValueError("BANKING_SESSION_EXPIRED")
         today = now.astimezone(STOCKHOLM).date()
         start = today-timedelta(days=days)
-        with open_client(environ) as client:
-            raw = client.transactions(account,date_from=start,date_to=today)
+        with banking_cli.account_read_guard(banking_cli.bank_directory(root,session.get("bank","seb")),session):
+            with open_client(environ) as client:
+                raw = client.transactions(account,date_from=start,date_to=today)
         payload = adapt_transactions(raw,alias=account["alias"],kind=account["kind"],currency=account["currency"])
         if len(payload["transactions"]) > MAX_ROWS:
             raise ValueError("BANKING_RECONCILE_TOO_MANY")

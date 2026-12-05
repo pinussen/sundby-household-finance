@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import Counter
+from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta, timezone
 import fcntl
 import getpass
@@ -211,7 +213,8 @@ def normalize_session(raw: dict, previous: dict | None = None, *, bank="seb") ->
             "balance_bindings": old.get("balance_bindings", {}),
             "last_sync_on": checkpoint,
             "auto_sync": old.get("auto_sync", True) is True,
-            "last_sync_result": old.get("last_sync_result")}
+            "last_sync_result": old.get("last_sync_result"),
+            "retry_not_before": retry_not_before(old)}
 
 
 def fetch_batches(client, session, start=None, end=None):
@@ -293,10 +296,88 @@ def balance_batches(client, session):
     return result
 
 
+def retry_not_before(session):
+    """Recognize legacy recorded 429s too; never extend a pause on a skipped run."""
+    stored=session.get("retry_not_before")
+    result=session.get("last_sync_result") or {}
+    if not stored and result.get("error")=="ENABLE_BANKING_HTTP_429" and result.get("at"):
+        try:
+            stored=(_expiry(result["at"])+timedelta(hours=6)).isoformat()
+        except (ValueError,TypeError):
+            return None
+    if stored:
+        try:
+            return _expiry(stored).isoformat()
+        except (ValueError,TypeError):
+            raise ValueError("BANKING_RETRY_TIME_INVALID") from None
+    return None
+
+
+def retry_active(session,now=None):
+    until=retry_not_before(session)
+    return until if until and _expiry(until)>(now or datetime.now(timezone.utc)) else None
+
+
+def _retry_deadline(exc,now):
+    # A cautious default when a bank does not specify Retry-After.
+    deadline=now+timedelta(hours=6)
+    header=getattr(exc,"retry_after",None)
+    if isinstance(header,str) and len(header)<=128:
+        try:
+            if re.fullmatch(r"[0-9]{1,9}",header.strip()):
+                candidate=now+timedelta(seconds=int(header))
+            else:
+                candidate=parsedate_to_datetime(header)
+                if candidate.tzinfo is None:
+                    candidate=candidate.replace(tzinfo=timezone.utc)
+            deadline=max(deadline,candidate.astimezone(timezone.utc))
+        except (ValueError,TypeError,OverflowError):
+            pass
+    return deadline.isoformat()
+
+
+def record_bank_failure(directory,session,exc):
+    now=datetime.now(timezone.utc)
+    code=_error_code(exc)
+    result={"error":code,"at":now.isoformat()}
+    updated={**session,"last_sync_result":result}
+    if code=="ENABLE_BANKING_HTTP_429":
+        until=_retry_deadline(exc,now)
+        updated["retry_not_before"]=until
+        result["retry_not_before"]=until
+    save_session(directory,updated)
+    return result
+
+
+@contextmanager
+def account_read_guard(directory,session):
+    if retry_active(session):
+        raise ValueError("BANKING_RATE_LIMIT_PAUSED")
+    try:
+        yield
+    except Exception as exc:
+        if _error_code(exc)=="ENABLE_BANKING_HTTP_429":
+            record_bank_failure(directory,session,exc)
+        raise
+
+
+def sync_one(client,database,directory,session,**kwargs):
+    until=retry_active(session)
+    if until:
+        return {"result":"BANKING_SYNC_DEFERRED","retry_not_before":until}
+    try:
+        return run_sync(client,database,directory,session,**kwargs)
+    except Exception as exc:
+        failure=record_bank_failure(directory,session,exc)
+        return {k:v for k,v in failure.items() if k!="at"}
+
+
 def run_sync(client, database, directory, session, *, initial_days=90, overlap_days=7):
     from .import_service import preview_import, commit_import
     from .spending import import_booked
     from .models import Account
+    if retry_active(session):
+        raise ValueError("BANKING_RATE_LIMIT_PAUSED")
     today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
     start, end = sync_window(session, today, initial_days, overlap_days)
     transactions = fetch_batches(client, session, start, end)
@@ -323,6 +404,7 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
     result = {"result":"BANKING_SYNC_DONE","accounts":len(transactions),"balance_accounts":len(balances),
               "from":start.isoformat(),"to":end.isoformat(),**dict(reports)}
     save_session(directory, {**session, "last_sync_on":today.isoformat(),
+                            "retry_not_before":None,
                             "last_sync_result":{**result,"at":datetime.now(timezone.utc).isoformat()}})
     return result
 
@@ -375,13 +457,8 @@ def run_all_banks(client, database, root, *, initial_days=90, overlap_days=7, sc
         if scheduled and session.get("auto_sync", True) is not True:
             results[bank] = {"result":"BANKING_SYNC_SKIPPED"}
             continue
-        try:
-            results[bank] = run_sync(client, database, bank_directory(root,bank),session,
-                                     initial_days=initial_days, overlap_days=overlap_days)
-        except Exception as exc:
-            results[bank] = {"error": _error_code(exc)}
-            save_session(bank_directory(root,bank), {**session,"last_sync_result":{
-                "error":results[bank]["error"],"at":datetime.now(timezone.utc).isoformat()}})
+        results[bank] = sync_one(client,database,bank_directory(root,bank),session,
+                                 initial_days=initial_days,overlap_days=overlap_days)
     if not results:
         raise ValueError("BANKING_CONNECT_REQUIRED")
     return {"result":"BANKING_SYNC_PARTIAL" if any("error" in r for r in results.values()) else "BANKING_SYNC_DONE",
@@ -458,7 +535,8 @@ def main(argv=None):
                                   "accounts": dict(Counter(a["kind"] for a in session["accounts"])) if session else {},
                                   "balance_access": bool(session and session.get("balance_access")),
                                   "bound_balance_accounts": len(session.get("balance_bindings", {})) if session else 0,
-                                  "last_sync_on": session.get("last_sync_on") if session else None}))
+                                  "last_sync_on": session.get("last_sync_on") if session else None,
+                                  "retry_not_before": retry_active(session) if session else None}))
                 return 0
             if args.command in {"accounts", "bind-balance"}:
                 if session is None:
@@ -532,18 +610,21 @@ def main(argv=None):
             if args.command == "reconcile":
                 from .bank_reconcile import reconcile_account
                 database = create_database(settings)
-                print(json.dumps(reconcile_account(client, database, session, args.plan,
-                                                   days=args.days, prepare=args.prepare)))
+                with account_read_guard(directory,session):
+                    print(json.dumps(reconcile_account(client, database, session, args.plan,
+                                                       days=args.days, prepare=args.prepare)))
                 return 0
             if args.command == "sync":
                 _check_plan_bindings([session, *(read_bank_session(root, other) for other in BANKS if other != bank)])
                 database = create_database(settings)
-                print(json.dumps(run_sync(client, database, directory, session,
-                                          initial_days=args.initial_days, overlap_days=args.overlap_days)))
-                return 0
+                result=sync_one(client,database,directory,session,
+                                initial_days=args.initial_days,overlap_days=args.overlap_days)
+                print(json.dumps(result))
+                return int("error" in result)
             if args.start and args.end and args.start > args.end:
                 raise ValueError("BANKING_DATE_RANGE_INVALID")
-            batches = fetch_batches(client, session, args.start, args.end)
+            with account_read_guard(directory,session):
+                batches = fetch_batches(client, session, args.start, args.end)
             if args.commit:
                 database = create_database(settings)
             for payload, report in batches:

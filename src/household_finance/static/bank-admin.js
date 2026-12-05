@@ -28,7 +28,10 @@
   }
   const time=value=>value?new Date(value).toLocaleString("sv-SE",{timeZone:"Europe/Stockholm"}):"—";
   function reportText(bank,result){
-    if(result.error)return names[bank]+": "+(result.error==="BANKING_SESSION_EXPIRED"?"Medgivandet har gått ut.":result.error);
+    if(result.retry_not_before&&(result.result==="BANKING_SYNC_DEFERRED"||result.error==="ENABLE_BANKING_HTTP_429"))
+      return names[bank]+": Anropsgräns nådd. Tidigast nytt försök "+time(result.retry_not_before)+".";
+    if(result.result==="BANKING_SYNC_SKIPPED")return names[bank]+": Autosynk pausad.";
+    if(result.error)return names[bank]+": "+(result.error==="BANKING_SESSION_EXPIRED"?"Medgivandet har gått ut.":result.error==="ENABLE_BANKING_HTTP_429"?"Anropsgräns nådd.":result.error);
     return names[bank]+": "+(result.inserted||0)+" nya, "+(result.updated||0)+" uppdaterade, "+
       (result.unchanged||0)+" oförändrade; "+(result.balance_accounts||0)+" saldokonton.";
   }
@@ -133,7 +136,11 @@
       const actions=el("div","",section);actions.className="sync-actions";
       button(actions,value.valid_until?"Förnya medgivande":"Anslut bank",()=>authorize(bank));
       if(value.valid_until){
-        button(actions,"Synka nu",()=>sync(bank),true);
+        const manual=button(actions,"Synka nu",()=>sync(bank),true);
+        if(value.retry_not_before){
+          manual.dataset.blocked="true";manual.disabled=true;
+          el("p","Anropsgräns nådd. Tidigast nästa försök "+time(value.retry_not_before)+". Uppdatera listan efter spärrtiden.",section).className="small";
+        }
         button(actions,value.auto_sync?"Pausa autosynk":"Aktivera autosynk",()=>action(bank+"/auto",{enabled:!value.auto_sync}),true);
         el("p","Autosynk: "+(value.auto_sync?"Aktiv":"Pausad"),section).className="small";
       }

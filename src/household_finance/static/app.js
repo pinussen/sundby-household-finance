@@ -54,6 +54,8 @@ const labels = {
   BANKING_BINDING_CHANGED: "Kopplingen har ändrats. Uppdatera listan.",
   BANKING_CALLBACK_INVALID: "Callback-adressen är felaktig. Starta en ny auktorisering.",
   BANKING_CALLBACK_EXPIRED_OR_USED: "Auktoriseringen har gått ut eller redan använts. Starta en ny.",
+  ENABLE_BANKING_HTTP_429: "Bankens anropsgräns är nådd. Se spärrtiden under Inställningar.",
+  BANKING_RATE_LIMIT_PAUSED: "Bankhämtning pausad efter anropsgräns. Se Inställningar för tidigaste nästa försök.",
   BANKING_BUSY: "Banksynken pågår. Försök igen när den är klar.",
   BANKING_RECONCILE_BINDING_REQUIRED: "Den valda räkningsplanen behöver en uttrycklig bankkontokoppling.",
   BANKING_SESSION_EXPIRED: "Bankmedgivandet har löpt ut och behöver förnyas.",
