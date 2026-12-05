@@ -46,6 +46,25 @@ class SpendingTransaction(Base):
     manual_event_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
+class AmexSourceObservation(Base):
+    """Multiple source observations may describe one spending transaction."""
+    __tablename__ = "amex_source_observations"
+    __table_args__ = (
+        UniqueConstraint("account_id","transport","source_id",name="uq_amex_source"),
+        CheckConstraint("transport IN ('amex-csv','amex-pdf')",name="transport"),
+    )
+    id: Mapped[str] = mapped_column(NonemptyText(36),primary_key=True,default=_new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("spending_transactions.id",ondelete="RESTRICT"),nullable=False,index=True)
+    source_id: Mapped[str] = mapped_column(NonemptyText(200),nullable=False)
+    transport: Mapped[str] = mapped_column(String(40),nullable=False)
+    transaction_date: Mapped[date] = mapped_column(nullable=False)
+    processed_date: Mapped[date | None] = mapped_column(nullable=True)
+    merchant: Mapped[str] = mapped_column(NonemptyText(200),nullable=False)
+    amount_minor: Mapped[int] = mapped_column(MinorAmount(),nullable=False)
+    event_type: Mapped[str] = mapped_column(String(20),nullable=False)
+
+
 class SpendingRule(Base):
     __tablename__ = "spending_rules"
     id: Mapped[str] = mapped_column(NonemptyText(36), primary_key=True, default=_new_id)
