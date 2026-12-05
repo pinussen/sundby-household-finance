@@ -148,7 +148,7 @@ function renderInvoices() {
     if(filter==="action"&&!item.action_required)continue;
     if(filter==="waiting"&&!/scheduled|waiting|scheduled_waiting/.test(item.status))continue;
     if(filter==="booked"&&!/booked|paid|completed/.test(item.status))continue;
-    const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=`${bankName(item.source)} · ${item.reference?`Referens ${item.reference}`:"Ingen referens"}`;name.append(ref);
+    const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=`${[...new Set((item.sources || [{source:item.source}]).map(s=>s.source==="amex-pdf"?"Amex PDF":bankName(s.source)))].join(" + ")} · ${item.reference?`Referens ${item.reference}`:"Ingen referens"}`;name.append(ref);
     cell(tr,recordMoney(item),"number");
     const dates=cell(tr,item.invoice_due_date?day(item.invoice_due_date):"");
     const paymentDates=Array.isArray(item.bank_payment_dates)?item.bank_payment_dates.filter(Boolean):[];

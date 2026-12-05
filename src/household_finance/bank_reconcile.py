@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from .enable_banking import adapt_transactions
+from .invoice_identity import canonical_invoices
 from .import_models import CurrentRecord, ImportPreview, ImportRevision
 from .import_service import _preview_in_session, _commit_in_session, record_identity
 from .models import Account
@@ -128,6 +129,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
     if bank not in {"seb","nordea"}:
         raise ValueError("BANKING_WRONG_PROVIDER")
     source = "enable-banking-"+bank
+    current = canonical_invoices(current)
     by_id = {r["record_id"]:r for r in current}
     payments = [r for r in current if r["record_type"] == "payment"
                 and r.get("direction") == "out"]
@@ -216,7 +218,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         nearby_invoices = [i for i in invoices if same_amount(i) and _near(i,day,7)
                            and i.get("invoice_state")!="cancelled"]
         plausible_invoices = [i for i in nearby_invoices if ref_match(i) or name_match(i)]
-        eligible_invoices = [i for i in plausible_invoices if i.get("source") in {bank,"kivra"}
+        eligible_invoices = [i for i in plausible_invoices if i.get("source") in {bank,"kivra","amex-pdf"}
                              and _usable(i) and ref_match(i)]
         def display(target):
             return {key:target.get(key) for key in ("record_type","source","counterparty",
@@ -266,7 +268,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                     manual.append(option(p,i))
                 elif plausible_invoices:
                     for i in plausible_invoices:
-                        if (i.get("source") in {bank,"kivra"} and _usable(i)
+                        if (i.get("source") in {bank,"kivra","amex-pdf"} and _usable(i)
                                 and not ref_conflict(i) and i["record_id"] not in occupied
                                 and not any(q.get("linked_invoice_id")==i["record_id"] for q in payments
                                             if q["record_id"]!=p["record_id"]
@@ -279,7 +281,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                         manual.append(option(p,None))
             if not nearby_payments:
                 for i in nearby_invoices:
-                    if (i.get("source") in {bank,"kivra"} and _usable(i)
+                    if (i.get("source") in {bank,"kivra","amex-pdf"} and _usable(i)
                             and not ref_conflict(i) and i["record_id"] not in occupied
                             and not any(p.get("linked_invoice_id")==i["record_id"] for p in payments
                                         if p.get("payment_state") not in {"cancelled","failed"})):

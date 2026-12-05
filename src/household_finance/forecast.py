@@ -12,6 +12,8 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from .invoice_identity import canonical_invoices
+
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 LABELS = {
@@ -341,7 +343,7 @@ def build_overview(
     by_id = {}
     # Work on copies: invalid relational evidence must never modify the stored
     # observations, nor settle an invoice in another currency/direction.
-    for record in (dict(row) for row in records):
+    for record in canonical_invoices(records):
         key = _id(record)
         by_id[key] = record
         groups[record.get("record_type")].append(record)
@@ -628,7 +630,9 @@ def build_overview(
         # Keep observed due dates separate from bank payment dates. A linked
         # order may be dated differently from the original invoice; neither
         # the cash forecast nor a funding deadline is proof of the due date.
-        payment_dates = {invoice["bank_payment_date"]} if invoice.get("bank_payment_date") else set()
+        payment_dates = set(invoice.get("bank_payment_dates_observed", []))
+        if invoice.get("bank_payment_date"):
+            payment_dates.add(invoice["bank_payment_date"])
         payment_dates.update(p["bank_payment_date"] for p in linked
                              if p.get("bank_payment_date") and p.get("payment_state") in {"draft", "scheduled", "booked"}
                              and _trusted(p))
@@ -636,6 +640,7 @@ def build_overview(
             "record_id": key, "counterparty": invoice.get("counterparty"),
             "amount_minor": value, "currency": invoice.get("currency", "SEK"),
             "reference": invoice.get("reference"), "invoice_due_date": invoice.get("invoice_due_date"),
+            "sources": invoice.get("invoice_sources", [{"source": invoice.get("source"), "record_id": key}]),
             "bank_payment_dates": sorted(payment_dates),
             "funds_required_by": invoice.get("funds_required_by"),
             "observed_at": invoice.get("observed_at"), "source": invoice.get("source"),
