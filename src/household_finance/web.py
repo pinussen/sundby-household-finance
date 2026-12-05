@@ -741,14 +741,28 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  buffer_minor: int = 200000, _user=Depends(current_user)):
         if days not in {30, 60, 90} or not 0 <= buffer_minor <= 2**63 - 1:
             raise WebError("INVALID_FORECAST_SETTINGS")
-        data = load_account_data(database, account_id)
-        result = build_overview(
-            data["records"], data["collections"],
-            as_of=as_of or datetime.now(ZoneInfo("Europe/Stockholm")).date(),
-            days=days, buffer_minor=buffer_minor,
-        )
-        result["revision"] = data["revision"]
-        result["synthetic_only"] = data.get("synthetic_only", False)
-        return _reply(result)
+        selected_day=as_of or datetime.now(ZoneInfo("Europe/Stockholm")).date()
+        def individual(pid):
+            from collections import Counter
+            data=load_account_data(database,pid)
+            result=build_overview(data["records"],data["collections"],
+                                  as_of=selected_day,days=days,buffer_minor=buffer_minor)
+            result["revision"]=data["revision"]
+            result["synthetic_only"]=data.get("synthetic_only",False)
+            result["account_id"]=pid
+            result["account_alias"]=data["account_alias"]
+            result["record_counts"]=dict(Counter(r["record_type"] for r in data["records"]))
+            return result
+        if account_id=="all":
+            with database.session() as db:
+                archived=set(db.scalars(select(PlanArchive.account_id)))
+                plans=[(p.id,p.alias) for p in db.scalars(select(Account).order_by(Account.alias)) if p.id not in archived]
+            # Deliberately keep each plan's cash forecast separate. One
+            # account's surplus cannot fund another account's shortfall
+            # unless the household actually transfers the money.
+            return _reply({"view_mode":"all_plans","as_of":selected_day.isoformat(),
+                           "days":days,"plans":[{"id":pid,"alias":alias,"overview":individual(pid)}
+                                                for pid,alias in plans]})
+        return _reply(individual(account_id))
 
     return app
