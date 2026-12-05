@@ -114,4 +114,5 @@
   $("spending-month").addEventListener("change",load);
   $("spending-account").addEventListener("change",render);
   $("spending-reload").addEventListener("click",load);
+  document.addEventListener("finance:spending-updated",load);
 })();

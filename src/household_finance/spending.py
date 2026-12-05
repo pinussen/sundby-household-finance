@@ -80,7 +80,7 @@ def _event(row: dict) -> tuple[str, int]:
     return kind, amount
 
 
-def import_booked(database, payload: dict) -> dict:
+def import_booked(database, payload: dict, *, reject_changes=False) -> dict:
     """Atomically upsert a versioned batch; stable source IDs unify transports."""
     if not isinstance(payload, dict) or payload.get("version") != IMPORT_VERSION:
         raise ValueError("UNSUPPORTED_IMPORT_VERSION")
@@ -132,6 +132,8 @@ def import_booked(database, payload: dict) -> dict:
                 session.add(tx); inserted += 1
             else:
                 changed = (tx.booked_on, tx.merchant, tx.amount_minor, tx.currency, tx.event_type) != (booked, merchant, minor, currency, kind)
+                if reject_changes and (changed or tx.transport != payload.get("transport")):
+                    raise ValueError("AMEX_REFERENCE_CONFLICT")
                 if changed:
                     tx.booked_on, tx.merchant, tx.amount_minor, tx.currency, tx.event_type = booked, merchant, minor, currency, kind
                     updated += 1

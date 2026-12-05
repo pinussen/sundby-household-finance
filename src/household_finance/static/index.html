@@ -10,6 +10,7 @@
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
   <script src="/assets/spending.js" defer></script>
+  <script src="/assets/amex-import.js" defer></script>
   <script src="/assets/bank-reconcile.js" defer></script>
 </head>
 <body>
@@ -63,6 +64,22 @@
           <label>Konto<select id="spending-account"><option value="">Alla konton</option></select></label>
           <button id="spending-reload" type="button">Uppdatera</button>
           <p id="spending-status" role="status" class="muted small"></p>
+          <details id="amex-import">
+            <summary>Importera American Express (CSV)</summary>
+            <p class="small muted">Välj svensk Amex-aktivitetsfil för ett kort, även äldre perioder. Kontrollera datumformat och tecken. Använd endast bokförda transaktioner. Kortbetalningar och osäkra krediter räknas inte som köp. Adresser och kortmedlemmens namn lagras inte.</p>
+            <label>CSV-fil<input id="amex-file" type="file" accept=".csv,text/csv"></label>
+            <div class="inline-form">
+              <label>Datumformat<select id="amex-date-order"><option value="dmy">Dag/månad/år</option><option value="mdy">Månad/dag/år</option></select></label>
+              <label>Belopp i filen<select id="amex-sign"><option value="positive">Positiva belopp är debiteringar</option><option value="negative">Negativa belopp är debiteringar</option></select></label>
+              <button id="amex-preview" type="button" disabled>Förhandsgranska</button>
+            </div>
+            <p id="amex-status" role="status" aria-live="polite"></p>
+            <div id="amex-review" hidden>
+              <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Mottagare</th><th>Belopp</th><th>Typ</th></tr></thead><tbody id="amex-rows"></tbody></table></div>
+              <label class="checkbox"><input id="amex-confirm" type="checkbox">Jag har kontrollerat att transaktionerna är bokförda, kortet, datumen och beloppens riktning.</label>
+              <button id="amex-commit" type="button" disabled>Importera till Utgifter</button>
+            </div>
+          </details>
           <h3>Nettoutgift per kategori och valuta</h3>
           <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Valuta</th><th class="number">Nettoutgift</th></tr></thead><tbody id="spending-summary"></tbody></table></div>
           <h3>Bokförda transaktioner</h3><p class="muted small">Granska särskilt okända poster. En manuell klassificering bevaras vid ny hämtning.</p>

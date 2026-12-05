@@ -34,7 +34,8 @@ from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account
 from . import sync_service
-from .spending import classify_transaction, monthly_details
+from .spending import classify_transaction, monthly_details, import_booked
+from . import amex_csv
 from . import bank_reconcile_web
 
 
@@ -76,6 +77,17 @@ class SpendingClassificationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     event_type: Literal["purchase", "refund", "fee", "interest", "transfer", "card_payment", "unknown"] | None = None
     category: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class AmexPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    csv_text: str = Field(min_length=1, max_length=2*1024*1024)
+    date_order: Literal["dmy","mdy"]
+    positive_charges: bool
+
+
+class AmexCommitInput(AmexPreviewInput):
+    preview_token: str = Field(min_length=1,max_length=100)
 
 
 class BankReviewInput(BaseModel):
@@ -153,6 +165,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     settings = settings or Settings.from_env(environ)
     config = WebSettings.from_env(settings, environ)
     sessions = Sessions(config.auth_file)
+    amex_preview_secret = secrets.token_bytes(32)
     own_database = database is None
     database = database or create_database(settings)
     images = image_store or ImageStore(settings)
@@ -267,6 +280,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
                  "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
                  "spending.js": "application/javascript",
+                 "amex-import.js": "application/javascript",
                  "bank-reconcile.js": "application/javascript",
                  "app.css": "text/css"}
         if name not in types:
@@ -297,6 +311,33 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         response = _reply({"ok": True})
         response.delete_cookie(COOKIE, path="/", secure=config.secure_cookie, httponly=True, samesite="strict")
         return response
+
+    @app.post("/api/spending/amex/preview")
+    async def amex_preview(request: Request, user=Depends(current_user)):
+        value=AmexPreviewInput.model_validate_json(await _body(request, 8*1024*1024))
+        try:
+            report=await run_in_threadpool(partial(amex_csv.preview,value.csv_text,
+                date_order=value.date_order,positive_charges=value.positive_charges))
+            report["preview_token"]=amex_csv.token(amex_preview_secret,user["username"],value.csv_text,
+                value.date_order,value.positive_charges)
+            return _reply(report)
+        except ValueError as exc:
+            code=str(exc)
+            raise WebError(code if re.fullmatch(r"AMEX_[A-Z0-9_]+",code) else "AMEX_FILE_INVALID") from None
+
+    @app.post("/api/spending/amex/commit")
+    async def amex_commit(request: Request, user=Depends(current_user)):
+        value=AmexCommitInput.model_validate_json(await _body(request,8*1024*1024))
+        try:
+            amex_csv.verify_token(amex_preview_secret,user["username"],value.csv_text,
+                value.date_order,value.positive_charges,value.preview_token)
+            payload,_=await run_in_threadpool(partial(amex_csv.parse_activity,value.csv_text,
+                date_order=value.date_order,positive_charges=value.positive_charges))
+            return _reply(await run_in_threadpool(partial(import_booked,database,payload,reject_changes=True)))
+        except ValueError as exc:
+            code=str(exc)
+            raise WebError(code if re.fullmatch(r"AMEX_[A-Z0-9_]+",code) else "AMEX_FILE_INVALID",
+                           409 if code in {"AMEX_REFERENCE_CONFLICT","AMEX_PREVIEW_EXPIRED"} else 400) from None
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):
