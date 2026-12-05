@@ -65,18 +65,23 @@
           <button id="spending-reload" type="button">Uppdatera</button>
           <p id="spending-status" role="status" class="muted small"></p>
           <details id="amex-import">
-            <summary>Importera American Express (CSV)</summary>
-            <p class="small muted">Välj svensk Amex-aktivitetsfil för ett kort, även äldre perioder. Kontrollera datumformat och tecken. Använd endast bokförda transaktioner. Kortbetalningar och osäkra krediter räknas inte som köp. Adresser och kortmedlemmens namn lagras inte.</p>
-            <label>CSV-fil<input id="amex-file" type="file" accept=".csv,text/csv"></label>
-            <div class="inline-form">
+            <summary>Importera American Express (PDF / CSV)</summary>
+            <p class="small muted">Importera en svensk Amex-aktivitetsfil eller faktura. PDF-fakturans totalsummor kontrolleras; samma kortköp ska bara räknas en gång även när källorna överlappar. Kort identifieras genom maskerat kortnummer; kontrollera att kortet är rätt.</p>
+            <label>PDF- eller CSV-fil<input id="amex-file" type="file" accept=".csv,text/csv,.pdf,application/pdf"></label>
+            <div id="amex-pdf-options" hidden>
+              <label class="checkbox"><input id="amex-include-invoice" type="checkbox">Lägg även fakturan i den valda räkningsplanen (eller komplettera en befintlig bankfaktura). Välj detta endast när fakturan ska ingå i räkningsprognosen.</label>
+              <p id="amex-plan-label" class="small muted"></p>
+            </div>
+            <div id="amex-csv-options" class="inline-form">
               <label>Datumformat<select id="amex-date-order"><option value="dmy">Dag/månad/år</option><option value="mdy">Månad/dag/år</option></select></label>
               <label>Belopp i filen<select id="amex-sign"><option value="positive">Positiva belopp är debiteringar</option><option value="negative">Negativa belopp är debiteringar</option></select></label>
-              <button id="amex-preview" type="button" disabled>Förhandsgranska</button>
             </div>
+            <button id="amex-preview" type="button" disabled>Förhandsgranska</button>
             <p id="amex-status" role="status" aria-live="polite"></p>
             <div id="amex-review" hidden>
-              <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Mottagare</th><th>Belopp</th><th>Typ</th></tr></thead><tbody id="amex-rows"></tbody></table></div>
-              <label class="checkbox"><input id="amex-confirm" type="checkbox">Jag har kontrollerat att transaktionerna är bokförda, kortet, datumen och beloppens riktning.</label>
+              <p id="amex-statement" class="small"></p>
+              <div class="table-scroll"><table><thead><tr><th>Datum / kort</th><th>Mottagare</th><th>Belopp</th><th>Typ</th><th>Importbeslut</th></tr></thead><tbody id="amex-rows"></tbody></table></div>
+              <label class="checkbox"><input id="amex-confirm" type="checkbox">Jag har kontrollerat kort, datum, belopp, importbeslut och eventuell räkningsplan.</label>
               <button id="amex-commit" type="button" disabled>Importera till Utgifter</button>
             </div>
           </details>
