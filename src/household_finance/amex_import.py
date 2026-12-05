@@ -259,6 +259,8 @@ def _apply(session,plans):
                         tx.event_type=row["type"]
                     if tx.manual_category is None:
                         tx.category=next((r.category for r in rules if r.merchant_pattern.casefold() in row["merchant"].casefold()),None)
+                elif item["action"]=="linked" and tx.event_type=="unknown" and row["type"]!="unknown":
+                    tx.event_type=row["type"]
             else:
                 raise ValueError("AMEX_OVERLAP_REVIEW_REQUIRED")
             key=(row["transport"],row["source_id"])
@@ -322,7 +324,7 @@ def _invoice_report(session,statement,plan_id):
         if r["record_id"]==doc["record_id"]:
             continue
         if r.get("source") in {"seb","nordea","kivra"} and r.get("amount_minor")==doc["amount_minor"]:
-            if re.match(r"american express\b",r.get("counterparty",""),re.I):
+            if re.match(r"american express\b",r.get("counterparty") or "",re.I):
                 dates=[r.get("invoice_due_date"),r.get("bank_payment_date")]
                 if any(d and abs((date.fromisoformat(d)-date.fromisoformat(statement["due"])).days)<=7 for d in dates):
                     return {"action":"conflict","sources":[]}

@@ -32,7 +32,7 @@ def _minor(value):
 
 def _kind(description, category, minor):
     label = _normal(description).casefold()
-    if re.fullmatch(r"(?:betalning mottagen|payment received|tack för din betalning|thank you for your payment|inbetalning|payment|betalning)(?:[.!])?", label):
+    if re.fullmatch(r"(?:betalning mottagen(?:, tack)?|payment received|tack för din betalning|thank you for your payment|inbetalning|payment|betalning)(?:[.!])?", label):
         return "card_payment" if minor > 0 else "unknown"
     if re.search(r"\b(?:betalning|payment|inbetalning|överföring|transfer|kredit|credit|återbetalning|refund|retur|ränta|interest|avgift|fee)\b", label):
         if minor > 0 and re.match(r"^(?:återbetalning|refund|retur)\b",label):
