@@ -71,3 +71,24 @@ importeras. Osäkra matchningar ändrar aldrig fakturastatus. Samma bokförda
 transaktion har stabil identitet och kan inte importeras på nytt.
 Inget nytt schema, ingen aktivering i den schemalagda synken och ännu
 ingen särskild GUI-vy för osäkra träffar.
+
+
+### Flera banker
+
+SEB behåller befintlig session, kontoalias, bindningar och checkpoint i
+ursprunglig privat fil. Nordea har en separat privat sessionskatalog.
+Anslut en bank i taget i interaktiv terminal:
+    household-finance-banking --bank nordea connect
+    household-finance-banking --bank nordea status
+    household-finance-banking --bank nordea accounts
+Ange --bank före underkommandot även för bind-balance, fetch och reconcile.
+Utan --bank används SEB för dessa kommandon. sync utan --bank kör alla
+sparade bankanslutningar, med separat resultat/checkpoint per bank.
+En utgången session hindrar inte den andra bankens synk. Ett fel
+ger fortfarande exitkod 1 så systemd kan signalera det.
+En lokal räkningsplan kan inte vara saldobunden till två olika bankkonton.
+Nya konton återstartar bankens 90-dagars initiala historikimport; stabila
+identiteter gör tidigare poster idempotenta. Ingen databasändring behövs.
+Detta steg hanterar en personlig session per bank; flera kontoinnehavare
+på samma bank och administration i GUI kräver ytterligare utveckling.
+Nordea behöver verkligt BankID- och importprov innan funktionen anses verifierad.

@@ -123,7 +123,18 @@ def test_reconcile_preview_commit_is_idempotent_and_removes_paid_need(storage):
     shown=build_overview(data["records"],data["collections"],as_of=today)
     assert shown["invoices"][0]["status"]=="booked"
     assert shown["invoices"][0]["remaining_minor"]==0
-    assert shown["payment_schedule"]["total_outgoing_minor"]==0
+    assert shown["view_mode"]=="balance"
+    assert shown["payment_schedule"] is None
+    assert shown["events"] == []
     assert shown["end_balance_minor"]==500000
     assert len(load_account_data(db,other_id)["records"])==1
     assert reconcile_account(Client(),db,session,"invented-plan")["already_imported"]==1
+
+
+def test_nordea_reconciliation_uses_only_its_bank():
+    records,counts=match_bookings([transaction()],[invoice(),payment(source="nordea")],
+        alias="nordea-invented",plan_id="plan",observed=NOW,bank="nordea")
+    assert counts["matched_payment"]==1
+    assert records[0]["linked_payment"]["source"]=="nordea"
+    assert match_bookings([transaction()],[invoice(),payment()],
+        alias="nordea-invented",plan_id="plan",observed=NOW,bank="nordea")[0]==[]

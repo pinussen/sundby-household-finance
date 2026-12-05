@@ -243,3 +243,61 @@ def test_ambiguous_stored_bindings_are_not_silently_overwritten():
     first["bindings"].append(dict(first["bindings"][0]))
     with pytest.raises(ValueError, match="BANKING_ACCOUNT_AMBIGUOUS"):
         normalize_session(session([account(B,"primary-a")]), first)
+
+
+def test_multiple_banks_keep_legacy_session_and_identity_separate(tmp_path):
+    from household_finance.banking_cli import bank_directory, read_bank_session, _check_plan_bindings
+    root=tmp_path/"secure"
+    seb=normalize_session(session([account(A,"same-primary")]))
+    raw=session([account(A,"same-primary")])
+    raw["aspsp"]={"name":"Nordea","country":"SE"}
+    nordea=normalize_session(raw,bank="nordea")
+    assert seb["accounts"][0]["alias"].startswith("seb-")
+    assert nordea["accounts"][0]["alias"].startswith("nordea-")
+    assert seb["accounts"][0]["alias"]!=nordea["accounts"][0]["alias"]
+    legacy={k:v for k,v in seb.items() if k!="bank"}
+    save_session(root,legacy)
+    assert read_bank_session(root,"seb")==legacy
+    assert read_bank_session(root,"nordea") is None
+    save_session(bank_directory(root,"nordea"),nordea)
+    assert read_bank_session(root,"seb")==legacy
+    assert read_bank_session(root,"nordea")==nordea
+    with pytest.raises(ValueError,match="BANKING_WRONG_PROVIDER"):
+        normalize_session(raw,legacy,bank="nordea")
+    seb["balance_bindings"]={"a":A}
+    nordea["balance_bindings"]={"b":A}
+    with pytest.raises(ValueError,match="BANKING_BALANCE_BINDING_CONFLICT"):
+        _check_plan_bindings([seb,nordea])
+
+
+def test_new_account_resets_initial_history_window():
+    first=normalize_session(session([account(A,"primary-a")]))
+    first["last_sync_on"]="2030-01-05"
+    same=normalize_session(session([account(A,"primary-a")]),first)
+    assert same["last_sync_on"]=="2030-01-05"
+    added=normalize_session(session([account(A,"primary-a"),account(B,"primary-b")]),first)
+    assert added["last_sync_on"] is None
+    assert added["accounts"][0]["alias"]==first["accounts"][0]["alias"]
+
+
+def test_all_bank_sync_continues_when_one_bank_fails(tmp_path,monkeypatch):
+    from household_finance import banking_cli as cli
+    root=tmp_path/"secure"
+    seb=normalize_session(session([account(A,"primary-a")]))
+    raw=session([account(B,"primary-b")])
+    raw["aspsp"]={"name":"Nordea","country":"SE"}
+    nordea=normalize_session(raw,bank="nordea")
+    save_session(root,seb)
+    save_session(cli.bank_directory(root,"nordea"),nordea)
+    calls=[]
+    def fake_run(client,db,directory,session,**kwargs):
+        calls.append((session["bank"],directory))
+        if session["bank"]=="seb":
+            raise ValueError("BANKING_SESSION_EXPIRED")
+        return {"result":"BANKING_SYNC_DONE"}
+    monkeypatch.setattr(cli,"run_sync",fake_run)
+    result=cli.run_all_banks(None,None,root)
+    assert result["result"]=="BANKING_SYNC_PARTIAL"
+    assert result["banks"]["seb"]["error"]=="BANKING_SESSION_EXPIRED"
+    assert result["banks"]["nordea"]["result"]=="BANKING_SYNC_DONE"
+    assert calls==[("seb",root),("nordea",root/"nordea")]

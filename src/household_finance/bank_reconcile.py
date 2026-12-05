@@ -58,14 +58,17 @@ def _source_id(alias, row):
     return alias + ":" + row["source_id"]
 
 
-def match_bookings(rows, current, *, alias, plan_id, observed):
+def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb"):
     """Return only unique full matches; reject collisions on either side.
 
     Strong invoice evidence requires reference, amount and a close date.
-    A signed SEB payment can alternatively match exact recipient, amount and
+    A signed payment from the same bank can alternatively match exact recipient, amount and
     booking day (or the next three days). Never match an unsigned order,
     another bank's order, or a numeric amount by itself.
     """
+    if bank not in {"seb","nordea"}:
+        raise ValueError("BANKING_WRONG_PROVIDER")
+    source = "enable-banking-"+bank
     by_id = {r["record_id"]:r for r in current}
     payments = [r for r in current if r["record_type"] == "payment"
                 and r.get("direction") == "out"]
@@ -100,7 +103,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed):
         reference = _ref(row.get("payment_reference"))
         name = _name(row["merchant"])
         source_id = _source_id(alias, row)
-        rid = record_identity(SOURCE, ACTOR, plan_id, "booked_transaction", source_id)
+        rid = record_identity(source, ACTOR, plan_id, "booked_transaction", source_id)
         existing = by_id.get(rid)
         if existing:
             key = (existing.get("amount_minor"),existing.get("booked_date"),existing.get("currency"),
@@ -136,14 +139,14 @@ def match_bookings(rows, current, *, alias, plan_id, observed):
         # Include plausible but untrusted/other-bank candidates when deciding
         # ambiguity; they must not be silently ignored to manufacture a match.
         plausible_payments = [p for p in nearby_payments if ref_match(p) or name_match(p)]
-        eligible_payments = [p for p in plausible_payments if p.get("source")=="seb"
+        eligible_payments = [p for p in plausible_payments if p.get("source")==bank
             and p.get("payment_state")=="scheduled" and _usable(p) and not ref_conflict(p)
             and (ref_match(p) or (p.get("bank_payment_date") and
                  0 <= (day-date.fromisoformat(p["bank_payment_date"])).days <= 3))]
         nearby_invoices = [i for i in invoices if same_amount(i) and _near(i,day,7)
                            and i.get("invoice_state")!="cancelled"]
         plausible_invoices = [i for i in nearby_invoices if ref_match(i) or name_match(i)]
-        eligible_invoices = [i for i in plausible_invoices if i.get("source") in {"seb","kivra"}
+        eligible_invoices = [i for i in plausible_invoices if i.get("source") in {bank,"kivra"}
                              and _usable(i) and ref_match(i)]
         payment = invoice = None
         if len(eligible_payments)==1 and len(plausible_payments)==1:
@@ -228,7 +231,7 @@ def reconcile_account(client, database, session, plan_alias, *, days=90, prepare
         current = [{**r.data,"conflicted":r.conflicted} for r in db.scalars(
             select(CurrentRecord).where(CurrentRecord.account_id==plan_id))]
         records,counts = match_bookings(payload["transactions"],current,alias=account["alias"],
-                                       plan_id=plan_id,observed=observed)
+                                       plan_id=plan_id,observed=observed,bank=session.get("bank","seb"))
         report = {"result":"BANKING_RECONCILE_PREVIEW","fetched":len(raw),
                   "accepted":len(payload["transactions"]),"references":sum(bool(r.get("payment_reference")) for r in payload["transactions"]),
                   **counts,"preview_id":None}
@@ -238,7 +241,7 @@ def reconcile_account(client, database, session, plan_alias, *, days=90, prepare
                 raise ValueError("BANKING_RECONCILE_TOO_MANY")
             stamp = observed.isoformat()
             batch = {"schema_version":"1","batch_id":"enable-banking-reconcile-"+str(uuid4()),
-                     "source":SOURCE,"source_user_alias":ACTOR,"captured_at":stamp,
+                     "source":"enable-banking-"+session.get("bank","seb"),"source_user_alias":ACTOR,"captured_at":stamp,
                      "parser_version":PARSER,"data_classification":"private","collections":[{
                          "view_type":"booked_transactions","observed_at":stamp,
                          "scope":{"source_account_alias":account["alias"]},
@@ -258,7 +261,7 @@ def commit_reconciliation(database, preview_id, session):
     with database.session() as db:
         preview = db.get(ImportPreview,preview_id)
         if (preview is None or preview.actor!=ACTOR or preview.payload.get("parser_version")!=PARSER
-                or preview.payload.get("source")!=SOURCE):
+                or session is None or preview.payload.get("source")!="enable-banking-"+session.get("bank","seb")):
             raise ValueError("BANKING_RECONCILE_PREVIEW_INVALID")
         account = _bound_account(session,preview.account_id)
         if any(c["scope"]["source_account_alias"]!=account["alias"] for c in preview.payload["collections"]):
