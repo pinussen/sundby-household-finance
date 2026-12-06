@@ -24,6 +24,9 @@ ALIAS="nordea-bank-"+"c"*32
 
 def connect(settings,target):
     root=settings.data_dir/"enable-banking"
+    # Match the production bank_lock/CLI setup. mkdir(parents=True)
+    # applies mode only to the leaf, not intermediate directories.
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
     save_session(cli.bank_directory(root,"nordea"),{"bank":"nordea","session_id":"invented-session",
         "valid_until":(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
         "balance_access":True,"balance_bindings":{ALIAS:target},
@@ -144,3 +147,14 @@ def test_preview_is_actor_bound_stale_safe_and_admin_only(storage):
             "preview_token":p["preview_token"]},headers=headers)
         assert result.status_code==200,result.text
         assert len(load_account_data(db,new)["records"])==2
+
+
+def test_transfer_refuses_nonprivate_bank_directory(storage):
+    db,settings=storage
+    old,new=_account(db,"Invented old"),_account(db,"Invented destination")
+    root=settings.data_dir/"enable-banking"
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    root.chmod(0o755)
+    with pytest.raises(ValueError,match="^SESSION_DIRECTORY_NOT_PRIVATE$"):
+        move_preview(db,settings,old,new)
+    assert _count(db,PlanTransfer)==0
