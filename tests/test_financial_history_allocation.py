@@ -96,3 +96,78 @@ def test_history_is_independent_of_plans_and_does_not_sum_missing_accounts(stora
     assert report["months"][0]["incoming_minor"]==40000
     assert report["months"][0]["outgoing_minor"]==10000
     assert report["months"][0]["transfer_out_minor"]==10000
+
+
+def _settled_bill(n,day,plan="debit-plan",alias="nordea-bank-"+"b"*32):
+    bill=invoice(record_id="past-"+str(n),source_record_id="local-extension-auto-v1:past-"+str(n),
+                 account_id=plan,invoice_due_date=day)
+    booking={"record_id":"booking-"+str(n),"source_record_id":alias+":entry-"+str(n),
+        "record_type":"booked_transaction","source":"enable-banking-nordea",
+        "source_user_alias":"local-enable-banking-reconcile","data_classification":"private",
+        "account_id":plan,"amount_minor":10000,"currency":"SEK","direction":"out",
+        "counterparty":"Invented Shop","booked_date":day,"payment_state":"booked",
+        "evidence_kind":"statement_import","linked_invoice_id":bill["record_id"],"match_state":"linked"}
+    return bill,booking
+
+
+def test_learning_requires_two_distinct_verified_bookings_and_stays_provisional():
+    alias="nordea-bank-"+"b"*32
+    options={"as_of":DAY,"verified_plans":{"debit-plan":alias}}
+    one=_settled_bill(1,"2030-09-27")
+    two=_settled_bill(2,"2030-10-27")
+    plans,inbox,allocation=project(bundles(invoice(),*one),**options)
+    assert allocation["invoice"]["kind"]=="unassigned"
+    plans,inbox,allocation=project(bundles(invoice(),*one,*two),**options)
+    assert not inbox
+    assert allocation["invoice"]=={"kind":"learned","plan_id":"debit-plan","evidence_count":2}
+    view=build_overview(plans["debit-plan"]["records"],[],as_of=DAY)
+    current=next(r for r in view["invoices"] if r["record_id"]=="invoice")
+    assert current["status"]=="status_unknown" and current["action_required"]
+    assert view["payment_schedule"]["total_outgoing_minor"]==10000
+    assert view["payment_schedule"]["estimated_total_minor"]==10000
+    assert any(w["code"]=="ESTIMATED_PAYMENT_ACCOUNT" for w in view["warnings"])
+    # Actual payment wins; a different or unverified historical debit account
+    # suppresses learned allocation.
+    _,_,allocation=project(bundles(invoice(),payment(),*one,*two),**options)
+    assert allocation["invoice"]["kind"]=="reference_match"
+    third=_settled_bill(3,"2030-08-27",plan="inbox-plan",alias="nordea-bank-"+"c"*32)
+    _,_,allocation=project(bundles(invoice(),*one,*two,*third),**options)
+    assert allocation["invoice"]["kind"]=="unassigned"
+
+
+def test_unified_bill_status_combines_only_explicitly_linked_evidence():
+    bill,booking=_settled_bill(1,"2030-10-27")
+    order=payment(record_id="past-order",source_record_id="past-order",account_id="debit-plan",
+                  bank_payment_date="2030-10-27",linked_invoice_id=bill["record_id"])
+    booking["linked_payment_id"]=order["record_id"]
+    other=payment(record_id="distinct-order",source_record_id="distinct-order",account_id="debit-plan",
+                  bank_payment_date="2030-11-27",reference="999999999")
+    result=build_overview([bill,order,booking,other],[],as_of=DAY)
+    rows=result["status_rows"]
+    assert len(rows)==2
+    paid=next(r for r in rows if r["record_id"]==bill["record_id"])
+    assert paid["status"]=="booked" and paid["remaining_minor"]==0
+    assert paid["booked_dates"]==["2030-10-27"]
+    assert {r["record_type"] for r in paid["evidence"]}=={"invoice","payment","booked_transaction"}
+    assert next(r for r in rows if r["record_id"]=="distinct-order")["status"]=="scheduled"
+    assert result["payment_schedule"]["total_outgoing_minor"]==10000
+
+
+def test_forecast_continues_only_from_same_observed_account_balance():
+    from household_finance.financial_history import _forecast_points
+    stamp=datetime(2030,11,25,12,tzinfo=timezone.utc)
+    alias="nordea-bank-"+"b"*32
+    anchor={"kind":"observed","amount_minor":10000}
+    view={"balance":{"amount_minor":10000,"balance_type":"booked","observed_at":stamp.isoformat(),
+                     "effective_at":stamp.isoformat(),"source":"enable-banking-nordea",
+                     "source_record_id":alias+":booked"},
+          "daily_forecast":[{"date":"2030-11-26","balance_minor":9000},
+                            {"date":"2030-11-27","balance_minor":12000}]}
+    snapshot=(stamp,stamp,10000)
+    points=_forecast_points(anchor,view,DAY,alias=alias,snapshot=snapshot)
+    assert [p["amount_minor"] for p in points[:3]]==[9000,12000,None]
+    assert points[0]["kind"]=="forecast"
+    assert all(p["amount_minor"] is None for p in _forecast_points(anchor,view,DAY,
+        alias="nordea-bank-"+"c"*32,snapshot=snapshot))
+    assert all(p["amount_minor"] is None for p in _forecast_points(
+        {"kind":"missing","amount_minor":None},view,DAY,alias=alias,snapshot=snapshot))

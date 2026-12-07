@@ -234,7 +234,11 @@ function renderInvoices() {
       if(item.allocation?.kind==="review")plan.textContent+=" · Kontokoppling behöver granskas";
       if(item.allocation?.kind==="learned")plan.textContent+=" · Uppskattat konto ("+item.allocation.evidence_count+" tidigare avstämningar)";
       name.append(plan);}
-    cell(tr,recordMoney(item),"number");
+    const amountCell=cell(tr,recordMoney(item),"number");
+    if(item.direction==="in"){amountCell.prepend(document.createTextNode("+"));}
+    if(item.remaining_minor!=null&&item.amount_minor!=null&&BigInt(item.remaining_minor)>0n&&BigInt(item.remaining_minor)<BigInt(item.amount_minor)){
+      const remaining=document.createElement("small");remaining.textContent="Kvar: "+money(item.remaining_minor);amountCell.append(remaining);
+    }
     const dates=cell(tr,item.invoice_due_date?day(item.invoice_due_date):"");
     const paymentDates=Array.isArray(item.bank_payment_dates)?item.bank_payment_dates.filter(Boolean):[];
     if(item.invoice_due_date){

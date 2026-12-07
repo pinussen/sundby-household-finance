@@ -141,7 +141,8 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0):
             points=_series(snapshots[a.id],coverage[a.id],flows[a.id],start,end)
             history=[{"date":d.isoformat(),"amount_minor":points[d][0] if d in points else None,
                       "kind":points[d][1] if d in points else "missing"} for d in timeline]
-            future=_forecast_points(history[-1],forecasts.get(a.alias),end)
+            anchor=snapshots[a.id].get(end)
+            future=_forecast_points(history[-1],forecasts.get(a.alias),end,alias=a.alias,snapshot=anchor)
             reports.append({"id":a.id,"label":labels.get(a.id,display_alias(a.alias)),
                             "points":history,"forecast":future})
         total=[]
@@ -164,7 +165,7 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0):
             "scope_note":"Importerade SEK-bankkonton. Kreditkort ingår inte. Bruttoflöden är inte samma sak som inkomster och konsumtion; klassificerade överföringar visas separat. Täckningen kan vara ofullständig."}
 
 
-def _forecast_points(anchor,view,end):
+def _forecast_points(anchor,view,end,*,alias=None,snapshot=None):
     """Continue only from a matching, same-day observed booked balance.
 
     Unbound accounts or missing balances remain unknown, not flat forecasts.
@@ -178,6 +179,12 @@ def _forecast_points(anchor,view,end):
         try:
             stamp=datetime.fromisoformat(balance.get("effective_at") or balance["observed_at"])
             usable=_day(stamp)==end
+            if alias is not None:
+                expected="enable-banking-"+alias.split("-",1)[0]
+                usable=(usable and balance.get("source")==expected
+                        and balance.get("source_record_id")==alias+":booked"
+                        and snapshot is not None and stamp==snapshot[0]
+                        and datetime.fromisoformat(balance["observed_at"])==snapshot[1])
         except (KeyError,ValueError,TypeError):
             usable=False
     series={p["date"]:p["balance_minor"] for p in (view or {}).get("daily_forecast",[])} if usable else {}

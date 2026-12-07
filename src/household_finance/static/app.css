@@ -35,3 +35,5 @@
 #plan-move{margin-top:20px;padding:12px;border:1px solid var(--line);border-radius:8px}#plan-move .image-form-grid{margin:12px 0}#plan-move-review{margin-top:14px}#plan-move-blockers{color:#8a430e}#plan-move-review td{vertical-align:top}#plan-move-review .checkbox{margin-top:14px}
 
 #history-chart .observed-point{fill:var(--teal)}.history-flow-chart svg{width:100%;height:auto;max-height:270px}.history-flow-chart .flow-in{fill:var(--teal)}.history-flow-chart .flow-out{fill:#b85a47}.history-flow-chart .gridline{stroke:var(--line)}.history-flow-chart .flow-label{font-size:11px;fill:var(--muted)}
+
+#history-chart .forecast-line{stroke:#637caa}#history-chart .today-line{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}#history-chart .timeline-label{font-size:12px;fill:var(--muted)}#invoice-rows details{margin-top:5px;font-size:12px}#invoice-rows details small{display:block;white-space:normal}

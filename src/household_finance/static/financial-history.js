@@ -21,7 +21,7 @@
     const lo=vals.reduce((a,b)=>a<b?a:b),hi=vals.reduce((a,b)=>a>b?a:b),span=hi-lo||1n;
     const x=i=>i*1000/Math.max(1,points.length-1);
     const y=v=>hi===lo?115:205-Number((BigInt(v)-lo)*180n/span);
-    const svg=node("svg",{viewBox:"0 0 1000 230",role:"img","aria-label":"Bokförda saldon med luckor för okänd historik"});
+    const svg=node("svg",{viewBox:"0 0 1000 230",role:"img","aria-label":"Historik och preliminär saldoprognos med luckor för okända värden"});
     for(const line of [25,115,205])svg.append(node("line",{x1:0,x2:1000,y1:line,y2:line,class:"gridline"}));
     for(let i=0;i<points.length;i++){
       const p=points[i];if(p.amount_minor===null)continue;
@@ -94,6 +94,7 @@
     for(const id of ["history-chart","history-balances","history-flows","history-flow-rows"])$(id).replaceChildren();
     $("history-account").replaceChildren(new Option("Alla bankkonton","all"));
     $("history-status").textContent="";
+    $("history-forecast-note").textContent="";
   }
   async function load(){
     if(!active||$("tab-history").hidden)return;

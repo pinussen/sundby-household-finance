@@ -743,6 +743,8 @@ def build_overview(
             "amount_minor": start, "balance_type": baseline.get("balance_type") if baseline else None,
             "observed_at": baseline.get("observed_at") if baseline else None,
             "effective_at": baseline.get("effective_at") if baseline else None,
+            "source":baseline.get("source") if baseline else None,
+            "source_record_id":baseline.get("source_record_id") if baseline else None,
             "available_minor": _amount(available_balance) if available_balance else None,
         },
         "invoices": invoice_rows, "events": sorted(events, key=_sort_event),
