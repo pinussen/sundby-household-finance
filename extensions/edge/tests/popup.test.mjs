@@ -90,7 +90,7 @@ test('opening the popup never starts a capture or restores prior bank data', asy
   assert.equal(captureCount, 0);
   assert.equal(document.getElementById('results').hidden, true);
   assert.equal(document.getElementById('clear-button').disabled, true);
-  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.9.1');
+  assert.equal(document.querySelector('.probe-label').textContent, 'Panelsynk 0.9.2');
   assert.equal(document.getElementById('failure-diagnostics').hidden, true);
   assert.match(document.querySelector('.privacy-note').textContent, /Överföring sker först när du väljer/);
   assert.match(document.querySelector('.privacy-note').textContent, /försvinner när du stänger/);
@@ -429,4 +429,22 @@ test('popup exposes saved report separately from transient read state', async t=
   $('clear-failure-history').click();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal($('failure-history-json').value,'');
+});
+
+test('account buttons request just the chosen list and disappear after selection', async t => {
+  const requested = [];
+  const {document, popup} = setup(t, async index => {
+    requested.push(index);
+    return index === null ? {ok:false, error:'CHOOSE_ACCOUNT_LIST', account_count:2} :
+      {ok:true, observation:observation()};
+  });
+  await popup.read();
+  const choices = document.getElementById('account-choices');
+  assert.deepEqual([...choices.children].map(button => button.textContent), ['Konto 1 (överst)', 'Konto 2']);
+  assert.equal(document.getElementById('results').hidden, true);
+  choices.children[1].click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(requested, [null,1]);
+  assert.equal(choices.childElementCount, 0);
+  assert.equal(document.getElementById('results').hidden, false);
 });

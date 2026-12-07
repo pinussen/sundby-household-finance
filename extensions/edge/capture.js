@@ -3,7 +3,7 @@
 const ERRORS = new Set([
   "UNSUPPORTED_PAGE", "UNSUPPORTED_VIEW", "UNSUPPORTED_FRAME",
   "LIST_NOT_RECOGNIZED", "READ_FAILED", "PERMISSION_DENIED",
-  "NO_ACTIVE_TAB", "INVALID_RESULT", "MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS", "OPEN_KIVRA_INVOICE", "KIVRA_DUPLICATE_TABS", "KIVRA_NO_DETAIL_TABS",
+  "ACCOUNT_LIST_CHANGED", "CHOOSE_ACCOUNT_LIST", "NO_ACTIVE_TAB", "INVALID_RESULT", "MULTIPLE_ACCOUNT_LISTS", "NO_OUTGOING_PAYMENTS", "OPEN_KIVRA_INVOICE", "KIVRA_DUPLICATE_TABS", "KIVRA_NO_DETAIL_TABS",
 ]);
 const CURRENCIES = new Set(["SEK", "EUR", "USD", "GBP", "NOK", "DKK"]);
 const DATE_KINDS = new Set(["invoice_due_date", "bank_payment_date", "unknown"]);
@@ -101,7 +101,12 @@ export function validateReadResult(result) {
   const invalid = { ok: false, error: "INVALID_RESULT" };
   if (result?.ok === false) {
     const failure = { ok: false, error: ERRORS.has(result.error) ? result.error : "READ_FAILED" };
+    if (failure.error === "CHOOSE_ACCOUNT_LIST") {
+      if (!Number.isInteger(result.account_count) || result.account_count < 2 || result.account_count > 25) return invalid;
+      failure.account_count = result.account_count;
+    }
     if (failure.error === "LIST_NOT_RECOGNIZED") {
+      if (["columns","group","group_size","withdrawals"].includes(result.account_step)) failure.account_step = result.account_step;
       const diagnostics = failureDiagnostics(result.diagnostics);
       if (diagnostics) failure.diagnostics = diagnostics;
     }
@@ -187,7 +192,11 @@ export function sourceForUrl(rawUrl) {
   }
 }
 
-export async function captureActiveTab(api = globalThis.chrome) {
+let pendingPicker = null;
+
+export async function captureActiveTab(api = globalThis.chrome, accountIndex = null) {
+  const previous = pendingPicker;
+  pendingPicker = null;
   if (!api?.tabs?.query || !api?.scripting?.executeScript) return { ok: false, error: "READ_FAILED" };
   try {
     const tabs = await api.tabs.query({ active: true, currentWindow: true });
@@ -198,11 +207,27 @@ export async function captureActiveTab(api = globalThis.chrome) {
     const source = sourceForUrl(tab.url);
     if (!source) return { ok: false, error: "UNSUPPORTED_PAGE" };
     if (tab.pendingUrl) return { ok: false, error: "READ_FAILED" };
-    const results = await api.scripting.executeScript({
+    let injection = {
       target: { tabId: tab.id, frameIds: [0] },
       world: "ISOLATED",
       files: [source === "seb" ? "reader.js" : "provider-reader.js"],
-    });
+    };
+    if (accountIndex !== null) {
+      if (!previous || source !== "seb" || previous.tabId !== tab.id || !Number.isInteger(accountIndex)
+          || accountIndex < 0 || accountIndex >= previous.count) return {ok:false,error:"ACCOUNT_LIST_CHANGED"};
+      injection = {
+        target: {tabId:tab.id, documentIds:[previous.documentId]}, world:"ISOLATED",
+        args:[previous.token, accountIndex],
+        func: (token, index) => {
+          const menu = globalThis.sundbySebPicker;
+          if (!menu || menu.token !== token || Date.now() - menu.created > 120000)
+            return {ok:false,error:"ACCOUNT_LIST_CHANGED"};
+          delete globalThis.sundbySebPicker;
+          return menu.read({headers:menu.headers,index});
+        },
+      };
+    }
+    const results = await api.scripting.executeScript(injection);
     // The reader repeats the origin check in the destination document. The
     // legacy parser stays on its exact route; other routes require the strict
     // upcoming-domestic DOM identity and its distinct v3 contract.
@@ -210,6 +235,12 @@ export async function captureActiveTab(api = globalThis.chrome) {
       return { ok: false, error: "INVALID_RESULT" };
     }
     const result = validateReadResult(results[0].result);
+    if (result.error === "CHOOSE_ACCOUNT_LIST") {
+      const {documentId, result:raw} = results[0];
+      if (source !== "seb" || accountIndex !== null || !documentId ||
+          !/^[0-9a-f-]{36}$/iu.test(raw.picker_token)) return {ok:false,error:"INVALID_RESULT"};
+      pendingPicker = {tabId:tab.id, documentId, token:raw.picker_token, count:result.account_count};
+    }
     if (!result.ok && result.trace && result.trace.source !== source) delete result.trace;
     if (result.ok && result.observation.source !== source) return { ok: false, error: "INVALID_RESULT" };
     if (result.ok && source === "seb" && result.observation.schema_version !== "sundby-seb-read-v3"

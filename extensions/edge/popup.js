@@ -15,7 +15,8 @@ const ERROR_MESSAGES = Object.freeze({
   PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna sidan och försök igen.',
   NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna sidan och försök igen.',
   INVALID_RESULT: 'Läsresultatet kunde inte verifieras och visas därför inte.',
-  MULTIPLE_ACCOUNT_LISTS: 'Flera kontolistor är öppna. I SEB: markera ett mottagarnamn i tabellen för det konto som kopplingsnyckeln gäller och läs igen. Du kan också öppna kontots egen transaktionsvy.',
+  MULTIPLE_ACCOUNT_LISTS: 'Kontolistorna kunde inte avgränsas säkert.',
+  ACCOUNT_LIST_CHANGED: 'Kontolistan har ändrats. Läs den öppna sidan igen och välj konto.',
   NO_OUTGOING_PAYMENTS: 'Inga läsbara utbetalningar hittades i den öppna kontolistan. Det betyder inte att alla räkningar är betalda.',
 });
 
@@ -166,7 +167,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
       if (!entry || !Number.isSafeInteger(entry.at) || entry.at < cutoff || entry.at > now()) return [];
       const failure = validateReadResult(entry.failure);
       if (failure.ok) return [];
-      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.9.0','0.9.1'].includes(entry.version) ? entry.version : 'unknown', failure}];
+      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.9.0','0.9.1','0.9.2'].includes(entry.version) ? entry.version : 'unknown', failure}];
     });
   }
   async function load() {
@@ -183,7 +184,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
     save: result => serial(async () => {
       const failure = validateReadResult(result);
       if (failure.ok) return load();
-      const entries = [{at:now(),version:'0.9.1',failure}, ...await load()].slice(0,HISTORY_LIMIT);
+      const entries = [{at:now(),version:'0.9.2',failure}, ...await load()].slice(0,HISTORY_LIMIT);
       await storage.set({[HISTORY_KEY]:entries});
       return entries;
     }),
@@ -191,8 +192,8 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
   };
 }
 
-export function createPopup({ document, capture = captureActiveTab, bulkCapture = captureKivraTabs, syncClient, randomUUID, history = createFailureHistory() }) {
-  const ids = ['read-button', 'bulk-read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
+export function createPopup({ document, capture = (index) => captureActiveTab(globalThis.chrome, index), bulkCapture = captureKivraTabs, syncClient, randomUUID, history = createFailureHistory() }) {
+  const ids = ['account-choices', 'read-button', 'bulk-read-button', 'clear-button', 'read-status', 'results', 'record-count', 'read-context',
     'coverage-notes', 'date-explanation', 'records-table-container', 'records-body',
     'empty-result', 'totals-section', 'totals-list', 'totals-note',
     'failure-diagnostics', 'failure-diagnostics-counts', 'failure-history', 'failure-history-status',
@@ -264,6 +265,7 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
   }
 
   function emptyResults() {
+    ui['account-choices'].replaceChildren();
     sync.clearObservation();
     hasFailure = false;
     ui['failure-diagnostics'].hidden = true;
@@ -284,7 +286,11 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
     ui['empty-result'].hidden = true;
   }
 
-  function showFailureDiagnostics(diagnostics) {
+  function showFailureDiagnostics(diagnostics, accountStep) {
+    const accountChecks = {
+      columns: 'Tabellens kolumnrubriker', group: 'Rubriken för kommande transaktioner',
+      group_size: 'Antalet rader i den öppna gruppen', withdrawals: 'De daterade uttagsraderna',
+    };
     const counts = [
       ['Tabeller', diagnostics.tables],
       ['Rader', diagnostics.rows],
@@ -297,6 +303,8 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
       ...counts.map(([label, count]) => element(document, 'li', '', `${label}: ${count}`)),
       element(document, 'li', '', `Räknegräns nådd: ${diagnostics.scan_limited ? 'Ja' : 'Nej'}`),
     );
+    if (accountStep) ui['failure-diagnostics-counts'].append(
+      element(document, 'li', '', 'Kontroll som stannade: ' + accountChecks[accountStep]));
     ui['failure-diagnostics'].hidden = false;
   }
 
@@ -352,7 +360,7 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
     setStatus(`${records.length} ${records.length === 1 ? 'rad lästes' : 'rader lästes'} från den inlästa delen av listan.`);
   }
 
-  async function read(bulk = false) {
+  async function read(bulk = false, accountIndex = null) {
     if (reading) return;
     const currentGeneration = ++generation;
     emptyResults();
@@ -360,7 +368,7 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
     setStatus(bulk === true ? 'Läser öppna Kivra-fakturor…' : 'Läser den aktiva fliken…');
     let result;
     try {
-      result = validateReadResult(await (bulk === true ? bulkCapture() : capture()));
+      result = validateReadResult(await (bulk === true ? bulkCapture() : capture(accountIndex)));
     } catch {
       // Bank-page data or runtime error details must never enter logs or the UI.
       result = { ok: false, error: 'READ_FAILED' };
@@ -368,11 +376,22 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
     if (currentGeneration !== generation) return;
     setBusy(false);
     if (!result || result.ok !== true) {
+      if (result?.error === 'CHOOSE_ACCOUNT_LIST') {
+        setStatus('Välj kontot som panelkopplingen gäller. Kontona visas i samma ordning som på SEB-sidan.');
+        ui['clear-button'].disabled = false;
+        for (let i = 0; i < result.account_count; i++) {
+          const button = element(document, 'button', 'button button-secondary', i === 0 ? 'Konto 1 (överst)' : 'Konto ' + (i + 1));
+          button.type = 'button';
+          button.addEventListener('click', () => read(false, i));
+          ui['account-choices'].append(button);
+        }
+        return;
+      }
       const message = Object.hasOwn(ERROR_MESSAGES, result?.error)
         ? ERROR_MESSAGES[result.error] : ERROR_MESSAGES.READ_FAILED;
       setStatus(message, true);
       if (result?.error === 'LIST_NOT_RECOGNIZED' && result.diagnostics) {
-        showFailureDiagnostics(result.diagnostics);
+        showFailureDiagnostics(result.diagnostics, result.account_step);
       }
       ui['failure-history'].open = true;
       await rememberFailure(result);
