@@ -103,7 +103,7 @@ function signedOut() {
   sessionEpoch+=1;overviewEpoch+=1;csrf="";overview=null;activePlans=[];archivedPlans=[];
   $("overview-scope").replaceChildren(new Option("Vald räkningsplan","selected"),new Option("Alla aktiva planer","all"));
   $("plan-scope-note").hidden=true;$("plan-scope-note").textContent="";
-  for(const id of ["all-plan-overview","plan-record-summary","payment-chart","payment-history-rows"])$(id).replaceChildren();
+  for(const id of ["all-plan-overview","unassigned-overview","plan-record-summary","payment-chart","payment-history-rows"])$(id).replaceChildren();
   document.dispatchEvent(new Event("finance:signed-out"));
   clearPreview();$("dashboard").hidden=true;$("results").hidden=true;$("identity").hidden=true;$("login-panel").hidden=false;
   for(const id of ["invoice-rows","event-rows","daily-rows","payment-rows","unknown-rows","observations","chart","warnings","coverage-warnings","account"])$(id).replaceChildren();
@@ -220,12 +220,17 @@ function viewArchivedPlan(id){
 }
 function renderInvoices() {
   const body=$("invoice-rows");body.replaceChildren();const filter=$("invoice-filter").value;
-  for(const item of overview.invoices || []) {
+  for(const item of [...(overview.invoices||[]),...(overview.unassigned?.invoices||[])]) {
     if(filter==="action"&&!item.action_required)continue;
+    if(filter==="unassigned"&&item.allocation?.kind!=="unassigned")continue;
     if(filter==="waiting"&&!/scheduled|waiting|scheduled_waiting/.test(item.status))continue;
     if(filter==="booked"&&!/booked|paid|completed/.test(item.status))continue;
     const tr=document.createElement("tr"),name=cell(tr,item.counterparty || "Okänd mottagare");const ref=document.createElement("small");ref.textContent=`${[...new Set((item.sources || [{source:item.source}]).map(s=>s.source==="amex-pdf"?"Amex PDF":bankName(s.source)))].join(" + ")} · ${item.reference?`Referens ${item.reference}`:"Ingen referens"}`;name.append(ref);
-    if(item.plan_alias){const plan=document.createElement("small");plan.textContent="Plan: "+item.plan_alias;name.append(plan);}
+    if(item.plan_alias||item.allocation){const plan=document.createElement("small");
+      plan.textContent=item.allocation?.kind==="unassigned"?"Betalningskonto okänt":item.plan_alias?"Plan: "+item.plan_alias:"Betalningskonto knutet till vald plan";
+      if(item.allocation?.kind==="reference_match")plan.textContent+=" · Entydig OCR-match (beräknad)";
+      if(item.allocation?.kind==="review")plan.textContent+=" · Kontokoppling behöver granskas";
+      name.append(plan);}
     cell(tr,recordMoney(item),"number");
     const dates=cell(tr,item.invoice_due_date?day(item.invoice_due_date):"");
     const paymentDates=Array.isArray(item.bank_payment_dates)?item.bank_payment_dates.filter(Boolean):[];
@@ -303,6 +308,16 @@ function renderAllOverview(){
   }
   renderBills();
 }
+function renderUnassigned(){
+  const host=$("unassigned-overview"),value=overview.unassigned;
+  host.replaceChildren();host.hidden=!value;
+  if(!value)return;
+  host.className="panel";
+  const heading=document.createElement("h3");heading.textContent="Räkningar utan känt betalningskonto";host.append(heading);
+  const text=document.createElement("p");text.textContent=(value.invoices||[]).length+" fakturor · Känt betalningsbehov: "+money(value.payment_schedule?.total_outgoing_minor)+". Ingår inte i enskilda kontons saldoprognos.";host.append(text);
+  const button=document.createElement("button");button.type="button";button.className="quiet";button.textContent="Visa räkningar utan konto";
+  button.addEventListener("click",()=>{$("invoice-filter").value="unassigned";window.financeTabs?.show("bills");renderInvoices();});host.append(button);
+}
 function paymentWarnings() {
   return (overview.warnings || []).filter(w => w.code!=="BOOKED_BALANCE_MISSING" && !(w.code==="MISSING_COLLECTION" && w.view_type==="balances"));
 }
@@ -325,6 +340,7 @@ function renderPaymentSchedule() {
 }
 function renderOverview() {
   $("results").hidden=false;
+  renderUnassigned();
   if(overview.view_mode==="all_plans"){renderAllOverview();return;}
   $("all-plan-overview").hidden=true;$("all-plan-overview").replaceChildren();$("single-plan-overview").hidden=false;
   $("plan-record-summary").textContent=planCounts(overview)+(overview.account_alias?" · "+overview.account_alias:"");
