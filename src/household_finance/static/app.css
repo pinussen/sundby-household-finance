@@ -39,3 +39,5 @@
 #history-chart .forecast-line{stroke:#637caa}#history-chart .today-line{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}#history-chart .timeline-label{font-size:12px;fill:var(--muted)}#invoice-rows details{margin-top:5px;font-size:12px}#invoice-rows details small{display:block;white-space:normal}
 
 #panel-tabs{margin-top:24px}#controls{margin-top:12px;margin-bottom:12px}#sync-plan-select,#amex-plan-select{max-width:440px}
+
+#history-subset-chart .forecast-line,#history-needs-chart .forecast-line{stroke:#637caa}#history-subset-chart .observed-point{fill:var(--teal)}#history-subset-chart .today-line{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}#history-subset-chart .timeline-label{font-size:12px;fill:var(--muted)}#history-subset-panel{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}#history-flow-rows td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}

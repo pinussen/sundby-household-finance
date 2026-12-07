@@ -293,3 +293,17 @@ def test_nordea_unknown_order_status_allows_only_strong_manual_booking():
     assert result["status_rows"][0]["status"]=="booked"
     assert result["payment_schedule"]["total_outgoing_minor"]==0
     assert order["needs_review"] is True
+
+
+def test_nordea_not_scheduled_order_can_be_reviewed_with_independent_debit():
+    p=payment(source="nordea",linked_invoice_id=None,payment_state="not_scheduled",
+              evidence_kind="bank_ui",status_original="Ej inlagd för betalning",
+              counterparty="Konto : PERSONKONTO 000000-0001. Invented Shop",
+              bank_payment_date="2030-11-24")
+    entries=[]
+    records,counts=match_bookings([transaction(payment_reference=None)],[p],
+        alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=entries)
+    assert not records and counts["needs_review"]==1
+    assert len(entries[0]["options"])==1
+    assert entries[0]["options"][0]["matches"][0]["payment_state"]=="not_scheduled"
+    assert entries[0]["options"][0]["matches"][0]["status_original"]=="Ej inlagd för betalning"

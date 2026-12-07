@@ -140,7 +140,7 @@ def _usable(record):
 
 
 def _status_only_unknown_order(record):
-    return (record.get("record_type")=="payment" and record.get("payment_state")=="unknown"
+    return (record.get("record_type")=="payment" and record.get("payment_state") in {"unknown","not_scheduled"}
         and record.get("evidence_kind")=="bank_ui" and record.get("direction")=="out"
         and record.get("data_classification")=="private" and record.get("currency")=="SEK"
         and bool(record.get("source_record_id")) and not record.get("conflicted")
@@ -333,7 +333,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         def display(target):
             return {key:target.get(key) for key in ("record_type","source","counterparty",
                 "amount_minor","currency","reference","bank_payment_date","invoice_due_date",
-                "payment_state","invoice_state","account_id")}
+                "payment_state","invoice_state","account_id","status_original","evidence_kind")}
 
         def make_record(payment, invoice):
             record = {"record_type":"booked_transaction","source_record_id":source_id,

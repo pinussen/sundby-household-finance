@@ -13,15 +13,15 @@
   function html(tag,text,parent){
     const n=document.createElement(tag);n.textContent=text;if(parent)parent.append(n);return n;
   }
-  function chart(points){
-    const host=$("history-chart");host.replaceChildren();
-    const known=points.filter(p=>p.amount_minor!==null);
+  function chart(points,host=$("history-chart"),description="Historik och preliminär saldoprognos",showToday=true){
+    host.replaceChildren();
+    const known=points.filter(p=>p.amount_minor!==null&&p.amount_minor!==undefined);
     if(!known.length){html("p","Saldo saknas för den valda visningen. Synka bankkontona för att börja samla historik.",host);return;}
     const vals=known.map(p=>BigInt(p.amount_minor));
     const lo=vals.reduce((a,b)=>a<b?a:b),hi=vals.reduce((a,b)=>a>b?a:b),span=hi-lo||1n;
     const x=i=>i*1000/Math.max(1,points.length-1);
     const y=v=>hi===lo?115:205-Number((BigInt(v)-lo)*180n/span);
-    const svg=node("svg",{viewBox:"0 0 1000 230",role:"img","aria-label":"Historik och preliminär saldoprognos med luckor för okända värden"});
+    const svg=node("svg",{viewBox:"0 0 1000 230",role:"img","aria-label":description});
     for(const line of [25,115,205])svg.append(node("line",{x1:0,x2:1000,y1:line,y2:line,class:"gridline"}));
     for(let i=0;i<points.length;i++){
       const p=points[i];if(p.amount_minor===null)continue;
@@ -36,7 +36,7 @@
       }
     }
     const todayIndex=points.findIndex(p=>p.date===data.to);
-    if(todayIndex>=0){
+    if(showToday&&todayIndex>=0){
       svg.append(node("line",{x1:x(todayIndex),x2:x(todayIndex),y1:10,y2:210,class:"today-line"}));
       svg.append(node("text",{x:x(todayIndex)-5,y:12,"text-anchor":"end",class:"timeline-label"},"Idag"));
     }
@@ -48,22 +48,32 @@
   function flows(){
     const host=$("history-flows"),body=$("history-flow-rows");
     host.replaceChildren();body.replaceChildren();
-    if(!data.months.length){html("p","Inga importerade banktransaktioner under perioden.",host);return;}
-    const values=data.months.flatMap(m=>[BigInt(m.incoming_minor),BigInt(m.outgoing_minor)]);
-    const max=values.reduce((a,b)=>a>b?a:b,1n),n=data.months.length;
+    const account=data.accounts.find(a=>a.id===$("history-account").value);
+    const adjusted=!account&&$("history-flow-mode").value==="adjusted";
+    $("history-flow-mode").disabled=Boolean(account);
+    const months=(account?account.months:data.months)||[];
+    const valuesFor=m=>[BigInt(m.incoming_minor)-(adjusted?BigInt(m.paired_in_minor||0):0n),
+                       BigInt(m.outgoing_minor)-(adjusted?BigInt(m.paired_out_minor||0):0n)];
+    $("history-flow-note").textContent=account?"Visar det valda kontots faktiska flöden inklusive överföringar.":
+      (data.paired_transfer_count||0)+" entydiga par av klassificerade överföringar. "+(adjusted?"De parade beloppen har räknats bort.":"Alla belopp visas brutto.")+
+      (data.shared_reference_groups?" "+data.shared_reference_groups+" grupper med samma källreferens, belopp och datum på olika konton – möjliga dubbletter, inte borttagna.":"");
+    if(!months.length){html("p","Inga importerade banktransaktioner under perioden.",host);return;}
+    const values=months.flatMap(valuesFor);
+    const max=values.reduce((a,b)=>a>b?a:b,1n),n=months.length;
     const width=Math.max(500,n*80),svg=node("svg",{viewBox:"0 0 "+width+" 210",role:"img","aria-label":"Inbetalningar och utbetalningar per månad"});
     svg.append(node("line",{x1:0,x2:width,y1:100,y2:100,class:"gridline"}));
-    for(const [i,m] of data.months.entries()){
-      const x=(i+.5)*width/n,inc=Number(BigInt(m.incoming_minor)*85n/max),out=Number(BigInt(m.outgoing_minor)*85n/max);
+    for(const [i,m] of months.entries()){
+      const [incoming,outgoing]=valuesFor(m);
+      const x=(i+.5)*width/n,inc=Number(incoming*85n/max),out=Number(outgoing*85n/max);
       const a=node("rect",{x:x-14,y:100-inc,width:28,height:inc,class:"flow-in"});
       const b=node("rect",{x:x-14,y:100,width:28,height:out,class:"flow-out"});
-      a.append(node("title",{},m.month+" in "+money(m.incoming_minor)));
-      b.append(node("title",{},m.month+" ut "+money(m.outgoing_minor)));
+      a.append(node("title",{},m.month+" in "+money(incoming)));
+      b.append(node("title",{},m.month+" ut "+money(outgoing)));
       svg.append(a,b,node("text",{x,y:202,"text-anchor":"middle",class:"flow-label"},m.month));
       const tr=html("tr","",body);
-      for(const value of [m.month,money(m.incoming_minor),money(m.outgoing_minor),
-        money(BigInt(m.incoming_minor)-BigInt(m.outgoing_minor)),
-        money(m.transfer_in_minor)+" / "+money(m.transfer_out_minor),
+      for(const value of [m.month,money(incoming),money(outgoing),
+        money(incoming-outgoing),
+        money(m.paired_in_minor||0)+" / "+money(m.paired_out_minor||0),
         money(m.unknown_in_minor)+" / "+money(m.unknown_out_minor)])html("td",value,tr);
     }
     host.append(svg);
@@ -76,6 +86,18 @@
     const history=account?account.points:data.total;
     const future=account?account.forecast:data.forecast;
     chart([...history,...(future||[])]);
+    const subset=data.forecast_subset;
+    const showSubset=!account&&subset?.account_ids?.length>0&&subset.account_ids.length<data.accounts.length;
+    $("history-subset-panel").hidden=!showSubset;
+    $("history-subset-chart").replaceChildren();
+    if(showSubset){
+      $("history-subset-note").textContent="Endast "+subset.labels.join(", ")+" ("+subset.account_ids.length+" av "+data.accounts.length+" bankkonton). Detta är inte hushållets hela saldo.";
+      chart([...subset.points,...subset.forecast],$("history-subset-chart"),"Historik och prognos för namngivna konton");
+    }
+    const net=(account?account.net_points:data.net_points)||[];
+    chart(net,$("history-net-chart"),"Ackumulerad nettoförändring från importerade transaktioner",false);
+    chart((data.needs||[]).map(p=>({date:p.date,amount_minor:p.cumulative_outgoing_minor,kind:"forecast"})),
+      $("history-needs-chart"),"Ackumulerat känt betalningsbehov för alla planer",false);
     const usable=(future||[]).some(p=>p.amount_minor!==null);
     $("history-forecast-note").textContent=(usable?"Prognos 30 dagar framåt utifrån kända betalningar.":"Prognos saknas: ett aktuellt bokfört saldo och en verifierad räkningsplan behövs för varje konto i urvalet.")+
       (data.unassigned_count?" "+data.unassigned_count+" fakturor saknar betalningskonto och ingår inte i kontoprognosen.":"");
@@ -91,7 +113,8 @@
   }
   function clear(){
     epoch++;data=null;
-    for(const id of ["history-chart","history-balances","history-flows","history-flow-rows"])$(id).replaceChildren();
+    $("history-subset-panel").hidden=true;
+    for(const id of ["history-chart","history-balances","history-flows","history-flow-rows","history-net-chart","history-needs-chart","history-subset-chart","history-subset-note","history-flow-note"])$(id).replaceChildren();
     $("history-account").replaceChildren(new Option("Alla bankkonton","all"));
     $("history-status").textContent="";
     $("history-forecast-note").textContent="";
@@ -112,6 +135,7 @@
   }
   $("history-days").addEventListener("change",load);
   $("history-account").addEventListener("change",render);
+  $("history-flow-mode").addEventListener("change",flows);
   document.addEventListener("finance:signed-in",()=>{active=true;load();});
   document.addEventListener("finance:signed-out",()=>{active=false;clear();});
   document.addEventListener("finance:tab-changed",e=>{if(e.detail?.name==="history")load();});
