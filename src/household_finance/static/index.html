@@ -20,6 +20,7 @@
   <script src="/assets/financial-history.js" defer></script>
   <script src="/assets/amex-import.js" defer></script>
   <script src="/assets/bank-reconcile.js" defer></script>
+  <script src="/assets/local-analysis.js" defer></script>
   <script src="/assets/bank-admin.js" defer></script>
 </head>
 <body>
@@ -216,6 +217,11 @@
           <h3>Nettoutgift per kategori och valuta</h3>
           <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Valuta</th><th class="number">Nettoutgift</th></tr></thead><tbody id="spending-summary"></tbody></table></div>
           <h3>Bokförda transaktioner</h3><p class="muted small">Avstämda fakturor och betalningar visas med sin koppling. En avstämd betalning är inte alltid en utgift. Automatiskt klassificerade rader behöver inte sparas. Ändra endast vid behov; du kan välja att komma ihåg en regel för samma mottagare.</p>
+          <details id="local-analysis"><summary>Lokal ekonomisk analys</summary>
+            <p class="small muted">Hushållets importerade SEK-poster från alla konton. Beräkningen görs lokalt. En konfigurerad modell får välja observationer utifrån belopp och antal.</p>
+            <label>Analysmånad<input id="analysis-month" type="month" required></label>
+            <button id="analysis-run" type="button">Analysera månad</button><div id="analysis-result" aria-live="polite"></div>
+          </details>
           <datalist id="spending-categories"></datalist>
           <label>Visa<select id="spending-filter"><option value="all">Alla transaktioner</option><option value="unknown">Okänd typ</option><option value="reconciled">Avstämda betalningar</option></select></label>
           <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th class="number">Belopp</th><th>Typ</th><th>Kategori</th><th>Ändra</th></tr></thead><tbody id="spending-rows"></tbody></table></div>
