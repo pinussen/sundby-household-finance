@@ -452,7 +452,21 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         if days not in {30,90,180,365}:
             raise WebError("INVALID_FORECAST_SETTINGS")
         from .financial_history import history_report
-        return _reply(history_report(database,datetime.now(ZoneInfo("Europe/Stockholm")).date(),days))
+        from .invoice_allocation import project
+        end=datetime.now(ZoneInfo("Europe/Stockholm")).date()
+        verified=verified_plan_bindings(settings)
+        with database.session() as db:
+            archived=set(db.scalars(select(PlanArchive.account_id)))
+            plans=[p.id for p in db.scalars(select(Account)) if p.id not in archived]
+        bundles={pid:load_account_data(database,pid) for pid in plans}
+        projected,inbox,_=project(bundles,as_of=end,verified_plans=verified)
+        forecasts={}
+        for pid,alias in verified.items():
+            if alias and pid in projected:
+                data=projected[pid]
+                forecasts[alias]=build_overview(data["records"],data["collections"],
+                    as_of=end,days=30,buffer_minor=0)
+        return _reply(history_report(database,end,days,forecasts=forecasts,unassigned=len(inbox)))
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):
@@ -780,22 +794,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             archived=set(db.scalars(select(PlanArchive.account_id)))
             plans=[(p.id,p.alias) for p in db.scalars(select(Account).order_by(Account.alias)) if p.id not in archived]
         bundles={pid:load_account_data(database,pid) for pid,_ in plans}
-        # No bank API call: read the private existing binding metadata.
-        from .banking_cli import BANKS,read_bank_session
-        from .bank_reconcile_web import bank_lock
-        verified={}
-        try:
-            with bank_lock(settings) as root:
-                for bank in BANKS:
-                    stored=read_bank_session(root,bank)
-                    if stored:
-                        active={a["alias"] for a in stored["accounts"] if a["kind"]=="bank"}
-                        for alias,pid in stored.get("balance_bindings",{}).items():
-                            if alias in active:
-                                if pid in verified:verified[pid]=None
-                                else:verified[pid]=alias
-        except (ValueError,OSError):
-            verified={} # no learned account if binding cannot be verified
+        verified=verified_plan_bindings(settings)
         projected,inbox,assignments=project(bundles,as_of=selected_day,verified_plans=verified)
         def individual(pid):
             data=projected.get(pid)
@@ -822,3 +821,23 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         return _reply(result)
 
     return app
+
+
+def verified_plan_bindings(settings):
+    # No bank API call: read the private existing binding metadata.
+    from .banking_cli import BANKS,read_bank_session
+    from .bank_reconcile_web import bank_lock
+    verified={}
+    try:
+        with bank_lock(settings) as root:
+            for bank in BANKS:
+                stored=read_bank_session(root,bank)
+                if stored:
+                    active={a["alias"] for a in stored["accounts"] if a["kind"]=="bank"}
+                    for alias,pid in stored.get("balance_bindings",{}).items():
+                        if alias in active:
+                            if pid in verified:verified[pid]=None
+                            else:verified[pid]=alias
+    except (ValueError,OSError):
+        verified={}
+    return verified

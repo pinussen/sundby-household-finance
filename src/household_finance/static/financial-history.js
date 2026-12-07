@@ -28,12 +28,17 @@
       if(i&&points[i-1].amount_minor!==null){
         const prev=points[i-1];
         svg.append(node("line",{x1:x(i-1),x2:x(i),y1:y(prev.amount_minor),y2:y(p.amount_minor),
-          class:"line",...(p.kind==="reconstructed"||prev.kind==="reconstructed"?{"stroke-dasharray":"5 5"}:{})}));
+          class:p.kind==="forecast"?"line forecast-line":"line",...(p.kind==="forecast"?{"stroke-dasharray":"8 5"}:p.kind==="reconstructed"||prev.kind==="reconstructed"?{"stroke-dasharray":"3 5"}:{})}));
       }
       if(p.kind==="observed"){
         const dot=node("circle",{cx:x(i),cy:y(p.amount_minor),r:3,class:"observed-point"});
         dot.append(node("title",{},p.date+" · "+money(p.amount_minor)));svg.append(dot);
       }
+    }
+    const todayIndex=points.findIndex(p=>p.date===data.to);
+    if(todayIndex>=0){
+      svg.append(node("line",{x1:x(todayIndex),x2:x(todayIndex),y1:10,y2:210,class:"today-line"}));
+      svg.append(node("text",{x:x(todayIndex)-5,y:12,"text-anchor":"end",class:"timeline-label"},"Idag"));
     }
     host.append(svg);
     const labels=html("div","",host);labels.className="chart-labels";
@@ -68,7 +73,12 @@
     if(!data)return;
     const account=data.accounts.find(a=>a.id===$("history-account").value);
     $("history-balance-title").textContent=account?"Bokfört saldo · "+account.label:"Samlade bokförda saldon";
-    chart(account?account.points:data.total);
+    const history=account?account.points:data.total;
+    const future=account?account.forecast:data.forecast;
+    chart([...history,...(future||[])]);
+    const usable=(future||[]).some(p=>p.amount_minor!==null);
+    $("history-forecast-note").textContent=(usable?"Prognos 30 dagar framåt utifrån kända betalningar.":"Prognos saknas: ett aktuellt bokfört saldo och en verifierad räkningsplan behövs för varje konto i urvalet.")+
+      (data.unassigned_count?" "+data.unassigned_count+" fakturor saknar betalningskonto och ingår inte i kontoprognosen.":"");
     const body=$("history-balances");body.replaceChildren();
     for(const a of data.accounts){
       const last=[...a.points].reverse().find(p=>p.kind==="observed");
