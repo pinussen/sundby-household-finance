@@ -113,7 +113,8 @@ test("two visible account lists or repeated full headers stop the entire read", 
     const dom = create(view(body));
     try {
       for (const cell of dom.window.document.querySelectorAll("td")) forbiddenText(cell);
-      assert.deepEqual(read(dom), { ok: false, error: "MULTIPLE_ACCOUNT_LISTS" });
+      const result = read(dom);
+      assert.equal(result.error, dom.window.document.querySelectorAll("table").length === 2 ? "CHOOSE_ACCOUNT_LIST" : "MULTIPLE_ACCOUNT_LISTS");
     } finally { dom.window.close(); }
   }
 });
@@ -221,7 +222,7 @@ test("all account headers are counted before the 200-row output cap", () => {
   assert.equal(limited.ok, true);
   assert.equal(limited.observation.records.length, 200);
   assert.equal(limited.observation.diagnostics.truncated, true);
-  assert.deepEqual(probe(view(table(many) + table())), { ok: false, error: "MULTIPLE_ACCOUNT_LISTS" });
+  assert.equal(probe(view(table(many) + table())).account_count, 2);
 });
 
 test("legacy payment initiation remains v2 without the explicit upcoming heading", () => {
@@ -246,20 +247,22 @@ test("SPA upcoming view on legacy path must meet v3 context and never fall back 
   }
 });
 
-test("only the account list selected on the page is read", () => {
-  const dom=create(view(table([bankRow("Invented first")])+table([bankRow("Invented second")])));
-  try {
-    const doc=dom.window.document, tables=doc.querySelectorAll("table");
-    const first=tables[0].querySelector("td:nth-child(2)"), second=tables[1].querySelector("td:nth-child(2)");
-    const range=doc.createRange();
-    range.setStart(first.firstChild,0); range.setEnd(second.firstChild,1);
-    const selection=dom.window.getSelection();
-    selection.addRange(range);
-    assert.equal(read(dom).error,"MULTIPLE_ACCOUNT_LISTS");
-    selection.removeAllRanges(); range.selectNodeContents(second); selection.addRange(range);
-    for(const cell of tables[0].querySelectorAll("td")) forbiddenText(cell);
-    assert.deepEqual(read(dom).observation.records.map(r=>r.counterparty),["Invented second"]);
-  } finally { dom.window.close(); }
+test("popup can pick either account without reading another table's data cells", () => {
+  for (const index of [0,1]) {
+    const names = ["Invented first","Invented second"];
+    const dom = create(view(names.map(name => table([bankRow(name)])).join("")));
+    try {
+      const tables = dom.window.document.querySelectorAll("table");
+      for (const cell of tables[1-index].querySelectorAll("td")) forbiddenText(cell);
+      const result = read(dom);
+      assert.equal(result.account_count, 2);
+      const menu = dom.window.sundbySebPicker;
+      const chosen = menu.read({headers:menu.headers,index});
+      assert.deepEqual(Array.from(chosen.observation.records, row => row.counterparty), [names[index]]);
+      tables[1].before(tables[0].cloneNode(true));
+      assert.equal(menu.read({headers:menu.headers,index}).error, "ACCOUNT_LIST_CHANGED");
+    } finally { dom.window.close(); }
+  }
 });
 
 const detailHeader = "<tr>"+["Datum","Kontotext","Insättning","Uttag","Saldo",""].map(s=>"<th>"+s+"</th>").join("")+"</tr>";
@@ -284,4 +287,14 @@ test("wrong group, inconsistent group length and missing debit column cannot imp
     detailView().replace("<th>Uttag</th>","<th>Saldo</th>"),detailView().replace(detailRow("Invented membership","0","−74,16"),"")]) {
     assert.equal(probe(html).ok,false);
   }
+});
+
+test("account ledger accepts plain cells on the account route, split group counts and native row headings", () => {
+  const html = detailView().replace(detailHeader, detailHeader.replaceAll("<th>","<td>").replaceAll("</th>","</td>").replace("<td></td>", "<td>Mer</td>"))
+    .replace("transaktioner (2)", "transaktioner (<span>2</span>)")
+    .replace(/<td>2042-03-06<\/td>/g, '<th scope="row">2042-03-06</th>');
+  const result = probe(html, "https://apps.seb.se/cps/payments/accounts/#/demo");
+  assert.deepEqual(result.observation.records.map(row => row.amount_minor), ["7416"]);
+  assert.equal(probe(html).ok, false);
+  assert.equal(probe(html.replace("<td>Uttag</td>", "<td>Mer</td>"), "https://apps.seb.se/cps/payments/accounts/").account_step, "columns");
 });

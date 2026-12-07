@@ -1,5 +1,5 @@
 /* Read-only, bounded observer. No real SEB DOM has been used to build this parser. */
-(() => {
+(function readSeb(choice) {
   "use strict";
 
   const MAX_ROWS = 200;
@@ -48,10 +48,11 @@
   let truncated = false;
   let hasIframes = false;
   let structure = null;
+  let accountStep = null;
 
   const normalize = (value) => value.replace(/\s+/gu, " ").trim();
   const fail = (error) => error === "LIST_NOT_RECOGNIZED" && structure
-    ? { ok: false, error, diagnostics: structure }
+    ? { ok: false, error, diagnostics: structure, ...(accountStep ? {account_step:accountStep} : {}) }
     : { ok: false, error };
   const noteLimit = () => {
     truncated = true;
@@ -383,18 +384,23 @@
 
     const isColumnHeader = node => node.tagName === "TH" || node.getAttribute("role") === "columnheader";
 
-    // The two ends must belong to the same physical list. Never read the selected text.
-    function selectedList(lists) {
-      const selection = window.getSelection();
-      if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
-      let start = selection.anchorNode, end = selection.focusNode;
-      if (selection.getComposedRanges) {
-        const roots = elements.map(node => node.shadowRoot).filter(Boolean);
-        const [range] = selection.getComposedRanges({shadowRoots: roots});
-        if (range) { start = range.startContainer; end = range.endContainer; }
+    // A popup choice is bound to the original document and header nodes in order.
+    // Re-index on selection so hidden/replaced lists and stale rows cannot be reused.
+    function readDomesticList(lists) {
+      if (choice) {
+        if (lists.length !== choice.headers.length ||
+            !lists.every((list, i) => list.header === choice.headers[i].deref()))
+          return fail("ACCOUNT_LIST_CHANGED");
+        return readUpcomingRows(lists[choice.index], "seb_upcoming_domestic");
       }
-      const matches = lists.filter(list => containsInTree(list.layout, start) && containsInTree(list.layout, end));
-      return matches.length === 1 ? matches[0] : null;
+      if (lists.length === 1) return readUpcomingRows(lists[0], "seb_upcoming_domestic");
+      if (lists.length > MAX_LAYOUTS || lists.some((a, i) =>
+          lists.some((b, j) => i !== j && containsInTree(a.layout, b.layout))))
+        return fail("MULTIPLE_ACCOUNT_LISTS");
+      const token = crypto.randomUUID();
+      globalThis.sundbySebPicker = { token, read: readSeb, created: Date.now(),
+        headers: lists.map(list => new WeakRef(list.header)) };
+      return {ok:false, error:"CHOOSE_ACCOUNT_LIST", account_count:lists.length, picker_token:token};
     }
 
     function readUpcomingDomestic() {
@@ -519,12 +525,11 @@
       // accept the one header that happened to fit within the read budget.
       if (truncated || warnings.has("FIELD_TOO_LONG")) return fail("LIST_NOT_RECOGNIZED");
       if (!lists.length) return fail("LIST_NOT_RECOGNIZED");
-      const list = lists.length === 1 ? lists[0] : selectedList(lists);
-      if (!list) return fail("MULTIPLE_ACCOUNT_LISTS");
-      return readUpcomingRows(list, "seb_upcoming_domestic");
+      return readDomesticList(lists);
     }
 
     function readAccountUpcoming() {
+      accountStep = "columns";
       if (structure.scan_limited || !isComplete(document.documentElement)) return fail("LIST_NOT_RECOGNIZED");
       const tables = elements.filter(node => node.matches(TABLES) && isVisible(node));
       if (tables.length > MAX_LAYOUTS) return fail("LIST_NOT_RECOGNIZED");
@@ -537,9 +542,22 @@
         const header = rows[0];
         if (!header) continue;
         const columns = cells(header);
-        if (columns.length < 5 || columns.length > 8 || hasSpans(columns) || !columns.every(isColumnHeader)) continue;
-        const names = columns.map(cell => normalize(readField(cell, 80, true)).toLowerCase());
-        if (names.filter(Boolean).join("|") !== "datum|kontotext|insättning|uttag|saldo") continue;
+        if (columns.length < 5 || columns.length > 8 || hasSpans(columns)) continue;
+        const accountRoute = /^\/cps\/payments\/accounts\/?$/u.test(window.location.pathname);
+        if (!accountRoute && !columns.some(isColumnHeader) && !closestInTree(header, "thead")) continue;
+        const names = [];
+        const required = ["datum", "kontotext", "insättning", "uttag", "saldo"];
+        let matched = 0;
+        for (const cell of columns) {
+          const label = normalize(readField(cell, 80, true)).toLowerCase();
+          if (label && !(matched === required.length && label === "mer")) {
+            if (label !== required[matched]) break;
+            matched += 1;
+          }
+          names.push(label);
+        }
+        if (matched !== required.length || names.length !== columns.length) continue;
+        accountStep = "group";
         // Group totals may occupy the withdrawal column. Read only the leading
         // group label; only dated member rows are allowed into the observation.
         const marker = row => {
@@ -550,11 +568,12 @@
           }
           return "";
         };
-        const match = rows[1] && /^kommande transaktioner\s*\((\d{1,3})\)$/u.exec(marker(rows[1]));
+        const match = rows[1] && /^kommande transaktioner\s*\(\s*(\d{1,3})\s*\)$/u.exec(marker(rows[1]));
         if (!match) continue;
+        accountStep = "group_size";
         const count = Number(match[1]);
         const boundary = rows[2+count];
-        if (rows.length < 2+count || (boundary && !/^(historik|reserverade belopp\s*\(\d+\))$/u.test(marker(boundary))))
+        if (rows.length < 2+count || (boundary && !/^(historik|reserverade belopp\s*\(\s*\d+\s*\))$/u.test(marker(boundary))))
           return fail("LIST_NOT_RECOGNIZED");
         lists.push({layout:table, kind:table.tagName === "TABLE" ? "table" : "roles",
           header, rows:rows.slice(2,2+count), cells, width:columns.length,
@@ -562,9 +581,9 @@
           deposit:names.indexOf("insättning"), amount:names.indexOf("uttag")});
       }
       if (truncated || warnings.has("FIELD_TOO_LONG") || !lists.length) return fail("LIST_NOT_RECOGNIZED");
-      const list = lists.length === 1 ? lists[0] : selectedList(lists);
-      if (!list) return fail("MULTIPLE_ACCOUNT_LISTS");
-      return readUpcomingRows(list, "seb_account_upcoming");
+      if (lists.length !== 1) return fail("MULTIPLE_ACCOUNT_LISTS");
+      accountStep = "withdrawals";
+      return readUpcomingRows(lists[0], "seb_account_upcoming");
     }
 
     function readUpcomingRows(list, scope) {
@@ -576,7 +595,8 @@
         if (row === list.header || tree.get(row).order <= tree.get(list.header).order) continue;
         if (++dataCount > MAX_SCANNED_ROWS) { noteLimit(); return fail("LIST_NOT_RECOGNIZED"); }
         const cells = list.cells(row);
-        if (cells.some(isColumnHeader) || hasSpans(cells)) return fail("LIST_NOT_RECOGNIZED");
+        if (cells.some(cell => isColumnHeader(cell) && !(list.deposit !== undefined &&
+          cell.tagName === "TH" && cell.scope === "row")) || hasSpans(cells)) return fail("LIST_NOT_RECOGNIZED");
         if (cells.length !== (list.width ?? 5)) {
           if (list.deposit !== undefined) return fail("LIST_NOT_RECOGNIZED");
           rejectedRows += 1; continue;
@@ -623,6 +643,7 @@
     // SPA navigation can leave the legacy path unchanged. An explicit upcoming
     // title chooses the stricter detector even there, with no invoice fallback
     // if its active tab, account boundary or column evidence is incomplete.
+    if (choice && !upcomingHeading) return fail("ACCOUNT_LIST_CHANGED");
     if (upcomingHeading) return readUpcomingDomestic();
     if (!legacyView) return readAccountUpcoming();
     // A SPA can retain the old route. An explicit account ledger must never

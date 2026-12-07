@@ -334,3 +334,25 @@ test("bulk requests only Kivra permission, reads current-window main frames and 
   assert.equal((await captureKivraTabs(api)).error,"PERMISSION_DENIED");
   assert.equal(calls.some(x=>x[0]==="script"),false);
 });
+
+test("SEB account picker binds the popup choice to its tab and original document", async () => {
+  const url = "https://apps.seb.se/invented-route";
+  const api = browser(url);
+  const token = "4e2efe54-f16c-4203-b9df-0e89c7f92c03";
+  const injections = [];
+  api.scripting.executeScript = async args => {
+    injections.push(args);
+    return [{frameId:0,documentId:"doc-42",result:args.files ?
+        {ok:false,error:"CHOOSE_ACCOUNT_LIST",account_count:2,picker_token:token} : sampleV3()}];
+  };
+  const menu = await captureActiveSebTab(api);
+  assert.deepEqual(menu, {ok:false,error:"CHOOSE_ACCOUNT_LIST",account_count:2});
+  assert.equal((await captureActiveSebTab(api, 1)).ok, true);
+  assert.deepEqual(injections[1].target, {tabId:42,documentIds:["doc-42"]});
+  assert.deepEqual(injections[1].args, [token,1]);
+  assert.equal((await captureActiveSebTab(api, 1)).error, "ACCOUNT_LIST_CHANGED");
+  await captureActiveSebTab(api);
+  api.tabs.query = async () => [{id:43,url}];
+  assert.equal((await captureActiveSebTab(api, 0)).error, "ACCOUNT_LIST_CHANGED");
+  assert.equal(injections.length, 3);
+});
