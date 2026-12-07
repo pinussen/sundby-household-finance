@@ -103,7 +103,7 @@ def _series(snapshots,coverage,flows,start,end):
     return points
 
 
-def history_report(database,end,days):
+def history_report(database,end,days,*,forecasts=None,unassigned=0):
     start=end-timedelta(days=days-1)
     timeline=[start+timedelta(days=i) for i in range(days)]
     with database.session() as db:
@@ -136,11 +136,14 @@ def history_report(database,end,days):
             if event=="transfer":row["transfer_"+suffix+"_minor"]+=abs(tx.amount_minor)
             if event=="unknown":row["unknown_"+suffix+"_minor"]+=abs(tx.amount_minor)
         reports=[]
+        forecasts=forecasts or {}
         for a in accounts:
             points=_series(snapshots[a.id],coverage[a.id],flows[a.id],start,end)
+            history=[{"date":d.isoformat(),"amount_minor":points[d][0] if d in points else None,
+                      "kind":points[d][1] if d in points else "missing"} for d in timeline]
+            future=_forecast_points(history[-1],forecasts.get(a.alias),end)
             reports.append({"id":a.id,"label":labels.get(a.id,display_alias(a.alias)),
-                "points":[{"date":d.isoformat(),"amount_minor":points[d][0] if d in points else None,
-                           "kind":points[d][1] if d in points else "missing"} for d in timeline]})
+                            "points":history,"forecast":future})
         total=[]
         for i,d in enumerate(timeline):
             values=[a["points"][i] for a in reports]
@@ -148,6 +151,40 @@ def history_report(database,end,days):
             total.append({"date":d.isoformat(),"amount_minor":sum(v["amount_minor"] for v in values) if complete else None,
                 "kind":("reconstructed" if any(v["kind"]=="reconstructed" for v in values) else "observed") if complete else "missing",
                 "covered_accounts":sum(v["amount_minor"] is not None for v in values)})
+        total_forecast=[]
+        for offset in range(30):
+            values=[a["forecast"][offset] for a in reports]
+            complete=bool(values) and all(v["amount_minor"] is not None for v in values)
+            total_forecast.append({"date":(end+timedelta(days=offset+1)).isoformat(),
+                "amount_minor":sum(v["amount_minor"] for v in values) if complete else None,
+                "kind":"forecast" if complete else "missing"})
         return {"from":start.isoformat(),"to":end.isoformat(),"accounts":reports,"total":total,
+            "forecast":total_forecast,"unassigned_count":unassigned,
             "months":[{"month":month,**values} for month,values in sorted(months.items())],
             "scope_note":"Importerade SEK-bankkonton. Kreditkort ingår inte. Bruttoflöden är inte samma sak som inkomster och konsumtion; klassificerade överföringar visas separat. Täckningen kan vara ofullständig."}
+
+
+def _forecast_points(anchor,view,end):
+    """Continue only from a matching, same-day observed booked balance.
+
+    Unbound accounts or missing balances remain unknown, not flat forecasts.
+    Forecasts are scenarios, never historical measurements.
+    """
+    balance=(view or {}).get("balance") or {}
+    usable=(anchor.get("kind")=="observed" and anchor.get("amount_minor") is not None
+            and balance.get("balance_type")=="booked"
+            and anchor["amount_minor"]==balance.get("amount_minor"))
+    if usable:
+        try:
+            stamp=datetime.fromisoformat(balance.get("effective_at") or balance["observed_at"])
+            usable=_day(stamp)==end
+        except (KeyError,ValueError,TypeError):
+            usable=False
+    series={p["date"]:p["balance_minor"] for p in (view or {}).get("daily_forecast",[])} if usable else {}
+    result=[]
+    for i in range(1,31):
+        day=(end+timedelta(days=i)).isoformat()
+        amount=series.get(day)
+        result.append({"date":day,"amount_minor":amount,
+                       "kind":"forecast" if amount is not None else "missing"})
+    return result

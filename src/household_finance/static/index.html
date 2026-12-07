@@ -68,10 +68,10 @@
         </div>
       </section>
       <section id="tab-bills" class="tab-panel" role="tabpanel" aria-labelledby="tab-bills-button" tabindex="0" hidden>
-        <section class="panel"><div class="section-heading"><h2>Räkningar och betalningar</h2><label>Visa<select id="invoice-filter"><option value="all">Alla fakturor</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option><option value="unassigned">Betalningskonto okänt</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallo- / betalningsdag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
-        <section class="panel"><h2 id="events-title">Kommande kontohändelser</h2><div class="table-scroll"><table><thead><tr><th>Händelse</th><th>Datum / täckning</th><th class="number">Belopp</th><th>Underlag</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
+        <section class="panel"><div class="section-heading"><h2>Räkningar och betalningar</h2><label>Visa<select id="invoice-filter"><option value="all">Alla händelser</option><option value="action">Åtgärd eller kontroll</option><option value="waiting">Inlagda för betalning</option><option value="booked">Genomförda</option><option value="unassigned">Betalningskonto okänt</option><option value="learned">Uppskattat konto</option></select></label></div><div class="table-scroll"><table><thead><tr><th>Mottagare / referens</th><th class="number">Belopp</th><th>Förfallo- / betalningsdag</th><th>Status</th></tr></thead><tbody id="invoice-rows"></tbody></table></div></section>
+        <details id="legacy-bill-details" hidden><summary>Tekniska underlag (äldre vy)</summary><section class="panel"><h2 id="events-title">Kommande kontohändelser</h2><div class="table-scroll"><table><thead><tr><th>Händelse</th><th>Datum / täckning</th><th class="number">Belopp</th><th>Underlag</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
         <section class="panel"><h2>Genomförda betalningar</h2><p class="small muted">Bokförda betalningar och utförandeunderlag. Visas även när inga fakturor återstår att hantera. Detta är inte samma sak som alla transaktioner under Utgifter.</p><div class="table-scroll"><table><thead><tr><th>Mottagare</th><th>Datum</th><th class="number">Belopp</th><th>Underlag / avstämning</th></tr></thead><tbody id="payment-history-rows"></tbody></table></div></section>
-        <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
+        <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section></details>
       </section>
       </div>
       <section id="tab-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-history-button" tabindex="0" hidden>
@@ -81,7 +81,7 @@
           <label>Konto<select id="history-account"><option value="all">Alla bankkonton</option></select></label>
           <h3 id="history-balance-title">Samlade bokförda saldon</h3>
           <div id="history-chart" class="forecast-chart"></div>
-          <p id="history-legend" class="small muted">Punkter: observerat saldo. Streckad linje: rekonstruerat mellan kontrollerade observationer. Luckor betyder okänt saldo.</p>
+          <p id="history-legend" class="small muted">Punkter: observerat saldo. Kort streckning: rekonstruerad historik. Lång streckning efter idag: preliminär prognos. Luckor betyder okänt saldo.</p><p id="history-forecast-note" class="small muted"></p>
           <h3>Senast kända saldo per konto</h3>
           <div class="table-scroll"><table><thead><tr><th>Konto</th><th>Datum</th><th class="number">Saldo</th></tr></thead><tbody id="history-balances"></tbody></table></div>
         </section>
