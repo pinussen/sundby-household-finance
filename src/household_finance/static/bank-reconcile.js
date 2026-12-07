@@ -56,6 +56,8 @@
     el("div",brief(target),parent);
     el("small",money(target.amount_minor)+(target.reference?" · Referens "+target.reference:" · Ingen referens"),parent);
     if(target.plan_alias)el("small","Importplan: "+target.plan_alias,parent);
+    const states={unknown:"Okänd",not_scheduled:"Ej inlagd",draft:"Ej signerad",scheduled:"Inlagd",booked:"Bokförd",failed:"Misslyckad",cancelled:"Makulerad"};
+    if(target.payment_state)el("small","Avläst betalningsstatus: "+(states[target.payment_state]||target.payment_state)+(target.status_original?" ("+target.status_original+")":""),parent);
     if(target.blocked_reason)el("small",evidenceLabels[target.blocked_reason]||"Kopplingen är blockerad",parent);
   }
   function render(){

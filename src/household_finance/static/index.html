@@ -82,12 +82,15 @@
           <h3 id="history-balance-title">Samlade bokförda saldon</h3>
           <div id="history-chart" class="forecast-chart"></div>
           <p id="history-legend" class="small muted">Punkter: observerat saldo. Kort streckning: rekonstruerad historik. Lång streckning efter idag: preliminär prognos. Luckor betyder okänt saldo.</p><p id="history-forecast-note" class="small muted"></p>
+          <div id="history-subset-panel" hidden><h3>Historik och prognos för konton med tillräckligt underlag</h3><p id="history-subset-note" class="small muted"></p><div id="history-subset-chart" class="forecast-chart"></div></div>
           <h3>Senast kända saldo per konto</h3>
           <div class="table-scroll"><table><thead><tr><th>Konto</th><th>Datum</th><th class="number">Saldo</th></tr></thead><tbody id="history-balances"></tbody></table></div>
         </section>
-        <section class="panel"><h2>Pengaflöden per månad</h2><p class="small muted">Alla importerade insättningar och uttag på bankkonton. Detta är inte ett resultatmått: interna överföringar och kreditkortsbetalningar kan ingå i bruttoflödet. Klassificerade överföringar visas separat; övriga kan ännu vara oklassificerade.</p>
-          <div id="history-flows" class="history-flow-chart"></div>
-          <div class="table-scroll"><table><thead><tr><th>Månad</th><th class="number">In</th><th class="number">Ut</th><th class="number">Netto</th><th class="number">Varav överföringar in/ut</th><th class="number">Oklassificerat in/ut</th></tr></thead><tbody id="history-flow-rows"></tbody></table></div>
+        <section class="panel"><h2>Saldoändring enligt bokförda transaktioner</h2><p class="small muted">Ackumulerat netto från början av vald period, inte ett faktiskt saldo. Visar bara importerade transaktioner.</p><div id="history-net-chart" class="forecast-chart"></div></section>
+        <section class="panel"><h2>Känt betalningsbehov 30 dagar framåt</h2><p class="small muted">Inkluderar fakturor utan känt betalningskonto. Förfallodatum kan vara uppskattat betalningsdatum; detta är inte en saldoprognos.</p><div id="history-needs-chart" class="forecast-chart"></div></section>
+        <section class="panel"><div class="section-heading"><h2>Pengaflöden per månad</h2><label>Flöde<select id="history-flow-mode"><option value="adjusted">Utan entydigt parade överföringar</option><option value="gross">Alla insättningar och uttag</option></select></label></div><p class="small muted">Alla importerade insättningar och uttag på bankkonton. Detta är inte ett resultatmått: interna överföringar och kreditkortsbetalningar kan ingå i bruttoflödet. Klassificerade överföringar visas separat. I justerad visning dras endast entydigt parade överföringar mellan importerade konton av. Andra överföringar och okända poster ingår fortfarande.</p>
+          <p id="history-flow-note" class="small muted"></p><div id="history-flows" class="history-flow-chart"></div>
+          <div class="table-scroll"><table><thead><tr><th>Månad</th><th class="number">In</th><th class="number">Ut</th><th class="number">Netto</th><th class="number">Varav parade överföringar in/ut (brutto)</th><th class="number">Oklassificerat in/ut</th></tr></thead><tbody id="history-flow-rows"></tbody></table></div>
         </section>
       </section>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>

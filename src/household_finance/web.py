@@ -7,7 +7,7 @@ import logging
 import re
 import secrets
 from contextlib import asynccontextmanager, suppress
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from importlib.resources import files
@@ -461,12 +461,19 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         bundles={pid:load_account_data(database,pid) for pid in plans}
         projected,inbox,_=project(bundles,as_of=end,verified_plans=verified)
         forecasts={}
+        views={pid:build_overview(data["records"],data["collections"],as_of=end,days=30,buffer_minor=0)
+               for pid,data in projected.items()}
         for pid,alias in verified.items():
-            if alias and pid in projected:
-                data=projected[pid]
-                forecasts[alias]=build_overview(data["records"],data["collections"],
-                    as_of=end,days=30,buffer_minor=0)
-        return _reply(history_report(database,end,days,forecasts=forecasts,unassigned=len(inbox)))
+            if alias and pid in views:forecasts[alias]=views[pid]
+        from .forecast import _payment_schedule
+        pending=build_overview(inbox,[],as_of=end,days=30,buffer_minor=0)
+        # Sum known obligations regardless of whether a physical balance or
+        # debit account is available. This is not a forecast of the balance.
+        events=[event for view in [*views.values(),pending] for event in view["events"]
+                if event["kind"]!="unverified_booking"]
+        schedule=_payment_schedule(events,end,end+timedelta(days=30),[],[])
+        return _reply(history_report(database,end,days,forecasts=forecasts,unassigned=len(inbox),
+                                     needs=schedule["daily"]))
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):

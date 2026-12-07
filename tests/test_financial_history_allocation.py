@@ -171,3 +171,52 @@ def test_forecast_continues_only_from_same_observed_account_balance():
         alias="nordea-bank-"+"c"*32,snapshot=snapshot))
     assert all(p["amount_minor"] is None for p in _forecast_points(
         {"kind":"missing","amount_minor":None},view,DAY,alias=alias,snapshot=snapshot))
+
+
+def test_internal_transfer_pairs_require_both_classified_and_mutual_uniqueness():
+    from household_finance.financial_history import _paired_transfers
+    from types import SimpleNamespace
+    def entry(id,account,value,day=DAY,kind="transfer"):
+        return SimpleNamespace(id=id,account_id=account,amount_minor=value,currency="SEK",booked_on=day),kind
+    a=entry("a","one",-10000)
+    b=entry("b","two",10000)
+    assert _paired_transfers([a,b])=={"a","b"}
+    assert not _paired_transfers([a,entry("c","two",10000,kind="unknown")])
+    assert not _paired_transfers([a,b,entry("c","three",10000)])
+    assert not _paired_transfers([a,entry("c","one",10000)])
+    assert not _paired_transfers([a,entry("c","two",10000,DAY+timedelta(days=2))])
+
+
+def test_flow_report_per_account_and_fixed_forecast_subset(storage):
+    from household_finance.financial_history import history_report
+    from household_finance.spending import import_booked,FinancialAccount,FinancialBalance,classify_transaction,SpendingTransaction
+    from sqlalchemy import select
+    db,_=storage
+    aliases=["seb-bank-"+"a"*32,"nordea-bank-"+"b"*32]
+    for alias,amount in zip(aliases,["-100.00","100.00"]):
+        import_booked(db,{"version":1,"transport":"enable-banking","account":{"alias":alias,"kind":"bank","currency":"SEK"},
+            "transactions":[{"source_id":"invented-transfer","merchant":"Invented transfer","booked_on":DAY.isoformat(),
+                "amount":amount,"currency":"SEK","type":"unknown"}]})
+    with db.session() as session:
+        ids=[t.id for t in session.scalars(select(SpendingTransaction))]
+        account=session.scalar(select(FinancialAccount).where(FinancialAccount.alias==aliases[0]))
+        stamp=datetime(2030,11,25,12,tzinfo=timezone.utc)
+        session.add(FinancialBalance(account_id=account.id,observed_at=stamp,effective_at=stamp,
+            balance_type="booked",amount_minor=100000))
+        account_id=account.id
+    for id in ids:classify_transaction(db,id,"transfer",None)
+    view={"balance":{"amount_minor":100000,"balance_type":"booked","observed_at":stamp.isoformat(),
+        "effective_at":stamp.isoformat(),"source":"enable-banking-seb","source_record_id":aliases[0]+":booked"},
+        "daily_forecast":[{"date":"2030-11-26","balance_minor":90000}]}
+    report=history_report(db,DAY,30,forecasts={aliases[0]:view})
+    month=report["months"][0]
+    assert month["incoming_minor"]==month["outgoing_minor"]==10000
+    assert month["paired_in_minor"]==month["paired_out_minor"]==10000
+    assert report["paired_transfer_count"]==1
+    assert report["net_points"][-1]["amount_minor"]==0
+    assert report["total"][-1]["amount_minor"] is None
+    subset=report["forecast_subset"]
+    assert subset["account_ids"]==[account_id]
+    assert subset["forecast"][0]["amount_minor"]==90000
+    assert report["forecast"][0]["amount_minor"] is None
+    assert next(a for a in report["accounts"] if a["id"]==account_id)["months"][0]["outgoing_minor"]==10000

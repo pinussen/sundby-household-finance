@@ -103,7 +103,59 @@ def _series(snapshots,coverage,flows,start,end):
     return points
 
 
-def history_report(database,end,days,*,forecasts=None,unassigned=0):
+def _empty_month():
+    return {"incoming_minor":0,"outgoing_minor":0,"transfer_in_minor":0,"transfer_out_minor":0,
+            "unknown_in_minor":0,"unknown_out_minor":0,"paired_in_minor":0,"paired_out_minor":0,
+            "transaction_count":0}
+
+
+def _paired_transfers(entries):
+    """Suggest pairs only for already classified transfers on distinct bank
+    accounts, equal absolute amounts/currency, within one calendar day.
+    A mutual unique candidate is required. This is a read-model estimate,
+    not proof of ownership or a persistent classification.
+    """
+    by_amount=defaultdict(list)
+    for tx,event in entries:
+        if event=="transfer":
+            by_amount[(tx.currency,abs(tx.amount_minor))].append(tx)
+    candidates=defaultdict(set)
+    for group in by_amount.values():
+        incoming=[tx for tx in group if tx.amount_minor>0]
+        outgoing=[tx for tx in group if tx.amount_minor<0]
+        for debit in outgoing:
+            for credit in incoming:
+                if debit.account_id!=credit.account_id and abs((debit.booked_on-credit.booked_on).days)<=1:
+                    candidates[debit.id].add(credit.id)
+                    candidates[credit.id].add(debit.id)
+    return {rid for rid,peers in candidates.items() if len(peers)==1
+            and candidates[next(iter(peers))]=={rid}}
+
+
+def _sum_points(accounts,key):
+    result=[]
+    if not accounts:return result
+    for series in zip(*(a[key] for a in accounts)):
+        complete=all(p["amount_minor"] is not None for p in series)
+        result.append({"date":series[0]["date"],
+            "amount_minor":sum(p["amount_minor"] for p in series) if complete else None,
+            "kind":("forecast" if key=="forecast" else
+                "reconstructed" if any(p["kind"]=="reconstructed" for p in series) else "observed") if complete else "missing",
+            "covered_accounts":sum(p["amount_minor"] is not None for p in series)})
+    return result
+
+
+def _net_points(timeline,flows,account_ids):
+    cumulative=0
+    points=[]
+    for d in timeline:
+        value=sum(flows[aid].get(d,0) for aid in account_ids)
+        cumulative+=value
+        points.append({"date":d.isoformat(),"net_minor":value,"amount_minor":cumulative,"kind":"flow"})
+    return points
+
+
+def history_report(database,end,days,*,forecasts=None,unassigned=0,needs=None):
     start=end-timedelta(days=days-1)
     timeline=[start+timedelta(days=i) for i in range(days)]
     with database.session() as db:
@@ -123,18 +175,30 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0):
         evidence,labels=evidence_for_month(db,rows,accounts)
         learned={(r.account_id,r.merchant_key,r.direction):r for r in db.scalars(select(LearnedSpendingRule))}
         flows=defaultdict(lambda:defaultdict(int))
-        months=defaultdict(lambda:{"incoming_minor":0,"outgoing_minor":0,"transfer_in_minor":0,"transfer_out_minor":0,"unknown_in_minor":0,"unknown_out_minor":0})
+        months=defaultdict(_empty_month)
+        account_months=defaultdict(lambda:defaultdict(_empty_month))
+        classified=[]
         for tx,acct in rows:
+            auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
+            classified.append((tx,tx.manual_event_type or auto))
+        paired=_paired_transfers(classified)
+        # Repeated provider references on different accounts can be legitimate.
+        # Report them for diagnosis, never delete on hash equality alone.
+        reference_accounts=defaultdict(set)
+        for tx,event in classified:
+            reference_accounts[(tx.source_id,tx.currency,tx.amount_minor,tx.booked_on)].add(tx.account_id)
+        shared_references=sum(len(v)>1 for v in reference_accounts.values())
+        for tx,event in classified:
             flows[acct.id][tx.booked_on]+=tx.amount_minor
             month=tx.booked_on.strftime("%Y-%m")
-            row=months[month]
             incoming=tx.amount_minor>0
             suffix="in" if incoming else "out"
-            row["incoming_minor" if incoming else "outgoing_minor"]+=abs(tx.amount_minor)
-            auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
-            event=tx.manual_event_type or auto
-            if event=="transfer":row["transfer_"+suffix+"_minor"]+=abs(tx.amount_minor)
-            if event=="unknown":row["unknown_"+suffix+"_minor"]+=abs(tx.amount_minor)
+            for row in (months[month],account_months[tx.account_id][month]):
+                row["transaction_count"]+=1
+                row["incoming_minor" if incoming else "outgoing_minor"]+=abs(tx.amount_minor)
+                if event=="transfer":row["transfer_"+suffix+"_minor"]+=abs(tx.amount_minor)
+                if event=="unknown":row["unknown_"+suffix+"_minor"]+=abs(tx.amount_minor)
+                if tx.id in paired:row["paired_"+suffix+"_minor"]+=abs(tx.amount_minor)
         reports=[]
         forecasts=forecasts or {}
         for a in accounts:
@@ -144,23 +208,19 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0):
             anchor=snapshots[a.id].get(end)
             future=_forecast_points(history[-1],forecasts.get(a.alias),end,alias=a.alias,snapshot=anchor)
             reports.append({"id":a.id,"label":labels.get(a.id,display_alias(a.alias)),
-                            "points":history,"forecast":future})
-        total=[]
-        for i,d in enumerate(timeline):
-            values=[a["points"][i] for a in reports]
-            complete=bool(values) and all(v["amount_minor"] is not None for v in values)
-            total.append({"date":d.isoformat(),"amount_minor":sum(v["amount_minor"] for v in values) if complete else None,
-                "kind":("reconstructed" if any(v["kind"]=="reconstructed" for v in values) else "observed") if complete else "missing",
-                "covered_accounts":sum(v["amount_minor"] is not None for v in values)})
-        total_forecast=[]
-        for offset in range(30):
-            values=[a["forecast"][offset] for a in reports]
-            complete=bool(values) and all(v["amount_minor"] is not None for v in values)
-            total_forecast.append({"date":(end+timedelta(days=offset+1)).isoformat(),
-                "amount_minor":sum(v["amount_minor"] for v in values) if complete else None,
-                "kind":"forecast" if complete else "missing"})
+                            "points":history,"forecast":future,
+                            "net_points":_net_points(timeline,flows,[a.id]),
+                            "months":[{"month":m,**v} for m,v in sorted(account_months[a.id].items())]})
+        total=_sum_points(reports,"points") or [{"date":d.isoformat(),"amount_minor":None,"kind":"missing","covered_accounts":0} for d in timeline]
+        total_forecast=_sum_points(reports,"forecast") or [{"date":(end+timedelta(days=i+1)).isoformat(),
+                            "amount_minor":None,"kind":"missing"} for i in range(30)]
+        usable=[a for a in reports if any(p["amount_minor"] is not None for p in a["forecast"])]
+        subset={"account_ids":[a["id"] for a in usable],"labels":[a["label"] for a in usable],
+                "points":_sum_points(usable,"points"),"forecast":_sum_points(usable,"forecast")}
         return {"from":start.isoformat(),"to":end.isoformat(),"accounts":reports,"total":total,
-            "forecast":total_forecast,"unassigned_count":unassigned,
+            "forecast":total_forecast,"forecast_subset":subset,"unassigned_count":unassigned,
+            "net_points":_net_points(timeline,flows,ids),"needs":needs or [],
+            "shared_reference_groups":shared_references,"paired_transfer_count":len(paired)//2,
             "months":[{"month":month,**values} for month,values in sorted(months.items())],
             "scope_note":"Importerade SEK-bankkonton. Kreditkort ingår inte. Bruttoflöden är inte samma sak som inkomster och konsumtion; klassificerade överföringar visas separat. Täckningen kan vara ofullständig."}
 
