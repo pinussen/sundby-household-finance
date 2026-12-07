@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import secrets
 from contextlib import asynccontextmanager, suppress
@@ -222,6 +223,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     config = WebSettings.from_env(settings, environ)
     sessions = Sessions(config.auth_file)
     bank_admin_users = bank_admin.admin_names(environ)
+    analysis_lock = asyncio.Lock()
     bank_authorizations = bank_admin.Authorizations()
     plan_move_secret = secrets.token_bytes(32)
     amex_preview_secret = secrets.token_bytes(32)
@@ -348,6 +350,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  "financial-history.js": "application/javascript",
                  "amex-import.js": "application/javascript",
                  "bank-reconcile.js": "application/javascript",
+                 "local-analysis.js": "application/javascript",
                  "bank-admin.js": "application/javascript",
                  "status-strip.js": "application/javascript",
                  "theme.js": "application/javascript",
@@ -491,6 +494,16 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             banks=None
         return _reply({"today":end.isoformat(),"counts":bill_counts([*views.values(),pending],end),
                        "history":mini_history(report),"banks":banks})
+
+    @app.post("/api/local-analysis")
+    async def local_review(month: str, _user=Depends(current_user)):
+        from .local_analysis import evidence, review
+        period = budget_month(month)
+        try:
+            facts = await run_in_threadpool(evidence, database, period)
+        except ValueError:
+            raise WebError("INVALID_SPENDING_REPORT") from None
+        return _reply(await review(os.environ if environ is None else environ, facts, analysis_lock))
 
     @app.get("/api/financial-history/transactions")
     def history_transactions(days: int = 90, month: str = "", account_id: str = "", offset: int = 0,
