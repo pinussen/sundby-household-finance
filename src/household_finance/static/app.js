@@ -239,6 +239,7 @@ async function refresh(){
   const result=await api("/api/overview?"+q);
   if(requestEpoch!==overviewEpoch)return;
   overview=result;renderOverview();applyPanelScope();
+  document.dispatchEvent(new Event("finance:overview-updated"));
 }
 function viewArchivedPlan(id){
   const value="archive:"+id;

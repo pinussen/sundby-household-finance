@@ -340,6 +340,9 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  "amex-import.js": "application/javascript",
                  "bank-reconcile.js": "application/javascript",
                  "bank-admin.js": "application/javascript",
+                 "status-strip.js": "application/javascript",
+                 "theme.js": "application/javascript",
+                 "logo.svg": "image/svg+xml",
                  "app.css": "text/css"}
         if name not in types:
             raise WebError("NOT_FOUND", 404)
@@ -446,6 +449,39 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             return _reply(await run_in_threadpool(commit))
         except ValueError as exc:
             raise amex_error(exc) from None
+
+    @app.get("/api/status-summary")
+    def status_summary(_user=Depends(current_user)):
+        from .invoice_allocation import project,mark_overview
+        from .financial_history import history_report
+        from .status_summary import bill_counts,mini_history
+        from .banking_cli import BANKS,read_bank_session,retry_active
+        end=datetime.now(ZoneInfo("Europe/Stockholm")).date()
+        verified=verified_plan_bindings(settings)
+        with database.session() as db:
+            archived=set(db.scalars(select(PlanArchive.account_id)))
+            plans=[p.id for p in db.scalars(select(Account)) if p.id not in archived]
+        projected,inbox,assignments=project({pid:load_account_data(database,pid) for pid in plans},
+                                            as_of=end,verified_plans=verified)
+        views={pid:mark_overview(build_overview(data["records"],data["collections"],
+                        as_of=end,days=30,buffer_minor=0),assignments) for pid,data in projected.items()}
+        pending=mark_overview(build_overview(inbox,[],as_of=end,days=30,buffer_minor=0),assignments)
+        forecasts={alias:views[pid] for pid,alias in verified.items() if alias and pid in views}
+        report=history_report(database,end,30,forecasts=forecasts)
+        banks=[]
+        try:
+            with bank_reconcile_web.bank_lock(settings) as root:
+                for bank in BANKS:
+                    stored=read_bank_session(root,bank)
+                    if stored:
+                        result=stored.get("last_sync_result") or {}
+                        banks.append({"bank":bank,"valid_until":stored["valid_until"],
+                            "last_sync_on":stored.get("last_sync_on"),"auto_sync":stored.get("auto_sync",True),
+                            "last_sync_error":bool(result.get("error")),"retry_not_before":retry_active(stored)})
+        except (ValueError,OSError):
+            banks=None
+        return _reply({"today":end.isoformat(),"counts":bill_counts([*views.values(),pending],end),
+                       "history":mini_history(report),"banks":banks})
 
     @app.get("/api/financial-history")
     def history(days: int=90, _user=Depends(current_user)):
