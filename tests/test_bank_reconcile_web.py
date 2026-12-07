@@ -120,3 +120,103 @@ def test_web_reconciliation_stale_and_unbound_plan(panel,monkeypatch):
     assert load_account_data(database,account_id)==before
     response=client.post("/api/bank-reconcile/preview",json={"account_id":other_id,"days":90},headers=headers)
     assert response.status_code==400 and response.json()["error"]=="BANKING_RECONCILE_BINDING_REQUIRED"
+
+
+def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enriches(storage,monkeypatch):
+    from household_finance.invoice_allocation import project
+    from household_finance.forecast import build_overview
+    from household_finance.import_schema import ImportError
+    from household_finance.plan_admin import summaries
+    from test_plan_admin import put
+    import pytest
+    database,settings=storage
+    today=datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    day=(today-timedelta(days=1)).isoformat()
+    stamp=datetime.now(timezone.utc).isoformat()
+    alias="nordea-bank-"+"a"*32
+    other_alias="nordea-bank-"+"b"*32
+    with database.session() as db:
+        inbox=Account(alias="Invented inbox");debit=Account(alias="Invented debit")
+        db.add_all([inbox,debit]);db.flush();inbox_id,debit_id=inbox.id,debit.id
+    root=settings.data_dir/"enable-banking"
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    session={"bank":"nordea","session_id":"invented-session",
+        "valid_until":(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
+        "balance_bindings":{alias:debit_id,other_alias:inbox_id},
+        "accounts":[{"alias":a,"kind":"bank","currency":"SEK","uid":"invented-"+str(n)}
+                    for n,a in enumerate((alias,other_alias))]}
+    save_session(root/"nordea",session)
+    def bill(id,name,amount,ref):
+        return {"source_record_id":id,"counterparty":name,"amount_minor":amount,
+            "reference":ref,"invoice_due_date":day,"invoice_state":"unknown",
+            "payment_state":"unknown","evidence_kind":"issuer_document"}
+    put(database,inbox_id,"kivra","invoice",[
+        bill("bill-one","Invented Optics",20300,"12345678901"),
+        bill("bill-two","Invented Optics",16200,"12345678902")])
+    batch={"schema_version":"1","batch_id":"invented-order","source":"nordea",
+        "source_user_alias":"invented-member","captured_at":stamp,"parser_version":"invented",
+        "data_classification":"private","collections":[{"view_type":"payments","observed_at":stamp,
+            "scope":{},"coverage":{"state":"partial","rows_observed":1,"pagination_state":"unknown"},
+            "records":[{"record_type":"payment","source_record_id":"order","observed_at":stamp,
+                "evidence_kind":"bank_ui","counterparty":"Invented broadband","amount_minor":72600,
+                "currency":"SEK","direction":"out","payment_state":"scheduled","bank_payment_date":day}]}]}
+    p=preview_import(database,batch,debit_id,"tester",confirm_account_mapping=True)
+    commit_import(database,p["preview_id"],"tester")
+    def tx(entry,name,amount,reference):
+        return {"status":"BOOK","entry_reference":entry,"booking_date":day,
+            "credit_debit_indicator":"DBIT","transaction_amount":{"amount":amount,"currency":"SEK"},
+            "creditor":{"name":name},"remittance_information":[reference]}
+    booked=[tx("one","Invented Optics","203.00","12345678901"),
+            tx("two","Invented Optics","162.00","12345678902"),
+            tx("three","Invented broadband","726.00","12345678903")]
+    class Client:
+        def transactions(self,account,**kwargs):
+            return booked if account["alias"]==alias else [tx("other-one","Invented Optics","203.00","12345678901")]
+    @contextmanager
+    def fake_client(environ=None):
+        yield Client()
+    monkeypatch.setattr(bank_reconcile_web,"open_client",fake_client)
+    def review(plan):
+        return bank_reconcile_web.preview_review(database,settings,plan,"tester")
+    def approve(report):
+        return bank_reconcile_web.commit_review(database,settings,debit_id,"tester",report["preview_id"],
+            [{"row":row["index"],"choice":row["choices"][0]["index"]}
+             for row in report["rows"] if row["status"].startswith("matched_")])
+    first=review(debit_id)
+    assert first["counts"]["matched_invoice"]==2,first
+    assert first["counts"]["matched_payment"]==1,first
+    assert approve(first)["imported"]==3
+    assert len(load_account_data(database,inbox_id)["records"])==2
+    assert len(load_account_data(database,debit_id)["records"])==4
+    # Another real account cannot claim the same already settled invoice.
+    other=review(inbox_id)
+    assert all(not row["choices"] for row in other["rows"])
+    # The invoice arrived after the debit was reconciled to its order.
+    put(database,inbox_id,"kivra","invoice",[bill("late","Invented broadband",72600,"12345678903")],
+        batch_id="invented-late-invoice")
+    later=review(debit_id)
+    assert later["counts"]["matched_invoice"]==1,later
+    assert later["counts"]["already_imported"]==2
+    assert approve(later)["imported"]==1
+    stored={pid:load_account_data(database,pid) for pid in (inbox_id,debit_id)}
+    assert len(stored[debit_id]["records"])==4
+    assert len(stored[inbox_id]["records"])==3
+    # A verified, reviewed cross-plan link survives loss of current consent.
+    plans,unassigned,allocations=project(stored,as_of=today,verified_plans={})
+    assert not unassigned and not plans[inbox_id]["records"]
+    shown=build_overview(plans[debit_id]["records"],[],as_of=today)
+    assert len(shown["invoices"])==3 and all(r["status"]=="booked" for r in shown["invoices"])
+    assert len(shown["status_rows"])==3
+    assert shown["payment_schedule"]["total_outgoing_minor"]==0
+    assert len(review(debit_id)["rows"])==3
+    assert review(debit_id)["counts"]["already_imported"]==3
+    with database.session() as db:
+        assert all(not p["can_archive"] for p in summaries(db,{}))
+    # Generic imports still cannot forge a cross-plan settlement.
+    with pytest.raises(ImportError,match="ACCOUNT_CONFLICT"):
+        put(database,debit_id,"enable-banking-nordea","booked_transaction",
+            [{"source_record_id":alias+":fake","counterparty":"Invented Optics","amount_minor":20300,
+              "evidence_kind":"statement_import","direction":"out","payment_state":"booked",
+              "booked_date":day,"match_state":"linked",
+              "linked_invoice":{"source":"kivra","source_user_alias":"invented-member","source_record_id":"bill-one"}}],
+            batch_id="invented-forged-link")

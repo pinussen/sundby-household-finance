@@ -55,6 +55,7 @@
   function showTarget(parent,target){
     el("div",brief(target),parent);
     el("small",money(target.amount_minor)+(target.reference?" · Referens "+target.reference:" · Ingen referens"),parent);
+    if(target.plan_alias)el("small","Importplan: "+target.plan_alias,parent);
     if(target.blocked_reason)el("small",evidenceLabels[target.blocked_reason]||"Kopplingen är blockerad",parent);
   }
   function render(){
