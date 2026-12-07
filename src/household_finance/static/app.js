@@ -111,7 +111,7 @@ function signedOut() {
   for(const id of ["balance-value","minimum-value","topup-value","action-value","payment-total-value","payment-next-value","payment-estimate-value"])$(id).textContent="—";
   for(const id of ["balance-info","topup-info","payment-next-info","payment-summary","scenario-summary","warnings-summary","username"])$(id).textContent="";
   $("warnings-panel").hidden=true;$("message").hidden=true;$("message").textContent="";
-  $("import-form").reset();$("account-form").reset();
+  $("import-form").reset();$("account-form").reset();updatePlanMirrors();
 }
 async function api(path, options={}) {
   const method=options.method || "GET";
@@ -173,16 +173,42 @@ function scopeTarget(){
   const scope=$("overview-scope").value;
   return scope==="all"?"all":scope.startsWith("archive:")?scope.slice(8):$("account").value||"all";
 }
+function currentTab(){return document.querySelector('#panel-tabs [aria-selected="true"]')?.dataset.tab||"overview";}
+function updatePlanMirrors(){
+  const main=$("account");
+  for(const id of ["sync-plan-select","amex-plan-select"]){
+    const select=$(id);
+    const previous=select.value;
+    select.replaceChildren();
+    if(id==="amex-plan-select")select.append(new Option("Välj importplan",""));
+    for(const option of main.options)select.append(new Option(option.textContent,option.value));
+    if(id==="sync-plan-select")select.value=main.value;
+    else if([...select.options].some(o=>o.value===previous))select.value=previous;
+  }
+}
+function applyPanelScope(){
+  const tab=currentTab(),forecast=["overview","bills"].includes(tab),planAction=["import","reconcile"].includes(tab);
+  $("controls").hidden=!(forecast||planAction);
+  $("overview-scope-control").hidden=!forecast;
+  $("as-of-control").hidden=!forecast;
+  $("days-control").hidden=!forecast;
+  $("overview-refresh").hidden=!forecast;
+  $("buffer-control").hidden=tab!=="overview"||$("buffer").disabled;
+  $("empty-account").hidden=!(forecast||planAction)||activePlans.length>0;
+  $("plan-scope-note").hidden=!(forecast||planAction);
+}
 function scopeNote(){
   const scope=$("overview-scope").value;
   const name=$("account").selectedOptions[0]?.textContent||"Ingen aktiv plan";
-  $("plan-control-label").textContent=scope==="selected"?"Räkningsplan":"Plan för import / avstämning";
+  $("plan-control-label").textContent=currentTab()==="import"?"Importplan":currentTab()==="reconcile"?"Plan för avstämning":scope==="selected"?"Räkningsplan":"Vald plan (vid enskild visning)";
   const archive=archivedPlans.find(p=>"archive:"+p.id===scope);
   $("plan-scope-note").textContent=scope==="all"?
     "Översikt och räkningar: alla aktiva planer. Import och avstämning använder vald plan: "+name+".":
     archive?"Visar arkiverad plan: "+archive.alias+". Endast läsning; import använder vald aktiv plan.":
     "Översikt, räkningar, import och avstämning: "+name+". Utgifter har ett eget kontofilter.";
-  $("plan-scope-note").hidden=false;
+  if(currentTab()==="import")$("plan-scope-note").textContent="Importdestination: "+name+".";
+  if(currentTab()==="reconcile")$("plan-scope-note").textContent="Avstämning av bankkontot kopplat till "+name+".";
+  applyPanelScope();
 }
 async function loadAccounts(){
   const generation=sessionEpoch,data=await api("/api/accounts");
@@ -199,18 +225,19 @@ async function loadAccounts(){
   $("overview-scope").value=options.some(o=>o.value===saved.scope)&&!(saved.scope==="selected"&&!activePlans.length)?
     saved.scope:(activePlans.length===1?"selected":"all");
   $("overview-scope").options[0].disabled=!activePlans.length;
-  $("empty-account").hidden=!!activePlans.length;scopeNote();
+  updatePlanMirrors();scopeNote();
   return activePlans.length;
 }
 async function refresh(){
   const requestEpoch=++overviewEpoch;
+  updatePlanMirrors();
   document.dispatchEvent(new CustomEvent("finance:account",{detail:{id:$("account").value}}));
   clearPreview();$("results").hidden=true;
   scopeNote();storePreference();
   const q=new URLSearchParams({account_id:scopeTarget(),as_of:$("as-of").value,days:$("days").value,buffer_minor:minorInput()});
   const result=await api("/api/overview?"+q);
   if(requestEpoch!==overviewEpoch)return;
-  overview=result;renderOverview();
+  overview=result;renderOverview();applyPanelScope();
 }
 function viewArchivedPlan(id){
   const value="archive:"+id;
@@ -404,7 +431,7 @@ async function signedIn() { const generation=++sessionEpoch;$("results").hidden=
 async function safely(action) { try {$("message").hidden=true;await action();}catch(error){message(error.message,true);} }
 $("login-form").addEventListener("submit",event=>{event.preventDefault();safely(async()=>{const data=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("login-user").value,password:$("login-password").value})});$("login-password").value="";csrf=data.csrf;await signedIn();});});
 $("logout").addEventListener("click",()=>safely(async()=>{await api("/api/logout",{method:"POST",body:"{}"});signedOut();}));
-$("controls").addEventListener("submit",event=>{event.preventDefault();safely(refresh);});$("account").addEventListener("change",()=>{$("overview-scope").value="selected";void safely(refresh);});
+$("controls").addEventListener("submit",event=>{event.preventDefault();safely(refresh);});$("account").addEventListener("change",()=>{if(["overview","bills"].includes(currentTab()))$("overview-scope").value="selected";void safely(refresh);});
 $("overview-scope").addEventListener("change",()=>safely(refresh));
 $("scenario").addEventListener("change",renderScenario);$("invoice-filter").addEventListener("change",()=>overview&&renderInvoices());
 $("import-file").addEventListener("change",clearPreview);$("confirm-mapping").addEventListener("change",clearPreview);
@@ -414,4 +441,8 @@ $("commit-import").addEventListener("click",()=>safely(async()=>{if(!previewId)r
 safely(async()=>{try{await signedIn();}catch(error){signedOut();if(!error.message.includes("Logga in"))throw error;}});
 
 $("add-plan").addEventListener("click",()=>window.financeTabs?.show("connections",{focus:true}));
-document.addEventListener("finance:tab-changed",e=>{$("overview-scope-control").hidden=!["overview","bills"].includes(e.detail?.name);});
+document.addEventListener("finance:tab-changed",()=>{scopeNote();});
+$("sync-plan-select").addEventListener("change",()=>{
+  $("account").value=$("sync-plan-select").value;
+  void safely(refresh);
+});

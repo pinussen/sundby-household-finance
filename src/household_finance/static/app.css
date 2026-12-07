@@ -37,3 +37,5 @@
 #history-chart .observed-point{fill:var(--teal)}.history-flow-chart svg{width:100%;height:auto;max-height:270px}.history-flow-chart .flow-in{fill:var(--teal)}.history-flow-chart .flow-out{fill:#b85a47}.history-flow-chart .gridline{stroke:var(--line)}.history-flow-chart .flow-label{font-size:11px;fill:var(--muted)}
 
 #history-chart .forecast-line{stroke:#637caa}#history-chart .today-line{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}#history-chart .timeline-label{font-size:12px;fill:var(--muted)}#invoice-rows details{margin-top:5px;font-size:12px}#invoice-rows details small{display:block;white-space:normal}
+
+#panel-tabs{margin-top:24px}#controls{margin-top:12px;margin-bottom:12px}#sync-plan-select,#amex-plan-select{max-width:440px}

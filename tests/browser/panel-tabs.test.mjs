@@ -94,3 +94,29 @@ test('review and app events can activate a tab without exposing data after sign-
   assert.equal($('results').hidden, true);
   assert.equal(window.location.hash, '', 'tab state never rewrites draft links or exposes state in URLs');
 });
+
+
+test('only plan-related tabs show the applicable plan and forecast controls',t=>{
+  const {$}=panel(t);
+  assert.equal($('controls').hidden,false);
+  assert.equal($('as-of-control').hidden,false);
+  assert.equal($('buffer-control').hidden,false);
+  $('tab-bills-button').click();
+  assert.equal($('controls').hidden,false);
+  assert.equal($('as-of-control').hidden,false);
+  assert.equal($('buffer-control').hidden,true);
+  for(const name of ['reconcile','import']){
+    $('tab-'+name+'-button').click();
+    assert.equal($('controls').hidden,false);
+    assert.equal($('as-of-control').hidden,true);
+    assert.equal($('days-control').hidden,true);
+    assert.equal($('overview-scope-control').hidden,true);
+  }
+  for(const name of ['history','spending','connections']){
+    $('tab-'+name+'-button').click();
+    assert.equal($('controls').hidden,true);
+    assert.equal($('plan-scope-note').hidden,true);
+  }
+  assert.equal($('sync-key-form').contains($('sync-plan-select')),true);
+  assert.equal($('amex-pdf-options').contains($('amex-plan-select')),true);
+});

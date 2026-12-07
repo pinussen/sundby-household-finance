@@ -27,11 +27,8 @@
     <p id="message" role="status" aria-live="polite" hidden></p>
     <div id="dashboard" hidden>
       <div class="page-heading"><div><span class="eyebrow">EKONOMIN FRAMÅT</span><h1>Vad behöver göras?</h1><p class="muted">Räkningar, kommande uttag och utrymmet på kontot.</p></div><span class="privacy-tag">Privat översikt</span></div>
-      <form id="controls" class="controls"><label id="plan-control"><span id="plan-control-label">Räkningsplan</span><select id="account"></select></label><label id="overview-scope-control">Visning<select id="overview-scope"><option value="selected">Vald räkningsplan</option><option value="all">Alla aktiva planer</option></select></label><label>Visningsdatum<input id="as-of" type="date" required></label><label>Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button type="submit">Uppdatera</button> </form>
-      <section id="empty-account" class="panel" hidden><h2>Inga aktiva räkningsplaner</h2><p>Skapa eller återställ en räkningsplan under Inställningar. Utgifter och arkiverade planer kan fortfarande visas.</p><button id="add-plan" type="button" class="quiet">Öppna Inställningar</button></section>
-      <p id="plan-scope-note" class="small muted" hidden></p>
       <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panelens delar">
-        <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Översikt</button>
+        <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Prognos</button>
         <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
         <button id="tab-reconcile-button" type="button" role="tab" aria-controls="tab-reconcile" aria-selected="false" tabindex="-1" data-tab="reconcile">Avstämning</button>
         <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
@@ -39,6 +36,9 @@
         <button id="tab-spending-button" type="button" role="tab" aria-controls="tab-spending" aria-selected="false" tabindex="-1" data-tab="spending">Utgifter</button>
         <button id="tab-connections-button" class="settings-tab" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections"><span aria-hidden="true">⚙</span> Inställningar</button>
       </div>
+      <form id="controls" class="controls"><label id="plan-control"><span id="plan-control-label">Räkningsplan</span><select id="account"></select></label><label id="overview-scope-control">Visning<select id="overview-scope"><option value="selected">Vald räkningsplan</option><option value="all">Alla aktiva planer</option></select></label><label id="as-of-control">Visningsdatum<input id="as-of" type="date" required></label><label id="days-control">Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button id="overview-refresh" type="submit">Uppdatera</button> </form>
+      <section id="empty-account" class="panel" hidden><h2>Inga aktiva räkningsplaner</h2><p>Skapa eller återställ en räkningsplan under Inställningar. Utgifter och arkiverade planer kan fortfarande visas.</p><button id="add-plan" type="button" class="quiet">Öppna Inställningar</button></section>
+      <p id="plan-scope-note" class="small muted" hidden></p>
       <p id="sync-message" class="image-message" role="status" aria-live="polite" hidden></p>
       <div id="results" hidden>
       <section id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview-button" tabindex="0">
@@ -101,8 +101,8 @@
             <p class="small muted">Importera en svensk Amex-aktivitetsfil eller faktura. PDF-fakturans totalsummor kontrolleras; samma kortköp ska bara räknas en gång även när källorna överlappar. Kort identifieras genom maskerat kortnummer; kontrollera att kortet är rätt.</p>
             <label>PDF- eller CSV-fil<input id="amex-file" type="file" accept=".csv,text/csv,.pdf,application/pdf"></label>
             <div id="amex-pdf-options" hidden>
-              <label class="checkbox"><input id="amex-include-invoice" type="checkbox">Lägg även fakturan i den valda räkningsplanen (eller komplettera en befintlig bankfaktura). Välj detta endast när fakturan ska ingå i räkningsprognosen.</label>
-              <p id="amex-plan-label" class="small muted"></p>
+              <label class="checkbox"><input id="amex-include-invoice" type="checkbox">Importera även fakturaunderlaget till Räkningar. Välj dess importplan; betalningskontot kan fortfarande vara okänt.</label>
+              <label id="amex-plan-field" hidden>Fakturans importplan<select id="amex-plan-select"><option value="">Välj importplan</option></select></label><p id="amex-plan-label" class="small muted">En importplan är inte en bekräftelse på betalningskonto.</p>
             </div>
             <div id="amex-csv-options" class="inline-form">
               <label>Datumformat<select id="amex-date-order"><option value="dmy">Dag/månad/år</option><option value="mdy">Månad/dag/år</option></select></label>
@@ -274,9 +274,10 @@
             <div class="sync-actions"><button id="sync-copy-address" type="button" class="quiet">Kopiera adressen</button><button id="sync-copy-key" type="button" class="quiet">Kopiera nyckeln</button><button id="sync-hide-key" type="button" class="quiet">Dölj nyckeln</button></div>
           </div>
           <details id="sync-connection"><summary id="sync-key-form-title">Skapa en koppling</summary>
-            <p class="small">Nyckeln gäller vald räkningsplan, källa och person i 90 dagar. Bankkopplingar har även ett konto för kommande betalningar. Om listan saknar valuta används räkningsplanens valuta.</p>
+            <p class="small">Nyckeln gäller räkningsplanen du väljer här, källa och person i 90 dagar. Bankkopplingar har även ett konto för kommande betalningar. Om listan saknar valuta används räkningsplanens valuta.</p>
             <p id="sync-replacement-context" class="notice" hidden>Den gamla nyckeln slutar fungera när ersättningen skapas. Spara sedan den nya nyckeln i tillägget. Räkningsplanen och personen behålls.</p>
             <form id="sync-key-form">
+              <label>Räkningsplan för den här kopplingen<select id="sync-plan-select"></select></label>
               <fieldset id="sync-key-fields" class="plain-fieldset">
                 <input id="sync-view" type="hidden" value="both">
                 <div class="image-form-grid">
