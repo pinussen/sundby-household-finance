@@ -12,6 +12,7 @@
   <script src="/assets/panel-tabs.js" defer></script>
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
+  <script src="/assets/budget.js" defer></script>
   <script src="/assets/spending.js" defer></script>
   <script src="/assets/financial-history.js" defer></script>
   <script src="/assets/amex-import.js" defer></script>
@@ -32,6 +33,7 @@
         <div id="status-sparkline" class="forecast-chart" aria-describedby="status-chart-note"></div>
         <span id="status-chart-note" class="visually-hidden"></span>
       </div>
+      <div id="status-banks" role="group" aria-label="Bankkopplingar" hidden></div>
     </div>
     <div class="topbar-actions"><label class="theme-label"><span>Tema</span><select id="theme-choice" aria-label="Färgtema"><option value="system">System</option><option value="light">Ljust</option><option value="dark">Mörkt</option></select></label><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></div>
   </header>
@@ -44,10 +46,7 @@
     </section>
     <p id="message" role="status" aria-live="polite" hidden></p>
     <div id="dashboard" hidden>
-      <section id="household-status" class="status-strip" aria-label="Bankkopplingar">
-        <div class="status-card"><div class="eyebrow">BANKKOPPLINGAR</div><div id="status-banks"></div><small id="status-bank-note"></small></div>
-        <p id="status-strip-message" role="status" class="small muted" hidden></p>
-      </section>
+      <p id="status-strip-message" role="status" class="small muted" hidden></p>
       <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="Panelens delar">
         <button id="tab-overview-button" type="button" role="tab" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Prognos</button>
         <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
@@ -55,6 +54,7 @@
         <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
         <button id="tab-history-button" type="button" role="tab" aria-controls="tab-history" aria-selected="false" tabindex="-1" data-tab="history">Ekonomi</button>
         <button id="tab-spending-button" type="button" role="tab" aria-controls="tab-spending" aria-selected="false" tabindex="-1" data-tab="spending">Utgifter</button>
+        <button id="tab-budget-button" type="button" role="tab" aria-controls="tab-budget" aria-selected="false" tabindex="-1" data-tab="budget">Budget</button>
         <button id="tab-connections-button" class="settings-tab" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections"><span aria-hidden="true">⚙</span> Inställningar</button>
       </div>
       <form id="controls" class="controls"><label id="plan-control"><span id="plan-control-label">Räkningsplan</span><select id="account"></select></label><label id="overview-scope-control">Visning<select id="overview-scope"><option value="selected">Vald räkningsplan</option><option value="all">Alla aktiva planer</option></select></label><label id="as-of-control">Visningsdatum<input id="as-of" type="date" required></label><label id="days-control">Period<select id="days"><option value="30">30 dagar</option><option value="60">60 dagar</option><option value="90">90 dagar</option></select></label><label id="buffer-control">Önskad buffert, kr<input id="buffer" value="2000" inputmode="decimal" required></label><button id="overview-refresh" type="submit">Uppdatera</button> </form>
@@ -112,7 +112,30 @@
         <section class="panel"><div class="section-heading"><h2>Pengaflöden per månad</h2><label>Flöde<select id="history-flow-mode"><option value="adjusted">Utan entydigt parade överföringar</option><option value="gross">Alla insättningar och uttag</option></select></label></div><p class="small muted">Alla importerade insättningar och uttag på bankkonton. Detta är inte ett resultatmått: interna överföringar och kreditkortsbetalningar kan ingå i bruttoflödet. Klassificerade överföringar visas separat. I justerad visning dras endast entydigt parade överföringar mellan importerade konton av. Andra överföringar och okända poster ingår fortfarande.</p>
           <p id="history-flow-note" class="small muted"></p><div id="history-flows" class="history-flow-chart"></div>
           <div class="table-scroll"><table><thead><tr><th>Månad</th><th class="number">In</th><th class="number">Ut</th><th class="number">Netto</th><th class="number">Varav parade överföringar in/ut (brutto)</th><th class="number">Oklassificerat in/ut</th></tr></thead><tbody id="history-flow-rows"></tbody></table></div>
+          <details id="flow-transactions">
+            <summary>Granska transaktionerna bakom pengaflödet</summary>
+            <label>Månad<select id="flow-month"><option value="">Hela perioden</option></select></label>
+            <label>Visa<select id="flow-filter"><option value="all">Alla transaktioner</option><option value="shared">Möjliga dubbletter med samma bankreferens</option><option value="paired">Parade överföringar</option><option value="unpaired">Överföringar och okända poster utan par</option></select></label>
+            <p id="flow-page-status" role="status" class="small muted"></p>
+            <div class="table-scroll"><table><thead><tr><th>Datum</th><th>Konto</th><th>Mottagare</th><th>Belopp</th><th>Koppling</th><th>Ingår i flödet</th></tr></thead><tbody id="flow-details-rows"></tbody></table></div>
+            <button type="button" id="flow-prev" class="quiet" disabled>Föregående</button>
+            <button type="button" id="flow-next" class="quiet" disabled>Nästa</button>
+          </details>
         </section>
+      </section>
+      <section id="tab-budget" class="tab-panel panel" role="tabpanel" aria-labelledby="tab-budget-button" tabindex="0" hidden>
+        <div class="section-heading"><h2>Månadsbudget</h2><label>Månad<input id="budget-month" type="month" required></label></div>
+        <p class="small muted">Hushållets kategoriserade nettoutgifter i SEK, inklusive returer. Underlaget beror på vilka konton och dagar som har importerats.</p>
+        <p id="budget-status" role="status"></p>
+        <div class="table-scroll"><table><thead><tr><th>Kategori</th><th>Budget</th><th>Bokfört</th><th>Kvar</th></tr></thead><tbody id="budget-rows"></tbody></table></div>
+        <h3>Ändra månadsbudget</h3>
+        <form id="budget-form" class="inline-form">
+          <label>Kategori<input id="budget-category" list="budget-categories" maxlength="100" required></label>
+          <datalist id="budget-categories"></datalist>
+          <label>Belopp per månad, kr<input id="budget-amount" inputmode="decimal" required></label>
+          <button type="submit">Spara från vald månad</button>
+        </form>
+        <p class="small muted">Beloppet gäller tills ett nytt belopp börjar gälla för kategorin.</p>
       </section>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>
         <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Utgifter, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>

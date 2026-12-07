@@ -45,6 +45,54 @@
     html("span",points[0].date+" · lägst "+money(lo),labels);
     html("span",points.at(-1).date+" · högst "+money(hi),labels);
   }
+  let auditGeneration=0, offset=0;
+  function resetAudit(){
+    auditGeneration++;
+    offset=0;
+    $("flow-details-rows").replaceChildren();
+    $("flow-page-status").textContent="";
+    $("flow-prev").disabled=$("flow-next").disabled=true;
+  }
+  async function loadAudit(){
+    const generation=++auditGeneration;
+    if(!active||!data||!$("flow-transactions").open)return;
+    const account=$("history-account").value;
+    const adjusted=account==="all"&&$("history-flow-mode").value==="adjusted";
+    const params=new URLSearchParams({days:$("history-days").value,month:$("flow-month").value,match_filter:$("flow-filter").value,offset});
+    if(account!=="all")params.set("account_id",account);
+    const body=$("flow-details-rows");
+    body.replaceChildren();
+    $("flow-page-status").textContent="Hämtar transaktioner…";
+    $("flow-prev").disabled=$("flow-next").disabled=true;
+    try{
+      const result=await api("/api/financial-history/transactions?"+params);
+      if(generation!==auditGeneration)return;
+      for(const row of result.rows){
+        const tr=html("tr","",body);
+        for(const text of [row.date,row.account,row.merchant,money(row.amount_minor)])html("td",text,tr);
+        const notes=[];
+        if(row.peer)notes.push("Par med "+row.peer.account+" · "+row.peer.date+" · "+row.peer.merchant+" · "+money(row.peer.amount_minor));
+        else if(row.event_type==="transfer")notes.push("Överföring utan entydigt par");
+        if(row.settlement){
+          const m=row.settlement;
+          notes.push([m.invoice&&"Faktura",m.payment&&"Betalningsuppdrag",m.counterparty,m.plan,m.due_date&&"Förfaller "+m.due_date,m.reference&&"Ref "+m.reference].filter(Boolean).join(" · "));
+        }
+        if(row.shared_reference)notes.push("Samma bankreferens, datum och belopp på flera konton");
+        html("td",notes.join(" / ")||"Ingen koppling",tr);
+        html("td",adjusted&&row.peer?"Nej · intern överföring":"Ja",tr);
+      }
+      $("flow-page-status").textContent=result.total?(offset+1)+"–"+(offset+result.rows.length)+" av "+result.total+" transaktioner":"Inga transaktioner i urvalet.";
+      $("flow-prev").disabled=offset===0;
+      $("flow-next").disabled=offset+result.rows.length>=result.total;
+    }catch(error){
+      if(generation===auditGeneration)$("flow-page-status").textContent=error.message||"Transaktionerna kunde inte hämtas.";
+    }
+  }
+  $("flow-transactions").addEventListener("toggle",loadAudit);
+  $("flow-month").addEventListener("change",()=>{offset=0;loadAudit();});
+  $("flow-filter").addEventListener("change",()=>{offset=0;loadAudit();});
+  $("flow-prev").addEventListener("click",()=>{offset=Math.max(0,offset-50);loadAudit();});
+  $("flow-next").addEventListener("click",()=>{offset+=50;loadAudit();});
   function flows(){
     const host=$("history-flows"),body=$("history-flow-rows");
     host.replaceChildren();body.replaceChildren();
@@ -52,6 +100,11 @@
     const adjusted=!account&&$("history-flow-mode").value==="adjusted";
     $("history-flow-mode").disabled=Boolean(account);
     const months=(account?account.months:data.months)||[];
+    const month=$("flow-month"), previouslySelected=month.value;
+    month.replaceChildren(new Option("Hela perioden",""));
+    for(const m of months)month.append(new Option(m.month,m.month));
+    if(months.some(m=>m.month===previouslySelected))month.value=previouslySelected;
+    resetAudit();loadAudit();
     const valuesFor=m=>[BigInt(m.incoming_minor)-(adjusted?BigInt(m.paired_in_minor||0):0n),
                        BigInt(m.outgoing_minor)-(adjusted?BigInt(m.paired_out_minor||0):0n)];
     $("history-flow-note").textContent=account?"Visar det valda kontots faktiska flöden inklusive överföringar.":
@@ -112,7 +165,7 @@
     flows();
   }
   function clear(){
-    epoch++;data=null;
+    epoch++;data=null;resetAudit();$("flow-month").replaceChildren();$("flow-transactions").open=false;
     $("history-subset-panel").hidden=true;
     for(const id of ["history-chart","history-balances","history-flows","history-flow-rows","history-net-chart","history-needs-chart","history-subset-chart","history-subset-note","history-flow-note"])$(id).replaceChildren();
     $("history-account").replaceChildren(new Option("Alla bankkonton","all"));
@@ -121,6 +174,7 @@
   }
   async function load(){
     if(!active||$("tab-history").hidden)return;
+    resetAudit();
     const n=++epoch;
     $("history-status").textContent="Hämtar historik från lokala bankenunderlag…";
     try{

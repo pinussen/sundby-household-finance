@@ -34,6 +34,7 @@ from .import_schema import Identifier
 from .import_service import commit_import, load_account_data, preview_import
 from .models import Account, PlanArchive
 from . import sync_service
+from .budget import monthly_budget, set_target
 from .spending import classify_transaction, monthly_details
 from . import amex_csv, amex_pdf, amex_import
 from . import bank_reconcile_web, bank_admin, plan_admin, plan_transfer
@@ -71,6 +72,13 @@ class ImageUploadInput(BaseModel):
     source_user_alias: Identifier
     source_account_alias: Identifier | None = None
     view_type: Literal["invoices", "payments", "direct_debits", "booked_transactions", "balances"]
+
+
+class BudgetTargetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    category: str = Field(min_length=1, max_length=100)
+    amount_minor: int = Field(ge=0, le=9_000_000_000_000_000)
 
 
 class SpendingClassificationInput(BaseModel):
@@ -335,6 +343,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     def asset(name: str):
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
                  "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
+                 "budget.js": "application/javascript",
                  "spending.js": "application/javascript",
                  "financial-history.js": "application/javascript",
                  "amex-import.js": "application/javascript",
@@ -483,6 +492,16 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         return _reply({"today":end.isoformat(),"counts":bill_counts([*views.values(),pending],end),
                        "history":mini_history(report),"banks":banks})
 
+    @app.get("/api/financial-history/transactions")
+    def history_transactions(days: int = 90, month: str = "", account_id: str = "", offset: int = 0,
+                             match_filter: Literal["all", "shared", "paired", "unpaired"] = "all",
+                             _user=Depends(current_user)):
+        if days not in {30, 90, 180, 365} or offset < 0 or (month and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month)):
+            raise WebError("INVALID_FORECAST_SETTINGS")
+        from .financial_history import flow_transactions
+        today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+        return _reply(flow_transactions(database, today, days, month, account_id, offset, match_filter))
+
     @app.get("/api/financial-history")
     def history(days: int=90, _user=Depends(current_user)):
         if days not in {30,90,180,365}:
@@ -510,6 +529,27 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         schedule=_payment_schedule(events,end,end+timedelta(days=30),[],[])
         return _reply(history_report(database,end,days,forecasts=forecasts,unassigned=len(inbox),
                                      needs=schedule["daily"]))
+
+    def budget_month(value):
+        try:
+            month = date.fromisoformat(value + "-01")
+            if len(value) != 7 or month.year > 9998:
+                raise ValueError
+            return month
+        except ValueError:
+            raise WebError("INVALID_MONTH") from None
+
+    @app.get("/api/budget")
+    def budget_report(month: str, _user=Depends(current_user)):
+        return _reply(monthly_budget(database, budget_month(month)))
+
+    @app.post("/api/budget/targets")
+    def budget_target(body: BudgetTargetInput, _user=Depends(current_user)):
+        category = body.category.strip()
+        if not category:
+            raise WebError("INVALID_REQUEST")
+        set_target(database, budget_month(body.month), category, body.amount_minor)
+        return _reply({"ok": True})
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):

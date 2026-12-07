@@ -1,8 +1,9 @@
-# Next: budgets, savings goals and private accounts
+# Monthly budgets, savings goals and private accounts
 
 Current application is one shared household. All existing personal logins have household-wide read access; bank administrators can manage connections. Do not label accounts "private" until server-side authorization is complete.
 
 ## Budget and savings
+The Budget tab stores recurring SEK category targets from the selected month (migration 0014). Actuals use the classified spending ledger and include refunds. A missing target is shown separately from a zero target. Savings goals remain planned.
 - Separate monthly household category targets from payment plans and cash forecasts.
 - Compare actual classified consumption to budget using the existing canonical spending transactions; distinguish unknown amounts, repayments, paired transfers, partial coverage and unfinished current months. Never count a card bill in addition to the card purchases.
 - Allow user-defined recurring monthly category budgets, changes by effective month, and category totals/remaining amount. Do not modify previous targets silently.

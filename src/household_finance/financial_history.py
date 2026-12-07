@@ -128,7 +128,7 @@ def _paired_transfers(entries):
                 if debit.account_id!=credit.account_id and abs((debit.booked_on-credit.booked_on).days)<=1:
                     candidates[debit.id].add(credit.id)
                     candidates[credit.id].add(debit.id)
-    return {rid for rid,peers in candidates.items() if len(peers)==1
+    return {rid:next(iter(peers)) for rid,peers in candidates.items() if len(peers)==1
             and candidates[next(iter(peers))]=={rid}}
 
 
@@ -155,38 +155,87 @@ def _net_points(timeline,flows,account_ids):
     return points
 
 
+def _bank_accounts(db):
+    return [a for a in db.scalars(select(FinancialAccount).where(FinancialAccount.kind=="bank",
+            FinancialAccount.currency=="SEK").order_by(FinancialAccount.alias)) if BANK_ALIAS.fullmatch(a.alias)]
+
+
+def _flow_data(db, accounts, start, end):
+    ids = [a.id for a in accounts]
+    rows=db.execute(select(SpendingTransaction,FinancialAccount).join(FinancialAccount)
+        .where(SpendingTransaction.account_id.in_(ids),SpendingTransaction.transport=="enable-banking",
+            SpendingTransaction.booked_on>=start,SpendingTransaction.booked_on<=end)
+        .limit(100001)).all()
+    if len(rows)>100000:raise ValueError("SPENDING_REPORT_TOO_LARGE")
+    evidence,labels=evidence_for_month(db,rows,accounts)
+    learned={(r.account_id,r.merchant_key,r.direction):r for r in db.scalars(select(LearnedSpendingRule))}
+    classified=[]
+    for tx,_ in rows:
+        auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
+        classified.append((tx,tx.manual_event_type or auto))
+    paired=_paired_transfers(classified)
+    # Repeated provider references on different accounts can be legitimate.
+    # Report them for diagnosis, never delete on hash equality alone.
+    reference_accounts=defaultdict(set)
+    for tx,event in classified:
+        reference_accounts[(tx.source_id,tx.currency,tx.amount_minor,tx.booked_on)].add(tx.account_id)
+    return classified, paired, reference_accounts, evidence, labels
+
+
+def flow_transactions(database, end, days, month, account_id=None, offset=0, match_filter="all"):
+    """Page the exact rows used by the chart. Pair before filtering the displayed month or account."""
+    start = end - timedelta(days=days - 1)
+    with database.session() as db:
+        accounts = _bank_accounts(db)
+        classified, partners, references, evidence, labels = _flow_data(db, accounts, start, end)
+        names = {a.id: labels.get(a.id, display_alias(a.alias)) for a in accounts}
+        by_id = {tx.id: tx for tx, _ in classified}
+        def has_shared_reference(tx):
+            return len(references[(tx.source_id, tx.currency, tx.amount_minor, tx.booked_on)]) > 1
+
+        selected = []
+        for tx, event in classified:
+            if month and tx.booked_on.strftime("%Y-%m") != month or account_id and tx.account_id != account_id:
+                continue
+            if match_filter == "shared" and not has_shared_reference(tx):
+                continue
+            if match_filter == "paired" and tx.id not in partners:
+                continue
+            if match_filter == "unpaired" and (tx.id in partners or event not in {"transfer", "unknown"}):
+                continue
+            selected.append((tx, event))
+        selected.sort(key=lambda row: (row[0].booked_on, row[0].id), reverse=True)
+        rows = []
+        for tx, event in selected[offset:offset + 50]:
+            peer = by_id.get(partners.get(tx.id))
+            match = evidence.get(tx.id)
+            rows.append({
+                "id": tx.id, "date": tx.booked_on.isoformat(), "account": names[tx.account_id],
+                "merchant": tx.merchant, "amount_minor": tx.amount_minor, "event_type": event,
+                "peer": {"id": peer.id, "date": peer.booked_on.isoformat(),
+                         "account": names[peer.account_id], "merchant": peer.merchant,
+                         "amount_minor": peer.amount_minor} if peer else None,
+                "shared_reference": has_shared_reference(tx),
+                "settlement": {key: match[key] for key in ("invoice", "payment", "counterparty", "plan", "reference", "due_date")} if match else None,
+            })
+        return {"rows": rows, "total": len(selected)}
+
+
 def history_report(database,end,days,*,forecasts=None,unassigned=0,needs=None):
     start=end-timedelta(days=days-1)
     timeline=[start+timedelta(days=i) for i in range(days)]
     with database.session() as db:
-        accounts=[a for a in db.scalars(select(FinancialAccount).where(FinancialAccount.kind=="bank",
-            FinancialAccount.currency=="SEK").order_by(FinancialAccount.alias)) if BANK_ALIAS.fullmatch(a.alias)]
+        accounts=_bank_accounts(db)
         ids=[a.id for a in accounts]
         snapshots=_snapshots(db,accounts,end)
         coverage=defaultdict(list)
         for row in db.scalars(select(FinancialCoverage).where(FinancialCoverage.account_id.in_(ids),
                 FinancialCoverage.end_on>=start)):
             coverage[row.account_id].append(row)
-        rows=db.execute(select(SpendingTransaction,FinancialAccount).join(FinancialAccount)
-            .where(SpendingTransaction.account_id.in_(ids),SpendingTransaction.transport=="enable-banking",
-                SpendingTransaction.booked_on>=start,SpendingTransaction.booked_on<=end)
-            .limit(100001)).all()
-        if len(rows)>100000:raise ValueError("SPENDING_REPORT_TOO_LARGE")
-        evidence,labels=evidence_for_month(db,rows,accounts)
-        learned={(r.account_id,r.merchant_key,r.direction):r for r in db.scalars(select(LearnedSpendingRule))}
+        classified,paired,reference_accounts,_,labels=_flow_data(db,accounts,start,end)
         flows=defaultdict(lambda:defaultdict(int))
         months=defaultdict(_empty_month)
         account_months=defaultdict(lambda:defaultdict(_empty_month))
-        classified=[]
-        for tx,_ in rows:
-            auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
-            classified.append((tx,tx.manual_event_type or auto))
-        paired=_paired_transfers(classified)
-        # Repeated provider references on different accounts can be legitimate.
-        # Report them for diagnosis, never delete on hash equality alone.
-        reference_accounts=defaultdict(set)
-        for tx,event in classified:
-            reference_accounts[(tx.source_id,tx.currency,tx.amount_minor,tx.booked_on)].add(tx.account_id)
         shared_references=sum(len(v)>1 for v in reference_accounts.values())
         for tx,event in classified:
             flows[tx.account_id][tx.booked_on]+=tx.amount_minor

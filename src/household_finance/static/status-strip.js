@@ -1,7 +1,7 @@
 "use strict";
 (()=>{
  const $=id=>document.getElementById(id);
- if(!$("household-status"))return;
+ if(!$("banner-status"))return;
  let active=false,epoch=0;
  const ns="http://www.w3.org/2000/svg";
  function svg(tag,attrs){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;}
@@ -9,7 +9,7 @@
  function clear(){
    epoch++;
    for(const id of ["status-observed","status-scheduled","status-paid"])$(id).textContent="—";
-   for(const id of ["status-sparkline","status-banks","status-bill-note","status-chart-note","status-bank-note"])$(id).replaceChildren();
+   for(const id of ["status-sparkline","status-banks","status-bill-note","status-chart-note"])$(id).replaceChildren();
    $("status-sparkline").removeAttribute("title");
    $("status-strip-message").hidden=true;$("status-strip-message").textContent="";
  }
@@ -43,17 +43,18 @@
    $("status-bill-note").textContent=c.action+" att kontrollera · "+c.unassigned+" utan känt betalningskonto";
    renderChart(data.history,data.today);
    const host=$("status-banks");host.replaceChildren();
-   $("status-bank-note").textContent="";
-   if(data.banks===null){element("p","Bankstatus tillfälligt otillgänglig.",host);return;}
-   if(!data.banks.length){element("small","Inga sparade bankmedgivanden.",host);return;}
+   if(data.banks===null){element("small","Bankstatus saknas",host);return;}
+   if(!data.banks.length){element("small","Inga bankkopplingar",host);return;}
    for(const bank of data.banks){
-     const row=element("div","",host);row.className="status-bank";
-     const expires=Date.parse(bank.valid_until),now=Date.now(),days=Math.ceil((expires-now)/86400000);
-     element("strong",bank.bank==="seb"?"SEB":"Nordea",row);
-     const badge=element("span",!Number.isFinite(expires)?"Okänt":expires<=now?"Förnya nu":days+" d kvar",row);
+     const expires=Date.parse(bank.valid_until), now=Date.now(), days=Math.ceil((expires-now)/86400000);
+     const name=bank.bank==="seb"?"SEB":"Nordea";
+     const until=Number.isFinite(expires)?new Date(expires).toLocaleDateString("sv-SE",{timeZone:"Europe/Stockholm"}):"okänt datum";
+     const state=!Number.isFinite(expires)?"okänt slutdatum":expires<=now?"förnya nu":days+" d kvar";
+     const badge=element("span",name+" · "+state,host);
      badge.className="badge "+(!Number.isFinite(expires)||days<=2?"action":days<=4?"waiting":"done");
-     element("small","Synk: "+(bank.last_sync_on||"saknas")+(bank.last_sync_error?" · senaste försök misslyckades":"")+
-       (!bank.auto_sync?" · pausad":""),row);
+     badge.title="Giltig till "+until+" · Senaste synk: "+(bank.last_sync_on||"saknas")+
+       (bank.last_sync_error?" · senaste försök misslyckades":"")+(!bank.auto_sync?" · pausad":"");
+     badge.setAttribute("aria-label",name+" · "+state+" · "+badge.title);
    }
  }
  async function load(){
@@ -62,8 +63,8 @@
    try{const data=await api("/api/status-summary");if(active&&n===epoch){render(data);$("status-strip-message").hidden=true;}}
    catch{if(active&&n===epoch){clear();$("status-strip-message").textContent="Sammanfattningen kunde inte hämtas."; $("status-strip-message").hidden=false;}}
  }
- document.addEventListener("finance:signed-in",()=>{active=true;$("banner-status").hidden=false;});
- document.addEventListener("finance:signed-out",()=>{active=false;$("banner-status").hidden=true;clear();});
+ document.addEventListener("finance:signed-in",()=>{active=true;$("banner-status").hidden=false;$("status-banks").hidden=false;});
+ document.addEventListener("finance:signed-out",()=>{active=false;$("banner-status").hidden=true;$("status-banks").hidden=true;clear();});
  document.addEventListener("finance:overview-updated",load);
  document.addEventListener("finance:spending-updated",load);
 })();

@@ -123,6 +123,8 @@ def evidence_for_month(session, spending_rows, accounts):
         kind,category=next(iter(decisions)) if len(decisions)==1 else (None,None)
         result[tx.id]={"plan":plan_names.get(plan),"invoice":bool(invoice),"payment":bool(payment),
                        "counterparty":(invoice or payment).get("counterparty"),
+                       "reference":(invoice or payment).get("reference"),
+                       "due_date":invoice.get("invoice_due_date") if invoice else None,
                        "event_type":kind,"category":category}
     for acct in accounts:
         bank=_bank_alias(acct.alias)
