@@ -83,14 +83,19 @@ def _batch(bank, alias, observed, records):
                 "records":records}]}
 
 
-def _public_review(entries):
+def _public_review(entries,plan_names=None):
+    def public_target(row):
+        value=dict(row)
+        pid=value.pop("account_id",None)
+        if pid and plan_names:value["plan_alias"]=plan_names.get(pid)
+        return value
     result = []
     for index, entry in enumerate(entries):
         result.append({"index":index, "transaction":entry["transaction"],
                        "status":entry["status"],"reason":entry["reason"],
-                       "candidates":entry["candidates"],
+                       "candidates":[public_target(r) for r in entry["candidates"]],
                        "candidates_truncated":entry.get("candidates_truncated",False),
-                       "choices":[{"index":i,"matches":option["matches"],"evidence":option["evidence"]}
+                       "choices":[{"index":i,"matches":[public_target(r) for r in option["matches"]],"evidence":option["evidence"]}
                                   for i,option in enumerate(entry["options"])]})
     return result
 
@@ -168,9 +173,10 @@ def preview_review(database, settings, plan_id, username, *, days=90, environ=No
             # the strict CLI matcher correctly counts as unmatched.
             for status in ("matched_payment","matched_invoice","already_imported","needs_review","unmatched"):
                 counts[status] = sum(e["status"]==status for e in entries)
+            plan_names={p.id:p.alias for p in db.scalars(select(Account))}
             report = {"bank":bank,"from":start.isoformat(),"to":today.isoformat(),
                       "fetched":len(raw),"accepted":len(payload["transactions"]),
-                      "counts":counts,"rows":_public_review(entries),"preview_id":None}
+                      "counts":counts,"rows":_public_review(entries,plan_names),"preview_id":None}
             if any(e["options"] for e in entries):
                 # Empty import shell, never directly committed. All options
                 # are generated here and retained in the private DB plan.

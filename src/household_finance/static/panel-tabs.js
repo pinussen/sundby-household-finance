@@ -19,6 +19,7 @@
     const planForecast=["overview","bills"].includes(name);
     const planAction=["import","reconcile"].includes(name);
     document.getElementById("controls").hidden=!(planForecast||planAction);
+    document.getElementById("plan-control").hidden=planForecast&&document.getElementById("overview-scope").value!=="selected";
     for(const id of ["overview-scope-control","as-of-control","days-control","overview-refresh"])
       document.getElementById(id).hidden=!planForecast;
     document.getElementById("buffer-control").hidden=name!=="overview"||document.getElementById("buffer").disabled;

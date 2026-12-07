@@ -189,6 +189,7 @@ function updatePlanMirrors(){
 function applyPanelScope(){
   const tab=currentTab(),forecast=["overview","bills"].includes(tab),planAction=["import","reconcile"].includes(tab);
   $("controls").hidden=!(forecast||planAction);
+  $("plan-control").hidden=forecast&&$("overview-scope").value!=="selected";
   $("overview-scope-control").hidden=!forecast;
   $("as-of-control").hidden=!forecast;
   $("days-control").hidden=!forecast;
@@ -203,9 +204,9 @@ function scopeNote(){
   $("plan-control-label").textContent=currentTab()==="import"?"Importplan":currentTab()==="reconcile"?"Plan för avstämning":scope==="selected"?"Räkningsplan":"Vald plan (vid enskild visning)";
   const archive=archivedPlans.find(p=>"archive:"+p.id===scope);
   $("plan-scope-note").textContent=scope==="all"?
-    "Översikt och räkningar: alla aktiva planer. Import och avstämning använder vald plan: "+name+".":
+    "Prognos och räkningar: alla aktiva planer.":
     archive?"Visar arkiverad plan: "+archive.alias+". Endast läsning; import använder vald aktiv plan.":
-    "Översikt, räkningar, import och avstämning: "+name+". Utgifter har ett eget kontofilter.";
+    "Prognos och räkningar för "+name+".";
   if(currentTab()==="import")$("plan-scope-note").textContent="Importdestination: "+name+".";
   if(currentTab()==="reconcile")$("plan-scope-note").textContent="Avstämning av bankkontot kopplat till "+name+".";
   applyPanelScope();

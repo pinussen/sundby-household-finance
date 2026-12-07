@@ -247,3 +247,18 @@ def test_nordea_recipient_does_not_guess_different_accounts_or_names():
     assert _recipient_match(prefix+"Nordea Gold","Konto : PERSONKONTO 000000-0002. Nordea Gold",bank="nordea") is None
     assert _recipient_match("Invented Shop","123456. Invented Shop",bank="nordea") is None
     assert _different_loans("Lån 11111111",prefix+"Lån 22222222")
+
+
+def test_nordea_executed_order_without_statement_entry_can_be_enriched():
+    p=payment(source="nordea",linked_invoice_id=None,payment_state="booked",
+              counterparty="Konto : PERSONKONTO 000000-0001. Invented Shop",
+              bank_payment_date="2030-11-24")
+    entries=[]
+    records,counts=match_bookings([transaction(payment_reference=None)],[p],
+        alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=entries)
+    assert counts["matched_payment"]==1 and len(records)==1
+    assert records[0]["linked_payment"]["source_record_id"]=="order"
+    blocked=[]
+    match_bookings([transaction(payment_reference=None)],[{**p,"payment_state":"draft"}],
+        alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=blocked)
+    assert blocked[0]["reason"]=="unsigned_order" and not blocked[0]["options"]
