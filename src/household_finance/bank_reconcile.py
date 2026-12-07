@@ -173,8 +173,15 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         target = by_id.get(r.get("linked_payment_id"), {})
         if target.get("linked_invoice_id"):
             occupied.add(target["linked_invoice_id"])
+    # A bank order labelled executed is not a second actual booking.
+    # Nordea may list an executed order before the independent statement
+    # entry is reviewed. Permit enriching it if no booking already links it.
+    booked_order_ids={p["record_id"] for p in payments if p.get("payment_state")=="booked"}
+    executed_without_entry={p["record_id"] for p in payments if bank=="nordea"
+        and p["record_id"] in booked_order_ids and p["record_id"] not in occupied
+        and p.get("source")==bank and _usable(p)}
     for payment in payments:
-        if payment.get("payment_state") == "booked":
+        if payment["record_id"] in booked_order_ids-executed_without_entry:
             occupied.add(payment["record_id"])
             if payment.get("linked_invoice_id"):
                 occupied.add(payment["linked_invoice_id"])
@@ -243,7 +250,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         # ambiguity; they must not be silently ignored to manufacture a match.
         plausible_payments = [p for p in nearby_payments if ref_match(p) or name_match(p)]
         eligible_payments = [p for p in plausible_payments if p.get("source")==bank
-            and p.get("payment_state")=="scheduled" and _usable(p) and not ref_conflict(p)
+            and (p.get("payment_state")=="scheduled" or p["record_id"] in executed_without_entry)
+            and _usable(p) and not ref_conflict(p)
             and (ref_match(p) or (p.get("bank_payment_date") and
                  _booking_day_matches(day,date.fromisoformat(p["bank_payment_date"]))))]
         nearby_invoices = [i for i in invoices if same_amount(i) and _near(i,day,7)
@@ -254,7 +262,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         def display(target):
             return {key:target.get(key) for key in ("record_type","source","counterparty",
                 "amount_minor","currency","reference","bank_payment_date","invoice_due_date",
-                "payment_state","invoice_state")}
+                "payment_state","invoice_state","account_id")}
 
         def make_record(payment, invoice):
             record = {"record_type":"booked_transaction","source_record_id":source_id,
@@ -280,14 +288,30 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             entry["candidates"] = [display(p) for p in (nearby_payments+nearby_invoices)[:25]]
             entry["candidates_truncated"] = len(nearby_payments)+len(nearby_invoices)>25
             manual = []
+            def blocked_payment(p):
+                if p.get("source")!=bank:return "other_bank"
+                if p["record_id"] in occupied:return "already_settled"
+                if p.get("payment_state")!="scheduled" and p["record_id"] not in executed_without_entry:return "unsigned_order"
+                if not _usable(p):return "untrusted_order"
+                if ref_conflict(p):return "reference_conflict"
+                if _different_loans(row["merchant"],p.get("counterparty")):return "different_loan"
+                if p.get("linked_invoice_id"):
+                    target=by_id.get(p["linked_invoice_id"])
+                    if not target:return "linked_invoice_missing"
+                    if target["record_id"] in occupied:return "already_settled"
+                    if not _usable(target) or target.get("invoice_state")=="cancelled":return "linked_invoice_review"
+                    if not same_amount(target) or ref_conflict(target):return "linked_invoice_conflict"
+                return None
+            for candidate,p in zip(entry["candidates"],nearby_payments):
+                candidate["blocked_reason"]=blocked_payment(p)
             # A human may confirm the correct same-amount/date candidate
             # even if the bank abbreviates its recipient. Still require the
             # same plan/bank, usable records, no conflicting OCR and no
             # duplicate settlement or unaccounted linked payment.
             for p in nearby_payments:
-                if (p.get("source")!=bank or p.get("payment_state")!="scheduled"
-                        or not _usable(p) or ref_conflict(p) or p["record_id"] in occupied
-                        or _different_loans(row["merchant"],p.get("counterparty"))):
+                if blocked_payment(p):
+                    continue
+                if p["record_id"] in executed_without_entry and not (ref_match(p) or name_match(p)):
                     continue
                 linked=p.get("linked_invoice_id")
                 if linked:
@@ -306,13 +330,16 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                                             and q.get("payment_state") not in {"cancelled","failed"})):
                             manual.append(option(p,i))
                 else:
-                    # An unlinked payment with a nearby invoice of the
-                    # same amount must not leave that invoice double-counted.
-                    if not nearby_invoices:
+                    # Known different recipients with an equal amount are
+                    # not a reason to block a strong payment match.
+                    if not nearby_invoices or (name_match(p) and all(
+                            i.get("counterparty") and not name_match(i) and not ref_match(i)
+                            for i in nearby_invoices)):
                         manual.append(option(p,None))
-            if not nearby_payments:
+            if not nearby_payments or not plausible_payments:
                 for i in nearby_invoices:
                     if (i.get("source") in {bank,"kivra","amex-pdf"} and _usable(i)
+                            and (not nearby_payments or (name_match(i) and ref_match(i)))
                             and not ref_conflict(i) and i["record_id"] not in occupied
                             and not any(p.get("linked_invoice_id")==i["record_id"] for p in payments
                                         if p.get("payment_state") not in {"cancelled","failed"})):
@@ -320,6 +347,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             if len(manual)<=25 and not entry["candidates_truncated"]:
                 entry["options"]=manual
             entry["reason"]="candidate_review" if entry["options"] else "no_safe_candidate"
+            if not entry["options"] and len(entry["candidates"])==1:
+                entry["reason"]=entry["candidates"][0].get("blocked_reason") or entry["reason"]
 
         payment = invoice = None
         if len(eligible_payments)==1 and len(plausible_payments)==1:
@@ -334,7 +363,11 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                     counts["needs_review"] += 1
                     continue
             elif plausible_invoices:
+                # A uniquely identified signed order and an equally unique
+                # same-recipient, same-amount invoice can be offered for review.
+                # Without OCR the user must still confirm the invoice link.
                 if len(plausible_invoices)!=1 or len(eligible_invoices)!=1:
+                    entry["reason"]="invoice_link_review"
                     counts["needs_review"] += 1
                     continue
                 invoice = eligible_invoices[0]
@@ -342,7 +375,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                        if p["record_id"]!=payment["record_id"] and p.get("payment_state") not in {"cancelled","failed"}):
                     counts["needs_review"] += 1
                     continue
-        elif (len(eligible_invoices)==1 and len(plausible_invoices)==1 and not nearby_payments
+        elif (len(eligible_invoices)==1 and len(plausible_invoices)==1
+              and (not nearby_payments or (not plausible_payments and name_match(eligible_invoices[0])))
               and not any(p.get("linked_invoice_id")==eligible_invoices[0]["record_id"]
                           for p in payments if p.get("payment_state") not in {"cancelled","failed"})):
             invoice = eligible_invoices[0]

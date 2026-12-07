@@ -12,6 +12,15 @@
     recipient_truncated:"Avkortad Amex-mottagare, belopp och datum – kontrollera suffix",
     amount_date:"Belopp och datum – kontrollera mottagaren själv",candidate_review:"Manuell kontroll",
     no_safe_candidate:"Ingen säker valmöjlighet",possible_duplicate:"Möjlig dubbelbokning",
+    other_bank:"Betalningsuppdraget hör till annan bank",
+    unsigned_order:"Betalningsuppdraget saknar bekräftad betalningsstatus",
+    untrusted_order:"Betalningsuppdragets underlag behöver granskas",
+    reference_conflict:"Referenserna motsäger varandra",
+    different_loan:"Olika lånenummer",
+    linked_invoice_missing:"Den länkade fakturan saknas",
+    linked_invoice_review:"Den länkade fakturan behöver granskas",
+    linked_invoice_conflict:"Den länkade fakturans belopp eller referens avviker",
+    invoice_link_review:"Betalningsuppdraget matchar men fakturakopplingen behöver bekräftas",
     existing_booking:"Tidigare bokning",future_booking:"Framtida bokningsdatum",
     multiple_bookings:"Flera banktransaktioner kan gälla samma post",already_settled:"Redan kopplad",uncertain:"Osäker"};
   const sourceNames={seb:"SEB",nordea:"Nordea",kivra:"Kivra"};
@@ -42,6 +51,7 @@
   function showTarget(parent,target){
     el("div",brief(target),parent);
     el("small",money(target.amount_minor)+(target.reference?" · Referens "+target.reference:" · Ingen referens"),parent);
+    if(target.blocked_reason)el("small",evidenceLabels[target.blocked_reason]||"Kopplingen är blockerad",parent);
   }
   function render(){
     $("reconcile-rows").replaceChildren();
