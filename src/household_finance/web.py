@@ -774,9 +774,17 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         if days not in {30, 60, 90} or not 0 <= buffer_minor <= 2**63 - 1:
             raise WebError("INVALID_FORECAST_SETTINGS")
         selected_day=as_of or datetime.now(ZoneInfo("Europe/Stockholm")).date()
+        from collections import Counter
+        from .invoice_allocation import project,mark_overview
+        with database.session() as db:
+            archived=set(db.scalars(select(PlanArchive.account_id)))
+            plans=[(p.id,p.alias) for p in db.scalars(select(Account).order_by(Account.alias)) if p.id not in archived]
+        bundles={pid:load_account_data(database,pid) for pid,_ in plans}
+        projected,inbox,assignments=project(bundles)
         def individual(pid):
-            from collections import Counter
-            data=load_account_data(database,pid)
+            data=projected.get(pid)
+            if data is None: # archived plans remain readable as stored history
+                data=load_account_data(database,pid)
             result=build_overview(data["records"],data["collections"],
                                   as_of=selected_day,days=days,buffer_minor=buffer_minor)
             result["revision"]=data["revision"]
@@ -784,17 +792,17 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             result["account_id"]=pid
             result["account_alias"]=data["account_alias"]
             result["record_counts"]=dict(Counter(r["record_type"] for r in data["records"]))
-            return result
+            return mark_overview(result,assignments)
+        unassigned=None
+        if inbox:
+            unassigned=mark_overview(build_overview(inbox,[],as_of=selected_day,days=days,
+                                                     buffer_minor=buffer_minor),assignments)
         if account_id=="all":
-            with database.session() as db:
-                archived=set(db.scalars(select(PlanArchive.account_id)))
-                plans=[(p.id,p.alias) for p in db.scalars(select(Account).order_by(Account.alias)) if p.id not in archived]
-            # Deliberately keep each plan's cash forecast separate. One
-            # account's surplus cannot fund another account's shortfall
-            # unless the household actually transfers the money.
             return _reply({"view_mode":"all_plans","as_of":selected_day.isoformat(),
                            "days":days,"plans":[{"id":pid,"alias":alias,"overview":individual(pid)}
-                                                for pid,alias in plans]})
-        return _reply(individual(account_id))
+                                                for pid,alias in plans],"unassigned":unassigned})
+        result=individual(account_id)
+        result["unassigned"]=unassigned
+        return _reply(result)
 
     return app
