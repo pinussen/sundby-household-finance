@@ -148,7 +148,8 @@ def _source_id(alias, row):
     return alias + ":" + row["source_id"]
 
 
-def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", review=None):
+def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", review=None,
+                   reserved_targets=frozenset(), foreign_bookings=frozenset()):
     """Return only unique full matches; reject collisions on either side.
 
     Strong invoice evidence requires reference, amount and a close date.
@@ -165,7 +166,10 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                 and r.get("direction") == "out"]
     invoices = [r for r in current if r["record_type"] == "invoice"]
     booked = [r for r in current if r["record_type"] == "booked_transaction"]
-    occupied = set()
+    occupied = set(reserved_targets)
+    for invoice in invoices:
+        if any(s["record_id"] in occupied for s in invoice.get("invoice_sources",[])):
+            occupied.add(invoice["record_id"])
     for r in booked:
         for field in ("linked_payment_id", "linked_invoice_id"):
             if r.get(field):
@@ -179,7 +183,9 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
     booked_order_ids={p["record_id"] for p in payments if p.get("payment_state")=="booked"}
     executed_without_entry={p["record_id"] for p in payments if bank=="nordea"
         and p["record_id"] in booked_order_ids and p["record_id"] not in occupied
-        and p.get("source")==bank and _usable(p)}
+        and p.get("source")==bank and _usable(p)
+        and (not p.get("linked_invoice_id") or sum(q.get("linked_invoice_id")==p["linked_invoice_id"]
+             for q in payments if q.get("payment_state") not in {"cancelled","failed"})==1)}
     for payment in payments:
         if payment["record_id"] in booked_order_ids-executed_without_entry:
             occupied.add(payment["record_id"])
@@ -208,6 +214,10 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         reference = _ref(row.get("payment_reference"))
         source_id = _source_id(alias, row)
         rid = record_identity(source, ACTOR, plan_id, "booked_transaction", source_id)
+        if (source,source_id) in foreign_bookings:
+            entry["reason"]="booking_in_other_plan"
+            counts["needs_review"]+=1
+            continue
         existing = by_id.get(rid)
         if existing:
             key = (existing.get("amount_minor"),existing.get("booked_date"),existing.get("currency"),
@@ -218,6 +228,55 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                                and not (old_reference and reference and old_reference != reference)
                                else "needs_review")
             entry["reason"] = "existing_booking"
+            # An independently reviewed debit may already be linked to an
+            # order, but the invoice only arrived later (possibly in another
+            # inbox). Enrich that same booking, never insert a second debit.
+            old_order=by_id.get(existing.get("linked_payment_id"))
+            if (review is not None and entry["status"]=="already_imported"
+                    and _usable(existing) and existing.get("source")==source
+                    and existing.get("source_user_alias")==ACTOR
+                    and not existing.get("linked_invoice_id")
+                    and (not existing.get("linked_payment_id") or
+                         old_order and not old_order.get("linked_invoice_id") and _usable(old_order)
+                         and old_order.get("source")==bank and old_order.get("amount_minor")==amount)):
+                effective_ref=reference or old_reference
+                candidates=[]
+                for invoice in invoices:
+                    if (invoice["record_id"] in occupied or not _usable(invoice)
+                        or invoice.get("source") not in {bank,"kivra","amex-pdf"}
+                        or invoice.get("invoice_state")=="cancelled" or invoice.get("amount_minor")!=amount
+                        or invoice.get("currency")!=row["currency"] or not _near(invoice,day,7)
+                        or any(p.get("linked_invoice_id")==invoice["record_id"]
+                               and p.get("payment_state") not in {"cancelled","failed"} for p in payments)):
+                        continue
+                    target_ref=_ref(invoice.get("reference"))
+                    ref_ok=bool(effective_ref and effective_ref==target_ref)
+                    if effective_ref and target_ref and not ref_ok:continue
+                    name_ok=_recipient_match(row["merchant"],invoice.get("counterparty"),bank=bank)
+                    if not (ref_ok or name_ok):continue
+                    record={"record_type":"booked_transaction","source_record_id":source_id,
+                        "observed_at":observed.isoformat(),"evidence_kind":"statement_import",
+                        "counterparty":row["merchant"],"amount_minor":amount,"currency":row["currency"],
+                        "reference":effective_ref,"direction":"out","payment_state":"booked",
+                        "booked_date":day.isoformat(),"match_state":"linked","linked_invoice":_link(invoice)}
+                    targets=[invoice["record_id"]]
+                    if old_order:
+                        record["linked_payment"]=_link(old_order);targets.append(old_order["record_id"])
+                    option={"targets":targets,"record":record,"update_existing":True,
+                        "matches":[{k:invoice.get(k) for k in ("record_type","source","counterparty",
+                            "amount_minor","currency","reference","invoice_due_date","payment_state","invoice_state","account_id")}],
+                        "evidence":"reference" if ref_ok else name_ok}
+                    candidates.append(option)
+                if candidates:
+                    entry["status"]="needs_review"
+                    entry["reason"]="existing_booking_invoice"
+                    entry["candidates"]=[c["matches"][0] for c in candidates[:25]]
+                    entry["candidates_truncated"]=len(candidates)>25
+                    if len(candidates)<=25:entry["options"]=candidates
+                    if len(candidates)==1 and candidates[0]["evidence"]=="reference":
+                        option=candidates[0]
+                        proposals.append((set(option["targets"]),option["record"],"matched_invoice",entry,option))
+                        continue
             counts[entry["status"]] += 1
             continue
         # An independently imported booking with the same cash evidence
@@ -225,7 +284,9 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         if any(r.get("amount_minor")==amount and r.get("booked_date")==day.isoformat()
                and r.get("direction")=="out" and r.get("currency")==row["currency"]
                and not (r.get("source")==source and r.get("source_user_alias")==ACTOR
-                        and _different_loans(row["merchant"],r.get("counterparty")))
+                        and (_different_loans(row["merchant"],r.get("counterparty"))
+                             or (str(r.get("source_record_id","")).startswith(alias+":")
+                                 and r["source_record_id"]!=source_id)))
                for r in booked):
             entry["reason"] = "possible_duplicate"
             counts["needs_review"] += 1
@@ -381,6 +442,10 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                           for p in payments if p.get("payment_state") not in {"cancelled","failed"})):
             invoice = eligible_invoices[0]
         else:
+            if len(plausible_payments)>1:
+                entry["reason"]="multiple_plausible_orders"
+            elif len(plausible_payments)==1 and not eligible_payments and entry["reason"]=="candidate_review":
+                entry["reason"]="booking_date_or_status"
             entry["status"]="needs_review" if nearby_payments or plausible_invoices or entry["options"] else "unmatched"
             counts["needs_review" if nearby_payments or plausible_invoices else "unmatched"] += 1
             continue

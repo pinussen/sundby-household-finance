@@ -34,7 +34,15 @@ def summaries(db,banks):
     archives={r.account_id:r.archived_at for r in db.scalars(select(PlanArchive))}
     counts=defaultdict(Counter)
     sources=defaultdict(set)
-    for row in db.scalars(select(CurrentRecord)):
+    all_rows=list(db.scalars(select(CurrentRecord)))
+    record_plans={r.record_id:r.account_id for r in all_rows}
+    cross_links=Counter()
+    for row in all_rows:
+        for field in ("linked_invoice_id","linked_payment_id"):
+            target=record_plans.get(row.data.get(field))
+            if target and target!=row.account_id:
+                cross_links[target]+=1;cross_links[row.account_id]+=1
+    for row in all_rows:
         counts[row.account_id][row.record_type]+=1
         source=row.data.get("source")
         if isinstance(source,str):sources[row.account_id].add(source)
@@ -61,7 +69,8 @@ def summaries(db,banks):
             "archived_at":archives[p.id].isoformat() if p.id in archives else None,
             "record_counts":dict(counts[p.id]),"sources":sorted(sources[p.id]),
             "bank_links":links,"edge_sources":sorted(keys[p.id]),"pending_drafts":pending[p.id],
-            "can_archive":not (links or keys[p.id] or pending[p.id])})
+            "cross_plan_links":cross_links[p.id],
+            "can_archive":not (links or keys[p.id] or pending[p.id] or cross_links[p.id])})
     return result
 
 

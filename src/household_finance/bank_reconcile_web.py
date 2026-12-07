@@ -128,7 +128,14 @@ def _review_scope(db,plan_id,bank):
     foreign=[r for r in foreign if not any(other.get("record_type")=="invoice"
         and other.get("record_id")!=r.get("record_id")
         and _compatible({**r,"account_id":other.get("account_id")},other) for other in rows)]
-    return local+foreign,{r["record_id"] for r in foreign}
+    local_links={r.get("linked_invoice_id") for r in local if r.get("record_type")=="booked_transaction"}-{None}
+    prior_foreign=[r for r in rows if r.get("record_id") in local_links and r.get("account_id")!=plan_id
+                   and r.get("record_type")=="invoice"]
+    reserved={r.get(field) for r in rows if r.get("account_id")!=plan_id
+              for _,field in LINK_TYPES.values()}-{None}
+    foreign_bookings={(r.get("source"),r.get("source_record_id")) for r in rows
+                      if r.get("account_id")!=plan_id and r.get("record_type")=="booked_transaction"}
+    return local+foreign+prior_foreign,{r["record_id"] for r in foreign},reserved,foreign_bookings
 
 
 def preview_review(database, settings, plan_id, username, *, days=90, environ=None):
@@ -152,10 +159,11 @@ def preview_review(database, settings, plan_id, username, *, days=90, environ=No
         bank = session.get("bank","seb")
         with database.session() as db:
             revision = db.get(ImportRevision,1).revision
-            current,foreign = _review_scope(db,plan_id,bank)
+            current,foreign,reserved,foreign_bookings = _review_scope(db,plan_id,bank)
             entries = []
             _, counts = match_bookings(payload["transactions"],current,alias=account["alias"],
-                                      plan_id=plan_id,observed=observed,bank=bank,review=entries)
+                                      plan_id=plan_id,observed=observed,bank=bank,review=entries,
+                                      reserved_targets=reserved,foreign_bookings=foreign_bookings)
             # Review may expose extra manually selectable candidates which
             # the strict CLI matcher correctly counts as unmatched.
             for status in ("matched_payment","matched_invoice","already_imported","needs_review","unmatched"):
@@ -205,6 +213,7 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 raise ImportError("PREVIEW_STALE")
             entries = draft.plan["bank_review"]
             targets, source_ids, records = set(),set(),[]
+            expected_updates=0
             for row, choice in keys:
                 if not 0<=row<len(entries) or not 0<=choice<len(entries[row]["options"]):
                     raise ValueError("BANKING_RECONCILE_SELECTION_INVALID")
@@ -215,13 +224,14 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 targets.update(option["targets"])
                 source_ids.add(record["source_record_id"])
                 records.append(record)
+                expected_updates+=bool(option.get("update_existing"))
             batch = deepcopy(draft.payload)
             batch["batch_id"]="enable-banking-reviewed-"+draft.id
             collection=batch["collections"][0]
             collection["records"]=records
             collection["coverage"]["rows_observed"]=len(records)
             # Recheck the foreign invoice scope under the unchanged import revision.
-            _,foreign=_review_scope(db,plan_id,session.get("bank","seb"))
+            _,foreign,_,_=_review_scope(db,plan_id,session.get("bank","seb"))
             from .import_service import record_identity
             selected_foreign=set()
             for record in records:
@@ -231,7 +241,8 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 if rid in foreign:selected_foreign.add(rid)
             saved=_preview_in_session(db,batch,plan_id,_actor(username),confirm_account_mapping=True,
                                       cross_plan_invoices=selected_foreign)
-            if saved["revision"]!=draft.revision or saved["counts"]["new"]!=len(records):
+            if (saved["revision"]!=draft.revision or saved["counts"]["new"]!=len(records)-expected_updates
+                    or saved["counts"]["updated"]!=expected_updates):
                 raise ImportError("PREVIEW_STALE")
             if any(r["needs_review"] or r.get("match_state")!="linked" for r in saved["records"]):
                 raise ValueError("BANKING_RECONCILE_SELECTION_CONFLICT")

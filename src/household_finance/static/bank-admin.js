@@ -176,7 +176,7 @@
           if(window.confirm("Arkivera "+plan.alias+"? Planen döljs från den aktiva översikten. Alla importerade poster sparas, men eventuell kvarvarande betalningsskyldighet visas inte förrän planen återställs."))
             action("plans/"+plan.id+"/archive",{archived:true},plansChanged);
         },true);
-        if(plan.can_archive===false){archive.dataset.blocked="true";archive.disabled=true;el("small","Ta först bort kopplingar och hantera väntande importer.",controls);}
+        if(plan.can_archive===false){archive.dataset.blocked="true";archive.disabled=true;el("small",plan.cross_plan_links?"Planen har avstämningar mot en annan plan och kan inte arkiveras ännu.":"Ta först bort kopplingar och hantera väntande importer.",controls);}
       }
     }
   }
