@@ -731,7 +731,10 @@ def build_overview(
 
     scenarios = {name: _scenario(events, start, as_of, end, buffer_minor, name)
                  for name in ("registered", "planned", "cautious")}
+    from .bill_status import build_status_rows
+    status_rows=build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_id,settled_by_payment,as_of)
     return {
+        "status_rows":status_rows,
         "as_of": as_of.isoformat(), "days": days, "end_date": end.isoformat(),
         "view_mode": "payments_only" if start is None else "balance",
         "payment_schedule": _payment_schedule(events, as_of, end, warnings, unknown) if start is None else None,

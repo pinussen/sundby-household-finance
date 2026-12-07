@@ -162,7 +162,8 @@ def project(plans, *, as_of=None, verified_plans=None):
 
 
 def mark_overview(overview,assignments):
-    for invoice in overview.get("invoices",[]):
-        assignment=assignments.get(invoice["record_id"])
-        if assignment:invoice["allocation"]=assignment
+    for key in ("invoices","status_rows"):
+        for invoice in overview.get(key,[]):
+            assignment=assignments.get(invoice["record_id"])
+            if assignment:invoice["allocation"]=assignment
     return overview
