@@ -1,0 +1,108 @@
+"use strict";
+(()=>{
+  const $=id=>document.getElementById(id);
+  if(!$("history-days"))return;
+  let active=false,epoch=0,data=null;
+  const NS="http://www.w3.org/2000/svg";
+  function node(tag,attrs={},text){
+    const n=document.createElementNS(NS,tag);
+    for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
+    if(text!==undefined)n.textContent=text;
+    return n;
+  }
+  function html(tag,text,parent){
+    const n=document.createElement(tag);n.textContent=text;if(parent)parent.append(n);return n;
+  }
+  function chart(points){
+    const host=$("history-chart");host.replaceChildren();
+    const known=points.filter(p=>p.amount_minor!==null);
+    if(!known.length){html("p","Saldo saknas för den valda visningen. Synka bankkontona för att börja samla historik.",host);return;}
+    const vals=known.map(p=>BigInt(p.amount_minor));
+    const lo=vals.reduce((a,b)=>a<b?a:b),hi=vals.reduce((a,b)=>a>b?a:b),span=hi-lo||1n;
+    const x=i=>i*1000/Math.max(1,points.length-1);
+    const y=v=>hi===lo?115:205-Number((BigInt(v)-lo)*180n/span);
+    const svg=node("svg",{viewBox:"0 0 1000 230",role:"img","aria-label":"Bokförda saldon med luckor för okänd historik"});
+    for(const line of [25,115,205])svg.append(node("line",{x1:0,x2:1000,y1:line,y2:line,class:"gridline"}));
+    for(let i=0;i<points.length;i++){
+      const p=points[i];if(p.amount_minor===null)continue;
+      if(i&&points[i-1].amount_minor!==null){
+        const prev=points[i-1];
+        svg.append(node("line",{x1:x(i-1),x2:x(i),y1:y(prev.amount_minor),y2:y(p.amount_minor),
+          class:"line",...(p.kind==="reconstructed"||prev.kind==="reconstructed"?{"stroke-dasharray":"5 5"}:{})}));
+      }
+      if(p.kind==="observed"){
+        const dot=node("circle",{cx:x(i),cy:y(p.amount_minor),r:3,class:"observed-point"});
+        dot.append(node("title",{},p.date+" · "+money(p.amount_minor)));svg.append(dot);
+      }
+    }
+    host.append(svg);
+    const labels=html("div","",host);labels.className="chart-labels";
+    html("span",points[0].date+" · lägst "+money(lo),labels);
+    html("span",points.at(-1).date+" · högst "+money(hi),labels);
+  }
+  function flows(){
+    const host=$("history-flows"),body=$("history-flow-rows");
+    host.replaceChildren();body.replaceChildren();
+    if(!data.months.length){html("p","Inga importerade banktransaktioner under perioden.",host);return;}
+    const values=data.months.flatMap(m=>[BigInt(m.incoming_minor),BigInt(m.outgoing_minor)]);
+    const max=values.reduce((a,b)=>a>b?a:b,1n),n=data.months.length;
+    const width=Math.max(500,n*80),svg=node("svg",{viewBox:"0 0 "+width+" 210",role:"img","aria-label":"Inbetalningar och utbetalningar per månad"});
+    svg.append(node("line",{x1:0,x2:width,y1:100,y2:100,class:"gridline"}));
+    for(const [i,m] of data.months.entries()){
+      const x=(i+.5)*width/n,inc=Number(BigInt(m.incoming_minor)*85n/max),out=Number(BigInt(m.outgoing_minor)*85n/max);
+      const a=node("rect",{x:x-14,y:100-inc,width:28,height:inc,class:"flow-in"});
+      const b=node("rect",{x:x-14,y:100,width:28,height:out,class:"flow-out"});
+      a.append(node("title",{},m.month+" in "+money(m.incoming_minor)));
+      b.append(node("title",{},m.month+" ut "+money(m.outgoing_minor)));
+      svg.append(a,b,node("text",{x,y:202,"text-anchor":"middle",class:"flow-label"},m.month));
+      const tr=html("tr","",body);
+      for(const value of [m.month,money(m.incoming_minor),money(m.outgoing_minor),
+        money(BigInt(m.incoming_minor)-BigInt(m.outgoing_minor)),
+        money(m.transfer_in_minor)+" / "+money(m.transfer_out_minor),
+        money(m.unknown_in_minor)+" / "+money(m.unknown_out_minor)])html("td",value,tr);
+    }
+    host.append(svg);
+    html("p","Inbetalningar ovanför linjen · Utbetalningar nedanför",host).className="small muted";
+  }
+  function render(){
+    if(!data)return;
+    const account=data.accounts.find(a=>a.id===$("history-account").value);
+    $("history-balance-title").textContent=account?"Bokfört saldo · "+account.label:"Samlade bokförda saldon";
+    chart(account?account.points:data.total);
+    const body=$("history-balances");body.replaceChildren();
+    for(const a of data.accounts){
+      const last=[...a.points].reverse().find(p=>p.kind==="observed");
+      const tr=html("tr","",body);html("td",a.label,tr);html("td",last?.date||"Okänt",tr);
+      html("td",last?money(last.amount_minor):"Okänt",tr).className="number";
+    }
+    const last=data.total.at(-1),known=last?.covered_accounts||0;
+    $("history-status").textContent=data.accounts.length+" bankkonton · "+known+" med känt saldo på sista dagen. "+data.from+"–"+data.to+".";
+    flows();
+  }
+  function clear(){
+    epoch++;data=null;
+    for(const id of ["history-chart","history-balances","history-flows","history-flow-rows"])$(id).replaceChildren();
+    $("history-account").replaceChildren(new Option("Alla bankkonton","all"));
+    $("history-status").textContent="";
+  }
+  async function load(){
+    if(!active||$("tab-history").hidden)return;
+    const n=++epoch;
+    $("history-status").textContent="Hämtar historik från lokala bankenunderlag…";
+    try{
+      const result=await api("/api/financial-history?days="+$("history-days").value);
+      if(!active||n!==epoch)return;
+      data=result;const sel=$("history-account"),previous=sel.value;
+      sel.replaceChildren(new Option("Alla bankkonton","all"));
+      for(const a of data.accounts)sel.append(new Option(a.label,a.id));
+      if([...sel.options].some(o=>o.value===previous))sel.value=previous;
+      render();
+    }catch(error){if(active&&n===epoch){clear();$("history-status").textContent=error.message||"Historiken kunde inte hämtas.";}}
+  }
+  $("history-days").addEventListener("change",load);
+  $("history-account").addEventListener("change",render);
+  document.addEventListener("finance:signed-in",()=>{active=true;load();});
+  document.addEventListener("finance:signed-out",()=>{active=false;clear();});
+  document.addEventListener("finance:tab-changed",e=>{if(e.detail?.name==="history")load();});
+  document.addEventListener("finance:spending-updated",load);
+})();

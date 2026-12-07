@@ -10,6 +10,7 @@
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
   <script src="/assets/spending.js" defer></script>
+  <script src="/assets/financial-history.js" defer></script>
   <script src="/assets/amex-import.js" defer></script>
   <script src="/assets/bank-reconcile.js" defer></script>
   <script src="/assets/bank-admin.js" defer></script>
@@ -34,6 +35,7 @@
         <button id="tab-bills-button" type="button" role="tab" aria-controls="tab-bills" aria-selected="false" tabindex="-1" data-tab="bills">Räkningar</button>
         <button id="tab-reconcile-button" type="button" role="tab" aria-controls="tab-reconcile" aria-selected="false" tabindex="-1" data-tab="reconcile">Avstämning</button>
         <button id="tab-import-button" type="button" role="tab" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-tab="import">Import</button>
+        <button id="tab-history-button" type="button" role="tab" aria-controls="tab-history" aria-selected="false" tabindex="-1" data-tab="history">Ekonomi</button>
         <button id="tab-spending-button" type="button" role="tab" aria-controls="tab-spending" aria-selected="false" tabindex="-1" data-tab="spending">Utgifter</button>
         <button id="tab-connections-button" class="settings-tab" type="button" role="tab" aria-controls="tab-connections" aria-selected="false" tabindex="-1" data-tab="connections"><span aria-hidden="true">⚙</span> Inställningar</button>
       </div>
@@ -71,6 +73,22 @@
         <section id="unknown-panel" class="panel" hidden><h2>Poster som behöver klarläggas</h2><p class="small muted">Dessa poster kan inte räknas som säkra, fullständiga kostnader i beräkningen.</p><div class="table-scroll"><table><thead><tr><th>Post</th><th class="number">Känt belopp</th><th>Behöver kontrolleras</th></tr></thead><tbody id="unknown-rows"></tbody></table></div></section>
       </section>
       </div>
+      <section id="tab-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-history-button" tabindex="0" hidden>
+        <section class="panel">
+          <div class="section-heading"><div><h2>Hushållets ekonomi</h2><p class="small muted">Oberoende av räkningsplan. Endast importerade bankkonton i SEK; kreditkortens skuld ingår inte.</p></div><label>Historik<select id="history-days"><option value="30">30 dagar</option><option value="90" selected>90 dagar</option><option value="180">180 dagar</option><option value="365">365 dagar</option></select></label></div>
+          <p id="history-status" role="status" class="small muted"></p>
+          <label>Konto<select id="history-account"><option value="all">Alla bankkonton</option></select></label>
+          <h3 id="history-balance-title">Samlade bokförda saldon</h3>
+          <div id="history-chart" class="forecast-chart"></div>
+          <p id="history-legend" class="small muted">Punkter: observerat saldo. Streckad linje: rekonstruerat mellan kontrollerade observationer. Luckor betyder okänt saldo.</p>
+          <h3>Senast kända saldo per konto</h3>
+          <div class="table-scroll"><table><thead><tr><th>Konto</th><th>Datum</th><th class="number">Saldo</th></tr></thead><tbody id="history-balances"></tbody></table></div>
+        </section>
+        <section class="panel"><h2>Pengaflöden per månad</h2><p class="small muted">Alla importerade insättningar och uttag på bankkonton. Detta är inte ett resultatmått: interna överföringar och kreditkortsbetalningar kan ingå i bruttoflödet. Klassificerade överföringar visas separat; övriga kan ännu vara oklassificerade.</p>
+          <div id="history-flows" class="history-flow-chart"></div>
+          <div class="table-scroll"><table><thead><tr><th>Månad</th><th class="number">In</th><th class="number">Ut</th><th class="number">Netto</th><th class="number">Varav överföringar in/ut</th><th class="number">Oklassificerat in/ut</th></tr></thead><tbody id="history-flow-rows"></tbody></table></div>
+        </section>
+      </section>
       <section id="tab-spending" class="tab-panel" role="tabpanel" aria-labelledby="tab-spending-button" tabindex="0" hidden>
         <section class="panel"><h2>Månadens utgifter</h2><p>Separat från räkningsprognosen. Utgifter, returer, avgifter och ränta ingår i nettoutgiften; överföringar, kortfakturabetalningar och okända poster ingår inte.</p>
           <label>Månad<input id="spending-month" type="month"></label>
