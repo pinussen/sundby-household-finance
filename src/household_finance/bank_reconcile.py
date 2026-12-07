@@ -139,6 +139,16 @@ def _usable(record):
                  record["record_type"] == "invoice" and set(record.get("warnings", [])) == {"UNKNOWN_STATUS"}))
 
 
+def _status_only_unknown_order(record):
+    return (record.get("record_type")=="payment" and record.get("payment_state")=="unknown"
+        and record.get("evidence_kind")=="bank_ui" and record.get("direction")=="out"
+        and record.get("data_classification")=="private" and record.get("currency")=="SEK"
+        and bool(record.get("source_record_id")) and not record.get("conflicted")
+        and record.get("match_state")!="needs_review"
+        and set(record.get("warnings",[])) <= {"UNKNOWN_STATUS"}
+        and (not record.get("needs_review") or set(record.get("warnings",[]))=={"UNKNOWN_STATUS"}))
+
+
 def _link(record):
     return {"source_record_id":record["source_record_id"], "source":record["source"],
             "source_user_alias":record["source_user_alias"]}
@@ -352,8 +362,12 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             def blocked_payment(p):
                 if p.get("source")!=bank:return "other_bank"
                 if p["record_id"] in occupied:return "already_settled"
-                if p.get("payment_state")!="scheduled" and p["record_id"] not in executed_without_entry:return "unsigned_order"
-                if not _usable(p):return "untrusted_order"
+                manual_unknown=(bank=="nordea" and _status_only_unknown_order(p)
+                    and (name_match(p) or ref_match(p)) and p.get("bank_payment_date")
+                    and _booking_day_matches(day,date.fromisoformat(p["bank_payment_date"])))
+                if p.get("payment_state")!="scheduled" and p["record_id"] not in executed_without_entry and not manual_unknown:
+                    return "unsigned_order"
+                if not _usable(p) and not manual_unknown:return "untrusted_order"
                 if ref_conflict(p):return "reference_conflict"
                 if _different_loans(row["merchant"],p.get("counterparty")):return "different_loan"
                 if p.get("linked_invoice_id"):

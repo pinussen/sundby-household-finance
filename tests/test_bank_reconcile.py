@@ -262,3 +262,34 @@ def test_nordea_executed_order_without_statement_entry_can_be_enriched():
     match_bookings([transaction(payment_reference=None)],[{**p,"payment_state":"draft"}],
         alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=blocked)
     assert blocked[0]["reason"]=="unsigned_order" and not blocked[0]["options"]
+
+
+def test_nordea_unknown_order_status_allows_only_strong_manual_booking():
+    order=payment(source="nordea",linked_invoice_id=None,payment_state="unknown",
+        evidence_kind="bank_ui",needs_review=True,warnings=["UNKNOWN_STATUS"],
+        counterparty="Konto : PERSONKONTO 000000-0001. Invented Shop",
+        bank_payment_date="2030-11-24")
+    entries=[]
+    records,counts=match_bookings([transaction(payment_reference=None)],[order],
+        alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=entries)
+    assert not records and counts["needs_review"]==1
+    assert len(entries[0]["options"])==1
+    assert entries[0]["options"][0]["record"]["linked_payment"]["source_record_id"]=="order"
+    for variant,tx in [
+        ({**order,"warnings":["UNKNOWN_STATUS","OBSERVATION_CONFLICT"]},transaction(payment_reference=None)),
+        ({**order,"reference":"999999"},transaction()),
+        ({**order,"payment_state":"draft"},transaction(payment_reference=None)),
+        (order,transaction(merchant="Different supplier",payment_reference=None)),
+        (order,transaction(booked_on="2030-11-23",payment_reference=None))]:
+        blocked=[]
+        match_bookings([tx],[variant],alias="invented",plan_id="plan",observed=NOW,bank="nordea",review=blocked)
+        assert not blocked[0]["options"]
+    booking={"record_id":"actual","record_type":"booked_transaction","counterparty":"Invented Shop",
+        "source_record_id":"invented:entry","source":"enable-banking-nordea","amount_minor":12345,
+        "currency":"SEK","direction":"out","payment_state":"booked","booked_date":DAY,
+        "evidence_kind":"statement_import","linked_payment_id":"payment"}
+    result=build_overview([order,booking],[],as_of=NOW.date())
+    assert len(result["status_rows"])==1
+    assert result["status_rows"][0]["status"]=="booked"
+    assert result["payment_schedule"]["total_outgoing_minor"]==0
+    assert order["needs_review"] is True
