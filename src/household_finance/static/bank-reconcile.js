@@ -24,6 +24,7 @@
     invoice_link_review:"Betalningsuppdraget matchar men fakturakopplingen behöver bekräftas",
     multiple_plausible_orders:"Flera betalningsuppdrag kan vara samma dragning",
     booking_date_or_status:"Datum eller betalningsstatus kräver granskning",
+    existing_booking_order:"Dragningen är redan kopplad till en faktura. Kontrollera om betalningsuppdraget hör till samma dragning.",
     existing_booking_invoice:"Redan avstämd dragning kan kompletteras med faktura",
     booking_in_other_plan:"Den här bankdragningen är redan registrerad i en annan plan",
     existing_booking:"Tidigare bokning",future_booking:"Framtida bokningsdatum",
@@ -76,6 +77,11 @@
       const middle=el("td","",tr),badge=el("span",statusLabels[row.status]||"Okänd",middle);
       badge.className="badge "+(row.status.startsWith("matched_")?"done":row.status==="needs_review"?"action":"");
       el("small",evidenceLabels[row.reason]||"Kontrollera uppgifterna",middle);
+      if(row.linked?.length){
+        const links=el("details","",middle);
+        el("summary","Redan kopplad till ("+row.linked.length+")",links);
+        for(const target of row.linked)showTarget(links,target);
+      }
       const choice=selected.get(row.index);
       const chosen=row.choices.find(x=>x.index===choice);
       const visibleChoice=chosen||(row.choices.length===1?row.choices[0]:null);
@@ -86,7 +92,7 @@
         const details=el("details","",middle);
         el("summary",row.candidates.length+" närliggande poster",details);
         for(const target of row.candidates)showTarget(details,target);
-      }else el("small","Inga närliggande poster.",middle);
+      }else if(!row.linked?.length)el("small","Inga närliggande poster.",middle);
       if(row.candidates_truncated)el("small","Fler kandidater finns; välj kortare historik eller granska separat.",middle);
       const right=el("td","",tr);
       if(row.choices.length&&report.preview_id){

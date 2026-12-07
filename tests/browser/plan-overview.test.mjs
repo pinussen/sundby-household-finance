@@ -19,7 +19,7 @@ const unknown={...base,view_mode:"payments_only",balance:{amount_minor:null,bala
   top_up:{amount_minor:null},payment_schedule:{total_outgoing_minor:"0",estimated_total_minor:"0",daily:[
     {date:"2030-11-25",cumulative_outgoing_minor:"0",event_ids:[]},{date:"2030-12-25",cumulative_outgoing_minor:"0",event_ids:[]}]}};
 const plans=[{id:"one",alias:"Räkningar",overview:known},{id:"two",alias:"Mat",overview:known},{id:"three",alias:"Reserv",overview:unknown}];
-function setup(t,stored){
+function setup(t,stored,planList=plans){
  const dom=new JSDOM(html,{url:"https://finance.example.invalid/",runScripts:"outside-only"});
  const {window}=dom,{document}=window;
  const errors=[],calls=[];
@@ -30,10 +30,10 @@ function setup(t,stored){
    calls.push(path);
    let data;
    if(path==="/api/session")data={username:"member-a",csrf:"invented",today:"2030-11-25"};
-   else if(path==="/api/accounts")data={accounts:plans.map(({id,alias})=>({id,alias})),archived_accounts:[{id:"archive",alias:"Old plan"}]};
+   else if(path==="/api/accounts")data={accounts:planList.map(({id,alias})=>({id,alias})),archived_accounts:[{id:"archive",alias:"Old plan"}]};
    else if(path.startsWith("/api/overview?")){
      const id=new URL(path,"https://finance.example.invalid").searchParams.get("account_id");
-     data=id==="all"?{view_mode:"all_plans",plans}:id==="archive"?known:plans.find(p=>p.id===id).overview;
+     data=id==="all"?{view_mode:"all_plans",plans:planList}:id==="archive"?known:planList.find(p=>p.id===id).overview;
    }else throw new Error("Unexpected route "+path);
    return {ok:true,json:async()=>structuredClone(data)};
  };
@@ -63,4 +63,18 @@ test("stored plan selection is restored rather than first alphabetical plan",asy
  assert.equal($("account").value,"two");
  assert.ok(calls.at(-1).includes("account_id=two"));
  assert.equal($("chart").querySelectorAll("svg").length,1);
+});
+
+test("bills group by status across plans and put paid rows last, including in the action filter",async t=>{
+ const row=(status,date,name,action_required=false)=>({status,label:status,counterparty:name,action_required,
+   invoice_due_date:date,currency:"SEK",amount_minor:"10000"});
+ const first=[row("booked","2030-11-18","Paid",true),row("draft","2030-11-27","Later",true)];
+ const second=[row("scheduled","2030-11-18","Scheduled"),row("draft","2030-11-15","Earlier",true)];
+ const data=[first,second].map((status_rows,i)=>({...plans[i],overview:{...known,status_rows}}));
+ const {window,$}=setup(t,null,data);await tick();
+ const names=()=>Array.from($("invoice-rows").rows,r=>r.cells[0].firstChild.textContent);
+ assert.deepEqual(names(),["Earlier","Later","Scheduled","Paid"]);
+ $("invoice-filter").value="action";
+ $("invoice-filter").dispatchEvent(new window.Event("change"));
+ assert.deepEqual(names(),["Earlier","Later","Paid"]);
 });

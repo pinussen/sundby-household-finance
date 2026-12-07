@@ -331,3 +331,26 @@ def test_unsigned_nordea_order_requires_unique_independent_debit_and_manual_choi
     assert not choices([debit], [{**order, "conflicted":True}])
     assert not choices([debit], [{**order, "payment_state":"failed"}])
     assert not choices([debit], [{**order, "source":"seb"}])
+
+
+def test_late_draft_cannot_replace_or_share_a_reviewed_booking():
+    from household_finance.bank_reconcile import ACTOR
+    from household_finance.import_service import record_identity
+    source = "enable-banking-nordea"
+    booking = {"record_type":"booked_transaction","record_id":record_identity(source,ACTOR,"plan","booked_transaction","invented:entry"),
+               "source":source,"source_record_id":"invented:entry","source_user_alias":ACTOR,
+               "data_classification":"private","evidence_kind":"statement_import","direction":"out",
+               "payment_state":"booked","currency":"SEK","amount_minor":12345,"booked_date":DAY,"linked_invoice_id":"invoice"}
+    order = payment(source="nordea",payment_state="draft",linked_invoice_id=None,evidence_kind="bank_ui")
+    def options(records, rows=None):
+        review = []
+        automatic,_ = match_bookings(rows or [transaction()], records, alias="invented",plan_id="plan",
+                                     bank="nordea",observed=NOW,review=review)
+        assert not automatic
+        return review[0]["options"]
+    assert len(options([booking, invoice(), order])) == 1
+    assert not options([{**booking,"linked_payment_id":"older"},invoice(),order])
+    assert not options([booking,invoice(),order,payment(record_id="older",source_record_id="older")])
+    assert not options([booking,invoice(),order],[transaction(),transaction(source_id="second")])
+    assert not options([booking,invoice(),{**order,"reference":"998877"}],[transaction(payment_reference=None)])
+    assert not options([booking,invoice(),{**order,"conflicted":True}])
