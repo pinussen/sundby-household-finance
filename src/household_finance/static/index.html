@@ -9,6 +9,7 @@
   <script src="/assets/theme.js" defer></script>
   <script src="/assets/status-strip.js" defer></script>
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/preparedness.js" defer></script>
   <script src="/assets/panel-tabs.js" defer></script>
   <script src="/assets/image-import.js" defer></script>
   <script src="/assets/extension-sync.js" defer></script>
@@ -124,6 +125,34 @@
         </section>
       </section>
       <section id="tab-budget" class="tab-panel panel" role="tabpanel" aria-labelledby="tab-budget-button" tabindex="0" hidden>
+        <details id="preparedness" class="panel"><summary>Risk och beredskap · jämför två scenarier</summary>
+          <p>Simuleringen börjar den första i vald månad. Ange egna antaganden. Endast likvida medel ingår i startsaldot. Resultatet visar saldo vid dagens slut. Uppgifterna stannar i den här vyn.</p>
+          <form id="preparedness-form">
+            <label>Startmånad<input id="preparedness-start" type="month" min="1900-01" max="2099-12" required></label>
+            <label>Period i månader<select id="preparedness-months"><option>3</option><option>6</option><option selected>12</option><option>24</option><option>36</option></select></label>
+            <label>Likvida medel vid start i kr<input id="preparedness-opening" inputmode="decimal" required></label>
+            <label>Varningsgräns i kr<input id="preparedness-reserve" value="0" inputmode="decimal" required></label>
+            <p>Inkomster anges med plusbelopp och utgifter med minusbelopp. Månad 1 är startmånaden. Dag 31 blir månadens sista dag i kortare månader.</p>
+            <div id="preparedness-flows"></div><button type="button" id="preparedness-add">Lägg till betalningsflöde</button>
+            <button type="submit">Jämför</button>
+          </form>
+          <template id="preparedness-flow"><fieldset><legend>Betalningsflöde</legend>
+            <label>Beskrivning<input name="description" maxlength="100" placeholder="Exempelvis lön eller årsförsäkring"></label>
+            <label>Belopp i kr<input name="amount" inputmode="decimal" required></label>
+            <label>Ingår i<select name="scope"><option value="both">Båda</option><option value="normal">Endast normalläge</option><option value="scenario">Endast scenario</option></select></label>
+            <label>Intervall<select name="every"><option value="1">Varje månad</option><option value="0">En gång</option><option value="3">Kvartalsvis</option><option value="12">Årligen</option></select></label>
+            <label>Betaldag<input name="day" type="number" min="1" max="31" value="1" required></label>
+            <label>Från månad<input name="from" type="number" min="1" max="36" value="1" required></label>
+            <label>Till och med månad<input name="to" type="number" min="1" max="36" value="36" required></label>
+            <button type="button">Ta bort flöde</button>
+          </fieldset></template>
+          <label>Budgetnivå<select id="preparedness-level"><option>Normal</option><option>Sparläge</option><option>Krisläge</option><option>Miniminivå</option></select></label>
+          <button id="preparedness-keep" type="button" disabled>Spara beräknad nivå i vyn</button>
+          <button id="preparedness-restore" type="button" disabled>Återläs vald nivå</button>
+          <p class="small muted">Sparade nivåer gäller tills sidan laddas om eller du loggar ut.</p>
+          <ul id="preparedness-levels"></ul>
+          <div id="preparedness-result" class="table-scroll" aria-live="polite"></div>
+        </details>
         <div class="section-heading"><h2>Månadsbudget</h2><label>Månad<input id="budget-month" type="month" required></label></div>
         <p class="small muted">Hushållets kategoriserade nettoutgifter i SEK, inklusive returer. Underlaget beror på vilka konton och dagar som har importerats.</p>
         <p id="budget-status" role="status"></p>
