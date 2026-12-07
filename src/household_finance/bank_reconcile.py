@@ -29,7 +29,27 @@ def _name(value):
     return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
 
 
-def _recipient_match(left, right):
+def _nordea_recipient(value):
+    """Recognize the explicit debit-account prefix in Nordea's payment list.
+
+    Keep the account identifier separately to detect contradictory prefixes.
+    Never strip arbitrary leading numbers or free-form payment descriptions.
+    """
+    match=re.fullmatch(r"konto\s*:\s*personkonto\s+([0-9]{6}-[0-9]{4})\.\s+(.+)",value)
+    return (match[2].strip(),match[1]) if match else (value,None)
+
+
+# Narrow, explicit display-name equivalents, not substring or fuzzy matching.
+_NORDEA_NAMES={
+    "trygg hansa":"trygg hansa",
+    "trygg-hansa":"trygg hansa",
+    "trygg-hansa försäkring filial":"trygg hansa",
+    "etc elhandeln i stockholm":"etc elhandeln i stockholm",
+    "etc el - elhandeln i stockholm ab":"etc elhandeln i stockholm",
+}
+
+
+def _recipient_match(left, right, *, bank=None):
     """Recognize only bounded formatting/truncation variants.
 
     Preserve loan numbers and explicit bankgiro identifiers. Never use
@@ -40,6 +60,15 @@ def _recipient_match(left, right):
         return None
     if left == right:
         return "recipient_date"
+
+    if bank=="nordea":
+        a,account_a=_nordea_recipient(left)
+        b,account_b=_nordea_recipient(right)
+        if account_a and account_b and account_a!=account_b:
+            return None
+        a,b=_NORDEA_NAMES.get(a,a),_NORDEA_NAMES.get(b,b)
+        if a==b and len(a)>=5 and a!="okänd mottagare":
+            return "recipient_nordea"
 
     def bankgiro(value):
         # Bank UI sometimes appends "|bg 123-4567" while statement
@@ -68,7 +97,8 @@ def _recipient_match(left, right):
 
 
 def _loan_number(value):
-    match = re.fullmatch(r"lån ([0-9]{6,20})",_name(value))
+    recipient,_=_nordea_recipient(_name(value))
+    match = re.fullmatch(r"lån ([0-9]{6,20})",recipient)
     return match[1] if match else None
 
 
@@ -201,7 +231,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             return bool(reference and reference == _ref(record.get("reference")))
 
         def name_match(record):
-            return _recipient_match(row["merchant"],record.get("counterparty"))
+            return _recipient_match(row["merchant"],record.get("counterparty"),
+                                    bank="nordea" if bank==record.get("source")=="nordea" else None)
 
         def ref_conflict(record):
             return bool(reference and _ref(record.get("reference")) and not ref_match(record))
