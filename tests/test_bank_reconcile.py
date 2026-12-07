@@ -213,3 +213,37 @@ def test_identical_loan_amounts_stay_distinct_even_after_partial_reconciliation(
     entries=[]
     match_bookings([row],[a],alias="invented",plan_id="plan",observed=NOW,review=entries)
     assert entries[0]["options"]==[]
+
+
+def test_nordea_payment_recipient_prefix_and_known_display_aliases():
+    cases=[
+        ("Nordea Gold","Nordea Gold"),
+        ("Trygg Hansa","Trygg-Hansa Försäkring filial"),
+        ("ETC Elhandeln i Stockholm","ETC El - Elhandeln i Stockholm AB"),
+    ]
+    for merchant,label in cases:
+        order=payment(source="nordea",counterparty="Konto : PERSONKONTO 000000-0001. "+label,
+                      reference=None,linked_invoice_id=None)
+        tx=transaction(merchant=merchant,payment_reference=None)
+        review=[]
+        records,counts=match_bookings([tx],[order],alias="invented",plan_id="plan",
+                                      observed=NOW,bank="nordea",review=review)
+        assert counts["matched_payment"]==1 and len(records)==1
+        assert review[0]["reason"]=="recipient_nordea"
+        assert not match_bookings([tx],[order],alias="invented",plan_id="plan",
+                                  observed=NOW,bank="seb")[0]
+        conflicting={**order,"reference":"987654"}
+        assert not match_bookings([{**tx,"payment_reference":"123456"}],[conflicting],
+                    alias="invented",plan_id="plan",observed=NOW,bank="nordea")[0]
+        twin={**order,"record_id":"twin","source_record_id":"twin"}
+        assert not match_bookings([tx],[order,twin],alias="invented",plan_id="plan",
+                                  observed=NOW,bank="nordea")[0]
+
+
+def test_nordea_recipient_does_not_guess_different_accounts_or_names():
+    from household_finance.bank_reconcile import _recipient_match,_different_loans
+    prefix="Konto : PERSONKONTO 000000-0001. "
+    assert _recipient_match("Nordea Gold",prefix+"Nordea Gold extra",bank="nordea") is None
+    assert _recipient_match(prefix+"Nordea Gold","Konto : PERSONKONTO 000000-0002. Nordea Gold",bank="nordea") is None
+    assert _recipient_match("Invented Shop","123456. Invented Shop",bank="nordea") is None
+    assert _different_loans("Lån 11111111",prefix+"Lån 22222222")
