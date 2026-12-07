@@ -382,6 +382,8 @@ Inställningar omfattar valt konto, buffert, återkommande poster och högsta ac
 | 3c: automatisk hämtning | Schemalagd läsning, samtyckesförnyelse och tydlig aktualitet för verifierat stödda konton | Planerad efter 3a/3b; Amex fil-/Edge-adapter provas separat |
 | 4: utvidgning | HA/Telegram, PDF-arkiv och förfinade prognoser | Senare backlog |
 
+Efter stabilisering av bankintegrationer och transaktionsimport följer fyra planerade faser för analys, besparingar, beredskap och lokal AI. Se [teknisk utvecklingsplan](EKONOMIKONTROLL.md) och [samlat planärende](https://github.com/pinussen/sundby-household-finance/issues/12).
+
 Inkomna privata e-fakturor via publikt API är inte verifierade för SEB/Nordea. Det är en öppen integrationsfråga, inte ett påstående att banker aldrig kan ändra tjänsterna. Panelens importgräns hålls därför oberoende av dagens insamlingsmetod.
 
 Panelen, SEB-bildavläsningen, Edge-läsningen, panelkopplingen, automatisk fakturaimport och kommande uppdrag är återrapporterade som lyckade av användaren enligt avsnitt 2. Dessa godkända prov behöver inte göras om. Nästa lokala prov av den senaste kodleveransen gäller Kivra och Nordea i 0.9.0/0.6.0. Utgiftsimporten ovan är ett separat planerat område och ändrar inte denna verifieringsstatus.
