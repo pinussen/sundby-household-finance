@@ -780,7 +780,23 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             archived=set(db.scalars(select(PlanArchive.account_id)))
             plans=[(p.id,p.alias) for p in db.scalars(select(Account).order_by(Account.alias)) if p.id not in archived]
         bundles={pid:load_account_data(database,pid) for pid,_ in plans}
-        projected,inbox,assignments=project(bundles)
+        # No bank API call: read the private existing binding metadata.
+        from .banking_cli import BANKS,read_bank_session
+        from .bank_reconcile_web import bank_lock
+        verified={}
+        try:
+            with bank_lock(settings) as root:
+                for bank in BANKS:
+                    stored=read_bank_session(root,bank)
+                    if stored:
+                        active={a["alias"] for a in stored["accounts"] if a["kind"]=="bank"}
+                        for alias,pid in stored.get("balance_bindings",{}).items():
+                            if alias in active:
+                                if pid in verified:verified[pid]=None
+                                else:verified[pid]=alias
+        except (ValueError,OSError):
+            verified={} # no learned account if binding cannot be verified
+        projected,inbox,assignments=project(bundles,as_of=selected_day,verified_plans=verified)
         def individual(pid):
             data=projected.get(pid)
             if data is None: # archived plans remain readable as stored history

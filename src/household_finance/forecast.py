@@ -295,7 +295,7 @@ def build_overview(
             "currency": "SEK", "direction": direction, "date": day.isoformat(),
             "at": instant.astimezone(STOCKHOLM).isoformat() if instant else None,
             "original_date": original_day.isoformat() if original_day else None,
-            "estimated": estimated or record.get("evidence_kind") == "estimate",
+            "estimated": estimated or record.get("evidence_kind") == "estimate" or bool(record.get("allocation_estimated")),
             "overdue": overdue, "scenarios": names,
         })
 
@@ -646,6 +646,8 @@ def build_overview(
         if len(active) > 1 or (value is not None and settled + scheduled > value):
             warn("POSSIBLE_DOUBLE_PAYMENT", invoice)
             action = True
+        if invoice.get("allocation_estimated"):
+            warn("ESTIMATED_PAYMENT_ACCOUNT", invoice)
         if state != "cancelled" and value is not None and invoice.get("currency", "SEK") == "SEK":
             cash_need = max(0, value - settled - scheduled - reserved_by_invoice[key])
             emit(invoice, cash_need, kind="invoice_residual")

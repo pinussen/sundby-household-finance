@@ -7,7 +7,8 @@ payment can allocate an intake invoice to a plan.
 """
 from collections import defaultdict, Counter
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
+import unicodedata
 import re
 from .invoice_identity import canonical_invoices, _safe
 from .bank_reconcile import _recipient_match, _usable
@@ -52,7 +53,48 @@ def _matches(invoice,payment):
     return bool(due and day and abs((date.fromisoformat(due)-date.fromisoformat(day)).days)<=7)
 
 
-def project(plans):
+def _merchant_key(row):
+    """Exact payer/source/name scope. Do not generalize numeric identifiers."""
+    name=" ".join(unicodedata.normalize("NFKC",row.get("counterparty") or "").casefold().split())
+    if len(name)<4 or name in {"okänd mottagare","unknown","okänd"}:
+        return None
+    if not row.get("source_user_alias"):return None
+    return (row.get("source"),row["source_user_alias"],name)
+
+
+def _learn(plans, invoices, related, as_of, verified_plans):
+    """Require two distinct paid bills, not two observations of one bill.
+
+    A conflicting past payment suppresses inference. Only existing explicit
+    links to trusted booked bank transactions count; signed orders alone
+    do not teach future account preference.
+    """
+    learned=defaultdict(list)
+    for rid,(pid,invoice) in invoices.items():
+        key=_merchant_key(invoice)
+        if not key or not _safe(invoice) or invoice.get("invoice_state")=="cancelled":continue
+        connected=[r for r in related[rid] if r.get("record_type")=="payment"]
+        bookings=[r for r in related[rid] if r.get("record_type")=="booked_transaction"]
+        for p in connected:
+            bookings.extend(r for r in related[p["record_id"]] if r.get("record_type")=="booked_transaction")
+        bookings={r["record_id"]:r for r in bookings}
+        valid=[]
+        for r in bookings.values():
+            if (not _usable(r) or r.get("payment_state")!="booked" or r.get("direction")!="out"
+                    or r.get("evidence_kind")!="statement_import"
+                    or r.get("source") not in {"enable-banking-seb","enable-banking-nordea"}
+                    or r.get("account_id")!=pid or r.get("amount_minor")!=invoice.get("amount_minor")):continue
+            # Verify the booking belongs to the currently bound physical account.
+            alias=verified_plans.get(pid)
+            if not alias or not str(r.get("source_record_id","")).startswith(alias+":"):continue
+            try:day=date.fromisoformat(r["booked_date"])
+            except (KeyError,ValueError,TypeError):continue
+            if as_of-timedelta(days=365)<=day<=as_of:valid.append(day)
+        if len(valid)==1:learned[key].append((pid,valid[0],rid))
+    return learned
+
+
+def project(plans, *, as_of=None, verified_plans=None):
     """Return copied plan bundles and a virtual, unallocated invoice inbox.
 
     Do not move stored records, mint synthetic payment evidence or silently
@@ -68,6 +110,7 @@ def project(plans):
             for field in LINK_FIELDS:
                 if row.get(field):related[row[field]].append(row)
             if _payment(row):payments.append((pid,row))
+    learned=_learn(result,invoices,related,as_of,verified_plans or {}) if as_of else {}
     candidates={}
     for rid,(pid,invoice) in invoices.items():
         if not _intake(invoice) or related[rid] or any(invoice.get(k) for k in LINK_FIELDS):continue
@@ -94,6 +137,21 @@ def project(plans):
             result[pid]["records"]=[r for r in result[pid]["records"] if r["record_id"]!=rid]
             result[target]["records"].append(moved)
             assignments[rid]={"kind":"reference_match","plan_id":target}
+            continue
+        # Learn only from two separate booking dates and one verified debit
+        # plan. A real match above always wins. No synthetic payment is added.
+        history=learned.get(_merchant_key(row),[])
+        if (not matches and _safe(row) and row.get("invoice_state")!="cancelled"
+                and len({d for _,d,_ in history})>=2 and len({p for p,_,_ in history})==1
+                and not row.get("bank_payment_date")
+                and row.get("payment_state") in {None,"unknown","not_scheduled"}
+                and not any(p.get("counterparty")==row.get("counterparty") and
+                    p.get("amount_minor")==row.get("amount_minor") for _,p in payments)):
+            target=history[0][0]
+            moved={**row,"account_id":target,"allocation_estimated":True}
+            result[pid]["records"]=[r for r in result[pid]["records"] if r["record_id"]!=rid]
+            result[target]["records"].append(moved)
+            assignments[rid]={"kind":"learned","plan_id":target,"evidence_count":len(history)}
             continue
         # The original intake scope remains in storage for Edge identity
         # and re-imports, but is no longer a debit-account forecast.

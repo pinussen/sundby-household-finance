@@ -130,4 +130,7 @@ def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_pan
     assert matched["status"] == "scheduled"
     assert matched["label"] == "Inlagd för betalning"
     assert matched["action_required"] is False
-    assert shown["payment_schedule"]["total_outgoing_minor"] == "319142"
+    assert shown["payment_schedule"]["total_outgoing_minor"] == "287033"
+    assert shown["unassigned"]["payment_schedule"]["total_outgoing_minor"] == "32109"
+    assert int(shown["payment_schedule"]["total_outgoing_minor"])+int(shown["unassigned"]["payment_schedule"]["total_outgoing_minor"]) == 319142
+    assert [i["counterparty"] for i in shown["unassigned"]["invoices"]] == ["Exempel Provbladet"]
