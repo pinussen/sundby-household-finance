@@ -24,6 +24,7 @@
     invoice_link_review:"Betalningsuppdraget matchar men fakturakopplingen behöver bekräftas",
     multiple_plausible_orders:"Flera betalningsuppdrag kan vara samma dragning",
     booking_date_or_status:"Datum eller betalningsstatus kräver granskning",
+    same_payment_draft:"Kontrollera att utkastet och det redan avstämda uppdraget avser samma betalning.",
     existing_booking_order:"Dragningen är redan kopplad till en faktura. Kontrollera om betalningsuppdraget hör till samma dragning.",
     existing_booking_invoice:"Redan avstämd dragning kan kompletteras med faktura",
     booking_in_other_plan:"Den här bankdragningen är redan registrerad i en annan plan",
@@ -100,7 +101,8 @@
         select.setAttribute("aria-label","Koppling för "+(tx.counterparty||"transaktion")+" "+tx.booked_date);
         const skip=el("option","Hoppa över",select);skip.value="";
         for(const item of row.choices){
-          const opt=el("option",item.matches.map(brief).join(" + "),select);opt.value=String(item.index);
+          const label=(item.evidence==="same_payment_draft"?"Samma betalning · ":"")+item.matches.map(brief).join(" + ");
+          const opt=el("option",label,select);opt.value=String(item.index);
         }
         select.value=choice===undefined?"":String(choice);
         select.addEventListener("change",()=>{

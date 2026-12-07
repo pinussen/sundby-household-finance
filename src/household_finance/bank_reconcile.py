@@ -178,6 +178,32 @@ def _draft_debits(rows, payments, today):
     return candidates
 
 
+def same_payment_observations(booking, order, draft):
+    """Recheck a reviewed association against the current source observations."""
+    if not order or not draft or not all(_usable(r) for r in (booking, order, draft)):
+        return False
+    if (booking.get("source") != "enable-banking-nordea" or booking.get("source_user_alias") != ACTOR
+            or booking.get("record_type") != "booked_transaction" or booking.get("evidence_kind") != "statement_import"
+            or booking.get("payment_state") != "booked" or not booking.get("booked_date")
+            or order.get("payment_state") not in {"scheduled", "booked"} or draft.get("payment_state") != "draft"
+            or draft.get("linked_invoice_id") or not booking.get("account_id")
+            or booking.get("linked_payment_id") != order["record_id"]):
+        return False
+    booked = date.fromisoformat(booking["booked_date"])
+    for target in (order, draft):
+        if (target.get("account_id") != booking["account_id"] or target.get("source") != "nordea"
+                or target.get("record_type") != "payment" or target.get("evidence_kind") != "bank_ui"
+                or not target.get("bank_payment_date")
+                or not _booking_day_matches(booked, date.fromisoformat(target["bank_payment_date"]))
+                or not _recipient_match(booking.get("counterparty"), target.get("counterparty"), bank="nordea")):
+            return False
+    rows = (booking, order, draft)
+    return (all(r.get("direction") == "out" for r in rows) and (booking.get("amount_minor") or 0) > 0
+            and len({r.get("amount_minor") for r in rows}) == 1
+            and len({ref for r in rows if (ref := _ref(r.get("reference")))}) <= 1
+            and bool(_recipient_match(order.get("counterparty"), draft.get("counterparty"), bank="nordea")))
+
+
 def _link(record):
     return {"source_record_id":record["source_record_id"], "source":record["source"],
             "source_user_alias":record["source_user_alias"]}
@@ -210,7 +236,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
         if any(s["record_id"] in occupied for s in invoice.get("invoice_sources",[])):
             occupied.add(invoice["record_id"])
     for r in booked:
-        for field in ("linked_payment_id", "linked_invoice_id"):
+        for field in ("linked_payment_id", "linked_invoice_id", "reviewed_draft_id"):
             if r.get(field):
                 occupied.add(r[field])
         target = by_id.get(r.get("linked_payment_id"), {})
@@ -312,7 +338,30 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             old_order=by_id.get(existing.get("linked_payment_id"))
             old_invoice = by_id.get(existing.get("linked_invoice_id") or
                                     (old_order or {}).get("linked_invoice_id"))
-            entry["linked"] = [display(target) for target in (old_order, old_invoice) if target]
+            prior_draft = by_id.get(existing.get("reviewed_draft_id"))
+            entry["linked"] = [display(target) for target in (old_order, old_invoice, prior_draft) if target]
+            if (review is not None and bank == "nordea" and old_order and not existing.get("reviewed_draft_id")
+                    and entry["status"] == "already_imported" and existing.get("account_id") == plan_id):
+                # The independent debit is already settled. A draft from another bank view
+                # can be attached as an observation of that order, never as another debit.
+                peers = [p for p in payments if p is not old_order and same_amount(p) and _near(p, day, 7)
+                         and p.get("payment_state") not in {"failed","cancelled"} and (name_match(p) or ref_match(p))]
+                if len(peers) == 1:
+                    draft = peers[0]
+                    if (draft["record_id"] not in occupied and not ref_conflict(draft) and not ref_conflict(old_order)
+                            and draft_debits.get(draft["record_id"]) == {row["source_id"]}
+                            and same_payment_observations(existing, old_order, draft)
+                            and not any(r is not existing and r.get("linked_payment_id") in
+                                        {draft["record_id"], old_order["record_id"]} for r in current)):
+                        record = make_record(old_order, None)
+                        record["reference"] = reference or old_reference
+                        if existing.get("linked_invoice"):
+                            record["linked_invoice"] = existing["linked_invoice"]
+                        choice = {"record":record, "update_existing":True, "reviewed_draft_id":draft["record_id"],
+                                  "targets":[old_order["record_id"], draft["record_id"]],
+                                  "matches":[display(draft)], "evidence":"same_payment_draft"}
+                        entry.update(status="needs_review", reason="same_payment_draft",
+                                     options=[choice], candidates=[display(draft)])
             # The reverse arrival order: the statement debit was settled against its
             # invoice before a corresponding unsigned order could be attached.
             if (review is not None and bank == "nordea" and entry["status"] == "already_imported"

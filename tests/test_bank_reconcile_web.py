@@ -258,3 +258,69 @@ def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enr
               "booked_date":day,"match_state":"linked",
               "linked_invoice":{"source":"kivra","source_user_alias":"invented-member","source_record_id":"bill-one"}}],
             batch_id="invented-forged-link")
+
+
+def test_review_draft_of_already_settled_order(storage, monkeypatch):
+    from household_finance.forecast import build_overview
+    db, settings = storage
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(ZoneInfo("Europe/Stockholm")).date()
+    friday = today - timedelta(days=(today.weekday()-4)%7+7)
+    saturday = friday + timedelta(days=1)
+    alias = "nordea-bank-"+"d"*32
+    with db.session() as session:
+        plan = Account(alias="Invented clearing"); session.add(plan); session.flush()
+        pid = plan.id
+    (settings.data_dir/"enable-banking").mkdir(mode=0o700,parents=True,exist_ok=True)
+    save_session(settings.data_dir/"enable-banking"/"nordea", {
+        "bank":"nordea","session_id":"invented-session","valid_until":(now+timedelta(days=1)).isoformat(),
+        "balance_bindings":{alias:pid}, "accounts":[{"alias":alias,"kind":"bank","currency":"SEK","uid":"invented-uid"}]})
+    class Client:
+        def transactions(self, account, **kwargs):
+            return [{"status":"BOOK","entry_reference":"invented-entry","credit_debit_indicator":"DBIT",
+                     "booking_date":friday.isoformat(),"transaction_amount":{"amount":"84.37","currency":"SEK"},
+                     "creditor":{"name":"Invented Lamps"}}]
+    @contextmanager
+    def client(environ=None):
+        yield Client()
+    monkeypatch.setattr(bank_reconcile_web,"open_client",client)
+    def put_order(state, payment_day, name):
+        stamp = datetime.now(timezone.utc).isoformat()
+        item = {"record_type":"payment","observed_at":stamp,"source_record_id":state,"payment_state":state,
+                "counterparty":name,"amount_minor":8437,"bank_payment_date":payment_day.isoformat(),
+                "currency":"SEK","direction":"out","evidence_kind":"bank_ui"}
+        batch = {"schema_version":"1","batch_id":"invented-"+state,"source":"nordea","source_user_alias":"member",
+                 "captured_at":stamp,"parser_version":"invented","data_classification":"private",
+                 "collections":[{"view_type":"payments","observed_at":stamp,"scope":{},
+                                 "coverage":{"state":"partial","rows_observed":1,"pagination_state":"unknown"},
+                                 "records":[item]}]}
+        preview = preview_import(db,batch,pid,"tester",confirm_account_mapping=True)
+        commit_import(db,preview["preview_id"],"tester")
+    def review():
+        return bank_reconcile_web.preview_review(db,settings,pid,"tester")
+    def approve(report):
+        return bank_reconcile_web.commit_review(db,settings,pid,"tester",report["preview_id"],[{"row":0,"choice":0}])
+    put_order("scheduled",friday,"Invented Lamps")
+    assert approve(review())["imported"] == 1
+    put_order("draft",saturday,"Konto : PERSONKONTO 000000-0000. Invented Lamps")
+    pending = review()
+    row = pending["rows"][0]
+    assert row["status"] == "needs_review" and row["reason"] == "same_payment_draft"
+    assert [r["payment_state"] for r in row["linked"]] == ["scheduled"]
+    assert [r["payment_state"] for r in row["choices"][0]["matches"]] == ["draft"]
+    assert approve(pending)["imported"] == 1
+    assert approve(pending)["replayed"]
+    done = review()["rows"][0]
+    assert done["status"] == "already_imported" and done["choices"] == []
+    assert [r["payment_state"] for r in done["linked"]] == ["scheduled","draft"]
+    records = load_account_data(db,pid)["records"]
+    overview = build_overview(records,[],as_of=today)
+    assert len(overview["status_rows"]) == len(overview["payment_history"]) == 1
+    assert overview["status_rows"][0]["status"] == "booked"
+    assert {e["payment_state"] for e in overview["status_rows"][0]["evidence"]} == {"scheduled","draft","booked"}
+    assert overview["payment_schedule"]["total_outgoing_minor"] == 0
+    # A new conflicting observation makes the draft visible again.
+    for record in records:
+        if record.get("payment_state")=="draft":
+            record["amount_minor"] += 1
+    assert len(build_overview(records,[],as_of=today)["status_rows"]) == 2

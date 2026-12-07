@@ -5,7 +5,7 @@ from .forecast import _id,_amount,_day,_when,_trusted,LABELS
 
 
 def build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_id,
-                      settled_by_payment,as_of):
+                      settled_by_payment,as_of,reviewed_drafts):
     result=[]
     index={}
     def add(row):
@@ -72,6 +72,8 @@ def build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_i
             "action_required":state not in {"scheduled","booked","cancelled"},
             "remaining_minor":None if amount is None else 0 if booked else max(0,amount-settled),
             "evidence":[evidence(payment)],"warnings":[]})
+    for order_id, draft in reviewed_drafts.items():
+        index[order_id]["evidence"].append(evidence(draft))
     for tx in actuals:
         rid=_id(tx)
         parent=index.get(tx.get("linked_payment_id")) or index.get(tx.get("linked_invoice_id"))

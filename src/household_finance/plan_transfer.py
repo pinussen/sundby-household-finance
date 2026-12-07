@@ -30,7 +30,7 @@ from .sync_auto import scope_key
 from .sync_models import SyncDraft,SyncMatch,UploadCapability
 
 SOURCES={"seb","nordea","kivra"}
-FIELDS=[field for _,field in LINK_TYPES.values()]
+FIELDS=[field for _,field in LINK_TYPES.values()] + ["reviewed_draft_id"]
 MAX_RECORDS=2000
 
 

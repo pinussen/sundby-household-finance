@@ -220,6 +220,7 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 raise ImportError("PREVIEW_STALE")
             entries = draft.plan["bank_review"]
             targets, source_ids, records = set(),set(),[]
+            reviewed_drafts = {}
             expected_updates=0
             for row, choice in keys:
                 if not 0<=row<len(entries) or not 0<=choice<len(entries[row]["options"]):
@@ -231,6 +232,8 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 targets.update(option["targets"])
                 source_ids.add(record["source_record_id"])
                 records.append(record)
+                if option.get("reviewed_draft_id"):
+                    reviewed_drafts[record["source_record_id"]] = option["reviewed_draft_id"]
                 expected_updates+=bool(option.get("update_existing"))
             batch = deepcopy(draft.payload)
             batch["batch_id"]="enable-banking-reviewed-"+draft.id
@@ -250,7 +253,7 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
                 rid=record_identity(link["source"],link["source_user_alias"],plan_id,"invoice",link["source_record_id"])
                 if rid in foreign or prior_links.get(record["source_record_id"])==rid:selected_foreign.add(rid)
             saved=_preview_in_session(db,batch,plan_id,_actor(username),confirm_account_mapping=True,
-                                      cross_plan_invoices=selected_foreign)
+                                      cross_plan_invoices=selected_foreign, reviewed_drafts=reviewed_drafts)
             if (saved["revision"]!=draft.revision or saved["counts"]["new"]!=len(records)-expected_updates
                     or saved["counts"]["updated"]!=expected_updates):
                 raise ImportError("PREVIEW_STALE")

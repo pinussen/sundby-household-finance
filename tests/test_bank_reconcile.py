@@ -354,3 +354,30 @@ def test_late_draft_cannot_replace_or_share_a_reviewed_booking():
     assert not options([booking,invoice(),order],[transaction(),transaction(source_id="second")])
     assert not options([booking,invoice(),{**order,"reference":"998877"}],[transaction(payment_reference=None)])
     assert not options([booking,invoice(),{**order,"conflicted":True}])
+
+
+def test_secondary_draft_requires_one_compatible_order_and_debit_on_same_account():
+    from household_finance.bank_reconcile import ACTOR
+    from household_finance.import_service import record_identity
+    source = "enable-banking-nordea"
+    order = payment(source="nordea",account_id="plan",linked_invoice_id=None,evidence_kind="bank_ui")
+    draft = {**order,"record_id":"draft","source_record_id":"other-view","payment_state":"draft"}
+    booking = {"record_id":record_identity(source,ACTOR,"plan","booked_transaction","invented:entry"),
+               "source_record_id":"invented:entry","source_user_alias":ACTOR,"source":source,"account_id":"plan",
+               "record_type":"booked_transaction","data_classification":"private","evidence_kind":"statement_import",
+               "linked_payment_id":"payment","counterparty":"Invented Shop","currency":"SEK","direction":"out",
+               "payment_state":"booked","amount_minor":12345,"booked_date":DAY}
+    def choices(current,rows=None):
+        review = []
+        automatic,_ = match_bookings(rows or [transaction()],current,alias="invented",plan_id="plan",
+                                     bank="nordea",observed=NOW,review=review)
+        assert not automatic
+        return review[0]["options"]
+    assert choices([booking,order,draft])[0]["reviewed_draft_id"] == "draft"
+    for changed in ({"source":"seb"},{"account_id":"other"},{"linked_invoice_id":"invoice"},
+                    {"reference":"1234567"},{"bank_payment_date":"2030-12-12"},
+                    {"counterparty":"Invented Boats"},{"payment_state":"scheduled"},{"conflicted":True}):
+        assert not choices([booking,order,{**draft,**changed}])
+    assert not choices([booking,order,draft,{**draft,"record_id":"competing"}])
+    assert not choices([booking,order,draft],[transaction(),transaction(source_id="other")])
+    assert not choices([booking,order,draft,{**booking,"record_id":"another","linked_payment_id":"draft"}])

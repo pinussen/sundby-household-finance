@@ -161,7 +161,7 @@ def _retain_links(record, previous):
     record["warnings"] = list(dict.fromkeys(record["warnings"]))
 
 
-def _plan(session, batch, account, confirmed_mapping, *, cross_plan_invoices=frozenset()):
+def _plan(session, batch, account, confirmed_mapping, *, cross_plan_invoices=frozenset(), reviewed_drafts=None):
     scoped_accounts = {
         collection["scope"]["source_account_alias"] for collection in batch["collections"]
         if collection["scope"]["source_account_alias"] is not None
@@ -205,6 +205,16 @@ def _plan(session, batch, account, confirmed_mapping, *, cross_plan_invoices=fro
         previous = current.get(record["record_id"])
         if previous is not None and _instant(record["observed_at"]) >= previous.observed_at:
             _retain_links(record, previous)
+            # This association comes only from a server-generated bank review option.
+            # Preserve it across later observations; projections recheck its evidence.
+            prior_draft = previous.data.get("reviewed_draft_id")
+            if record.get("linked_payment_id") != previous.data.get("linked_payment_id"):
+                prior_draft = None
+            selected = (reviewed_drafts or {}).get(record["source_record_id"])
+            if selected and prior_draft and selected != prior_draft:
+                raise ImportError("PREVIEW_STALE")
+            if selected or prior_draft:
+                record["reviewed_draft_id"] = selected or prior_draft
     retained_ids = {
         record.get(field) for record in records for _, field in LINK_TYPES.values()
         if record.get(field)
@@ -273,7 +283,7 @@ def preview_import(
 
 def _preview_in_session(
     session, payload, account_id, actor, *, confirm_account_mapping=False,
-    cross_plan_invoices=frozenset(),
+    cross_plan_invoices=frozenset(), reviewed_drafts=None,
 ):
     """Reuse import planning inside a caller's atomic review transaction."""
     _actor(actor)
@@ -297,7 +307,8 @@ def _preview_in_session(
     if cross_plan_invoices and (batch["parser_version"]!="enable-banking-reconcile-web-v1"
             or not actor.startswith("bank-review:") or batch["source"] not in {"enable-banking-seb","enable-banking-nordea"}):
         raise ImportError("ACCOUNT_CONFLICT")
-    plan = _plan(session, batch, account, confirm_account_mapping,cross_plan_invoices=cross_plan_invoices)
+    plan = _plan(session, batch, account, confirm_account_mapping,cross_plan_invoices=cross_plan_invoices,
+                 reviewed_drafts=reviewed_drafts)
     preview = ImportPreview(
         id=str(uuid4()), account_id=account_id, actor=actor, payload_hash=digest,
         revision=revision.revision, payload=batch, plan=plan, created_at=now,

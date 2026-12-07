@@ -416,6 +416,25 @@ def build_overview(
     settled_by_invoice, settled_by_payment = defaultdict(int), defaultdict(int)
     uncertain_settlement = set()
     actuals = list(groups["booked_transaction"])
+    # A manually confirmed draft is additional evidence on the settled order.
+    # Keep it independent if a later bank observation contradicts that link.
+    from .bank_reconcile import same_payment_observations
+    reviewed_drafts = {}
+    claims = defaultdict(list)
+    for tx in actuals:
+        if tx.get("reviewed_draft_id"):
+            claims[tx["reviewed_draft_id"]].append(tx)
+    for draft_id, candidates in claims.items():
+        tx = candidates[0]
+        order_id = tx.get("linked_payment_id")
+        draft = payments.get(draft_id)
+        if (len(candidates) == 1 and same_payment_observations(tx, payments.get(order_id), draft)
+                and _day(tx.get("booked_date")) <= as_of
+                and not any(r is not tx and r.get("linked_payment_id") in {draft_id, order_id}
+                            for r in by_id.values())):
+            reviewed_drafts[order_id] = payments.pop(draft_id)
+        else:
+            warn("MATCH_REVIEW_REQUIRED", draft or tx)
     linked_payment_ids = {t.get("linked_payment_id") for t in actuals if t.get("linked_payment_id")}
     # A bank row explicitly marked executed is evidence too, but never count it
     # a second time when its separately observed transaction is linked.
@@ -750,7 +769,7 @@ def build_overview(
     scenarios = {name: _scenario(events, start, as_of, end, buffer_minor, name)
                  for name in ("registered", "planned", "cautious")}
     from .bill_status import build_status_rows
-    status_rows=build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_id,settled_by_payment,as_of)
+    status_rows=build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_id,settled_by_payment,as_of,reviewed_drafts)
     return {
         "status_rows":status_rows,
         "as_of": as_of.isoformat(), "days": days, "end_date": end.isoformat(),
