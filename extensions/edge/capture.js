@@ -124,7 +124,7 @@ export function validateReadResult(result) {
   } else if ((!legacy && !upcoming && value.schema_version !== "sundby-seb-read-v2") || value.source !== "seb"
     || value.parser_version !== (legacy ? "seb-dom-probe-v1" : upcoming ? "seb-dom-probe-v3" : "seb-dom-probe-v2")
     || value.view_type !== (upcoming ? "payments" : "unclassified")
-    || (upcoming && value.evidence_scope !== "seb_upcoming_domestic")) return invalid;
+    || (upcoming && !["seb_upcoming_domestic", "seb_account_upcoming"].includes(value.evidence_scope))) return invalid;
   if (typeof value.observed_at !== "string"
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.observed_at)
     || !Number.isFinite(Date.parse(value.observed_at))

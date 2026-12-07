@@ -27,6 +27,13 @@ UPCOMING_REASON = (
     "SEB Kommande transaktioner / Inrikes: visible pending outgoing rows only; "
     "other rows may be missing and absence never proves settlement."
 )
+UPCOMING_EVIDENCE = {
+    UPCOMING_SCOPE: (UPCOMING_REASON, UPCOMING_PROVENANCE),
+    "seb_account_upcoming": (
+        "SEB account: visible debits in the upcoming group only; absence never proves settlement.",
+        "Status evidence: SEB account transactions showed a dated withdrawal in the upcoming group.",
+    ),
+}
 PROVIDER_SCHEMA = "sundby-provider-read-v1"
 PROVIDER_PARSER = "provider-dom-probe-v1"
 PROVIDER_SCOPES = {
@@ -181,7 +188,7 @@ class Observation(_Strict):
     parser_version: Literal["seb-dom-probe-v1", "seb-dom-probe-v2", "seb-dom-probe-v3", "provider-dom-probe-v1"]
     observed_at: str
     view_type: Literal["unclassified", "invoices", "payments"]
-    evidence_scope: Literal["seb_upcoming_domestic", "nordea_invoices", "nordea_payments", "kivra_invoices"] | None = None
+    evidence_scope: Literal["seb_upcoming_domestic", "seb_account_upcoming", "nordea_invoices", "nordea_payments", "kivra_invoices"] | None = None
     coverage: ObservationCoverage
     records: list[ObservationRow] = Field(min_length=1, max_length=MAX_SYNC_ROWS)
     warnings: list[WarningCode] = Field(max_length=30)
@@ -232,7 +239,7 @@ class Observation(_Strict):
         if self.parser_version != "seb-dom-probe-" + version:
             raise ValueError("INVALID_PARSER_VERSION")
         if version == "v3":
-            if self.view_type != "payments" or self.evidence_scope != UPCOMING_SCOPE:
+            if self.view_type != "payments" or self.evidence_scope not in UPCOMING_EVIDENCE:
                 raise ValueError("INVALID_VIEW_EVIDENCE")
         elif self.view_type != "unclassified" or "evidence_scope" in self.model_fields_set:
             raise ValueError("INVALID_LEGACY_VIEW")

@@ -24,7 +24,7 @@ from .sync_auto import AUTO_PARSER_VERSION, COUNTS, automatically_import, captur
 from .sync_models import SyncDraft, SyncState, UploadCapability
 from .sync_keys import RECOVERY_VERSION, derive_token, load_master, master_check
 from .sync_schema import (
-    MAX_SYNC_BYTES, MAX_SYNC_ROWS, PROVIDER_SCHEMA, UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE,
+    MAX_SYNC_BYTES, MAX_SYNC_ROWS, PROVIDER_SCHEMA, UPCOMING_EVIDENCE,
     CapabilityInput, CapabilityReplacement, RevealInput, SyncError, UploadInput, parse_input,
     provider_status_from_label,
 )
@@ -347,7 +347,7 @@ def _observation_scope(capability, observation):
                  if view == "invoices" and capability.view_type == "both"
                  else capability.source_account_alias)
         return _scope(capability, view, alias)
-    upcoming = observation.get("evidence_scope") == UPCOMING_SCOPE
+    upcoming = observation.get("evidence_scope") in UPCOMING_EVIDENCE
     if upcoming and capability.view_type not in {"payments", "both"}:
         raise SyncError("SYNC_VIEW_MISMATCH")
     if capability.view_type == "both":
@@ -628,13 +628,14 @@ def preview_draft(database, draft_id, payload, actor):
                                 or record.get("payment_state") != provider_status_from_label(record.get("status_original"))
                                 or record.get("direction") != "out"):
                             raise ImportError("IMAGE_STATUS_EVIDENCE")
-            if draft.observation.get("evidence_scope") == UPCOMING_SCOPE:
+            if draft.observation.get("evidence_scope") in UPCOMING_EVIDENCE:
+                reason, provenance = UPCOMING_EVIDENCE[draft.observation["evidence_scope"]]
                 for collection in batch["collections"]:
-                    collection["coverage"]["reason"] = UPCOMING_REASON
+                    collection["coverage"]["reason"] = reason
                     for record in collection["records"]:
                         assumptions = record.setdefault("assumptions", [])
-                        if UPCOMING_PROVENANCE not in assumptions:
-                            assumptions.append(UPCOMING_PROVENANCE)
+                        if provenance not in assumptions:
+                            assumptions.append(provenance)
             result = _preview_in_session(
                 session, batch, capability.account_id, actor, confirm_account_mapping=True,
             )

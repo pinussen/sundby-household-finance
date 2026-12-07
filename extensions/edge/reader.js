@@ -381,6 +381,22 @@
         && isVisible(node) && !closestInTree(node, 'nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]')));
     }
 
+    const isColumnHeader = node => node.tagName === "TH" || node.getAttribute("role") === "columnheader";
+
+    // The two ends must belong to the same physical list. Never read the selected text.
+    function selectedList(lists) {
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+      let start = selection.anchorNode, end = selection.focusNode;
+      if (selection.getComposedRanges) {
+        const roots = elements.map(node => node.shadowRoot).filter(Boolean);
+        const [range] = selection.getComposedRanges({shadowRoots: roots});
+        if (range) { start = range.startContainer; end = range.endContainer; }
+      }
+      const matches = lists.filter(list => containsInTree(list.layout, start) && containsInTree(list.layout, end));
+      return matches.length === 1 ? matches[0] : null;
+    }
+
     function readUpcomingDomestic() {
       // Other bank routes are recognized by explicit page semantics, never by
       // a guessed URL. An incomplete index cannot establish a single account
@@ -426,7 +442,6 @@
       const withinView = node => containsInTree(scope, node) && isVisible(node)
         && tree.get(node).order > tree.get(tablist).order;
       const expectedHeaders = ["datum", "text/mottagare", "belopp", "saldo", "mer"];
-      const isColumnHeader = node => node.tagName === "TH" || node.getAttribute("role") === "columnheader";
       function matchesHeader(cells) {
         if (cells.length !== 5 || hasSpans(cells) || !cells.every(isColumnHeader)) return false;
         return cells.every((cell, index) => normalize(readField(cell, 80, true)).toLowerCase()
@@ -503,9 +518,56 @@
       // complete. Such a failure may hide another account list, so do not
       // accept the one header that happened to fit within the read budget.
       if (truncated || warnings.has("FIELD_TOO_LONG")) return fail("LIST_NOT_RECOGNIZED");
-      if (lists.length > 1) return fail("MULTIPLE_ACCOUNT_LISTS");
-      if (lists.length !== 1) return fail("LIST_NOT_RECOGNIZED");
-      const list = lists[0];
+      if (!lists.length) return fail("LIST_NOT_RECOGNIZED");
+      const list = lists.length === 1 ? lists[0] : selectedList(lists);
+      if (!list) return fail("MULTIPLE_ACCOUNT_LISTS");
+      return readUpcomingRows(list, "seb_upcoming_domestic");
+    }
+
+    function readAccountUpcoming() {
+      if (structure.scan_limited || !isComplete(document.documentElement)) return fail("LIST_NOT_RECOGNIZED");
+      const tables = elements.filter(node => node.matches(TABLES) && isVisible(node));
+      if (tables.length > MAX_LAYOUTS) return fail("LIST_NOT_RECOGNIZED");
+      const lists = [];
+      let scanned = 0;
+      for (const table of tables) {
+        const rows = descendantsMatching(table, ROWS).filter(row => closestInTree(row, TABLES) === table && isVisible(row));
+        if ((scanned += rows.length) > MAX_SCANNED_ROWS) return fail("LIST_NOT_RECOGNIZED");
+        const cells = row => outermostNodes(cellsForRow(row, table));
+        const header = rows[0];
+        if (!header) continue;
+        const columns = cells(header);
+        if (columns.length < 5 || columns.length > 8 || hasSpans(columns) || !columns.every(isColumnHeader)) continue;
+        const names = columns.map(cell => normalize(readField(cell, 80, true)).toLowerCase());
+        if (names.filter(Boolean).join("|") !== "datum|kontotext|insättning|uttag|saldo") continue;
+        // Group totals may occupy the withdrawal column. Read only the leading
+        // group label; only dated member rows are allowed into the observation.
+        const marker = row => {
+          const fields = cells(row);
+          for (const field of fields.slice(0, names.indexOf("kontotext")+1)) {
+            const label = normalize(readField(field, 100, true)).toLowerCase();
+            if (label) return label;
+          }
+          return "";
+        };
+        const match = rows[1] && /^kommande transaktioner\s*\((\d{1,3})\)$/u.exec(marker(rows[1]));
+        if (!match) continue;
+        const count = Number(match[1]);
+        const boundary = rows[2+count];
+        if (rows.length < 2+count || (boundary && !/^(historik|reserverade belopp\s*\(\d+\))$/u.test(marker(boundary))))
+          return fail("LIST_NOT_RECOGNIZED");
+        lists.push({layout:table, kind:table.tagName === "TABLE" ? "table" : "roles",
+          header, rows:rows.slice(2,2+count), cells, width:columns.length,
+          date:names.indexOf("datum"), payee:names.indexOf("kontotext"),
+          deposit:names.indexOf("insättning"), amount:names.indexOf("uttag")});
+      }
+      if (truncated || warnings.has("FIELD_TOO_LONG") || !lists.length) return fail("LIST_NOT_RECOGNIZED");
+      const list = lists.length === 1 ? lists[0] : selectedList(lists);
+      if (!list) return fail("MULTIPLE_ACCOUNT_LISTS");
+      return readUpcomingRows(list, "seb_account_upcoming");
+    }
+
+    function readUpcomingRows(list, scope) {
       const records = [];
       let rejectedRows = 0;
       let incomingOrZero = false;
@@ -515,10 +577,19 @@
         if (++dataCount > MAX_SCANNED_ROWS) { noteLimit(); return fail("LIST_NOT_RECOGNIZED"); }
         const cells = list.cells(row);
         if (cells.some(isColumnHeader) || hasSpans(cells)) return fail("LIST_NOT_RECOGNIZED");
-        if (cells.length !== 5) { rejectedRows += 1; continue; }
-        // Indices 3 (Saldo) and 4 (Mer) are intentionally never read. In
-        // particular, the displayed balance is not another transaction amount.
-        const amountText = normalize(readField(cells[2], 100)).replace(/\u2212/gu, "-");
+        if (cells.length !== (list.width ?? 5)) {
+          if (list.deposit !== undefined) return fail("LIST_NOT_RECOGNIZED");
+          rejectedRows += 1; continue;
+        }
+        let accountDate;
+        if (list.deposit !== undefined) {
+          accountDate = parseDate(readField(cells[list.date], 100));
+          if (!accountDate) return fail("LIST_NOT_RECOGNIZED");
+          const deposit = normalize(readField(cells[list.deposit], 80));
+          if (deposit && !/^[+-]?0+(?:,0{1,2})?$/u.test(deposit)) { incomingOrZero = true; continue; }
+        }
+        // Saldo, action controls and group totals never supply the payment amount.
+        const amountText = normalize(readField(cells[list.amount ?? 2], 100)).replace(/\u2212/gu, "-");
         const signed = amountText.match(/^(?:([A-Z]{3}|kr|€|\$|£)\s*)?([+-]?)(.*)$/u);
         if (!signed || /[+-]/u.test(signed[3])) { rejectedRows += 1; continue; }
         const parsed = parseAmount((signed[1] ? signed[1] + " " : "") + signed[3]);
@@ -527,8 +598,8 @@
           incomingOrZero = true;
           continue;
         }
-        const counterparty = readField(cells[1], 200);
-        const displayedDate = parseDate(readField(cells[0], 100));
+        const counterparty = readField(cells[list.payee ?? 1], 200);
+        const displayedDate = accountDate ?? parseDate(readField(cells[0], 100));
         if (!counterparty || !displayedDate) { rejectedRows += 1; continue; }
         if (records.length >= MAX_ROWS) { noteLimit(); continue; }
         records.push({ row_index: records.length + 1, counterparty,
@@ -541,7 +612,7 @@
       if (rejectedRows) warnings.add("ROWS_REJECTED");
       return { ok: true, observation: {
         schema_version: "sundby-seb-read-v3", source: "seb", parser_version: "seb-dom-probe-v3",
-        observed_at: new Date().toISOString(), view_type: "payments", evidence_scope: "seb_upcoming_domestic",
+        observed_at: new Date().toISOString(), view_type: "payments", evidence_scope: scope,
         coverage: { state: "partial", rows_observed: records.length, displayed_total: null, pagination_state: "unknown" },
         records, warnings: [...warnings], diagnostics: { layout: list.kind, recognized_rows: records.length,
           rejected_rows: rejectedRows, has_iframes: hasIframes, truncated },
@@ -552,7 +623,12 @@
     // SPA navigation can leave the legacy path unchanged. An explicit upcoming
     // title chooses the stricter detector even there, with no invoice fallback
     // if its active tab, account boundary or column evidence is incomplete.
-    if (!legacyView || upcomingHeading) return readUpcomingDomestic();
+    if (upcomingHeading) return readUpcomingDomestic();
+    if (!legacyView) return readAccountUpcoming();
+    // A SPA can retain the old route. An explicit account ledger must never
+    // fall through to the invoice parser, even if its upcoming group is closed.
+    if (elements.some(node => node.matches('h1,h2,h3,[role="heading"]') && isVisible(node)
+      && normalize(readField(node, 100)).toLowerCase() === "transaktioner")) return readAccountUpcoming();
 
     function record(fields) {
       if (!fields.counterparty || fields.amount_minor === null || !fields.displayed_date) {

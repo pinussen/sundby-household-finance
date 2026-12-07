@@ -245,3 +245,43 @@ test("SPA upcoming view on legacy path must meet v3 context and never fall back 
     assert.equal(rejected.error, "LIST_NOT_RECOGNIZED");
   }
 });
+
+test("only the account list selected on the page is read", () => {
+  const dom=create(view(table([bankRow("Invented first")])+table([bankRow("Invented second")])));
+  try {
+    const doc=dom.window.document, tables=doc.querySelectorAll("table");
+    const first=tables[0].querySelector("td:nth-child(2)"), second=tables[1].querySelector("td:nth-child(2)");
+    const range=doc.createRange();
+    range.setStart(first.firstChild,0); range.setEnd(second.firstChild,1);
+    const selection=dom.window.getSelection();
+    selection.addRange(range);
+    assert.equal(read(dom).error,"MULTIPLE_ACCOUNT_LISTS");
+    selection.removeAllRanges(); range.selectNodeContents(second); selection.addRange(range);
+    for(const cell of tables[0].querySelectorAll("td")) forbiddenText(cell);
+    assert.deepEqual(read(dom).observation.records.map(r=>r.counterparty),["Invented second"]);
+  } finally { dom.window.close(); }
+});
+
+const detailHeader = "<tr>"+["Datum","Kontotext","Insättning","Uttag","Saldo",""].map(s=>"<th>"+s+"</th>").join("")+"</tr>";
+const group = label => '<tr><td colspan="2"><button>'+label+'</button></td><td></td><td data-never-read>−123,45</td><td></td><td></td></tr>';
+const detailRow = (payee,deposit,withdrawal) => '<tr><td>2042-03-06</td><td>'+payee+'</td><td>'+deposit+'</td><td>'+withdrawal+'</td><td data-never-read>PRIVATE_BALANCE</td><td></td></tr>';
+const detailView = (count=2) => '<main><h2>Transaktioner</h2><table>'+detailHeader+group('Kommande transaktioner ('+count+')')+
+  detailRow("Invented membership","0","−74,16")+detailRow("Invented income","250,00","0")+group("Reserverade belopp (1)")+
+  detailRow("Reserved","0","−33,22")+group("Historik")+detailRow("History","0","−54,32")+'</table></main>';
+
+test("account detail reads dated upcoming withdrawals and excludes totals, credit, reserved and history rows",()=>{
+  const dom=create(detailView());
+  try {
+    for(const el of dom.window.document.querySelectorAll("[data-never-read],tr:nth-last-child(3) td,tr:last-child td")) forbiddenText(el);
+    const value=read(dom).observation;
+    assert.equal(value.evidence_scope,"seb_account_upcoming");
+    assert.deepEqual(value.records.map(r=>[r.counterparty,r.amount_minor,r.payment_state]),[["Invented membership","7416","scheduled"]]);
+  } finally { dom.window.close(); }
+});
+
+test("wrong group, inconsistent group length and missing debit column cannot import ledger history",()=>{
+  for (const html of [detailView(3),detailView(1),detailView().replace("Kommande transaktioner","Historik"),
+    detailView().replace("<th>Uttag</th>","<th>Saldo</th>"),detailView().replace(detailRow("Invented membership","0","−74,16"),"")]) {
+    assert.equal(probe(html).ok,false);
+  }
+});

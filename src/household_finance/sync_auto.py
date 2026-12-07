@@ -19,7 +19,7 @@ from .import_service import _commit_in_session, _preview_in_session, record_iden
 from .models import Account
 from .sync_models import SyncMatch
 from .sync_relations import mailbox_alias_ids, mailbox_counterpart
-from .sync_schema import UPCOMING_PROVENANCE, UPCOMING_REASON, UPCOMING_SCOPE
+from .sync_schema import UPCOMING_EVIDENCE
 
 
 AUTO_PARSER_VERSION = "extension-auto-v1"
@@ -287,7 +287,7 @@ def _batch(capability, draft, records, *, fallback_currency, pending_review=Fals
                 "scope": {"source_account_alias": capability.source_account_alias},
                 "coverage": {"state": "partial", "rows_observed": len(records),
                              "displayed_total": None, "pagination_state": "unknown",
-                             "reason": UPCOMING_REASON if draft.observation.get("evidence_scope") == UPCOMING_SCOPE
+                             "reason": UPCOMING_EVIDENCE[draft.observation["evidence_scope"]][0] if draft.observation.get("evidence_scope") in UPCOMING_EVIDENCE
                              else "Visible rows only; absence never proves payment or deletion."},
                 "records": records, "warnings": warnings}]}
 
@@ -472,13 +472,14 @@ def automatically_import(session, capability, draft):
                         break
                     action = "updated"
                     value["observed_at"] = draft.observed_at.isoformat()
-            if draft.observation.get("evidence_scope") == UPCOMING_SCOPE and action != "unchanged":
+            if draft.observation.get("evidence_scope") in UPCOMING_EVIDENCE and action != "unchanged":
+                provenance = UPCOMING_EVIDENCE[draft.observation["evidence_scope"]][1]
                 assumptions = value.setdefault("assumptions", [])
-                if UPCOMING_PROVENANCE not in assumptions:
+                if provenance not in assumptions:
                     if len(assumptions) >= 10:
                         failure = "IMPORT_CONFLICT"
                         break
-                    assumptions.append(UPCOMING_PROVENANCE)
+                    assumptions.append(provenance)
             if previous is None or draft.observed_at >= previous.observed_at:
                 group_records.append(value)
             group_memory.append((identity, occurrence, record_id))
