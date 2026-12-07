@@ -5,6 +5,7 @@ from alembic import context
 from household_finance.models import Base
 from household_finance import import_models  # noqa: F401: register versioned import tables
 from household_finance import sync_models  # noqa: F401: register private sync tables
+from household_finance import budget  # noqa: F401: register monthly budget targets
 from household_finance import spending  # noqa: F401: register spending tables
 
 

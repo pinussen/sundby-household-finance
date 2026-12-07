@@ -321,7 +321,7 @@ def test_0005_upgrade_keeps_old_tokens_finances_drafts_and_matching(storage):
     assert replacement["capability"]["invoice_source_account_alias"] == "invented-migration-scope"
     assert (settings.data_dir / MASTER_FILENAME).stat().st_mode & 0o777 == 0o600
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0013_financial_history"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0014_budget_targets"
     if database.engine.dialect.name == "sqlite":
         with database.engine.connect() as connection:
             assert list(connection.execute(text("PRAGMA foreign_key_check"))) == []

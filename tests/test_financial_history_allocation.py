@@ -180,7 +180,7 @@ def test_internal_transfer_pairs_require_both_classified_and_mutual_uniqueness()
         return SimpleNamespace(id=id,account_id=account,amount_minor=value,currency="SEK",booked_on=day),kind
     a=entry("a","one",-10000)
     b=entry("b","two",10000)
-    assert _paired_transfers([a,b])=={"a","b"}
+    assert _paired_transfers([a,b])=={"a":"b","b":"a"}
     assert not _paired_transfers([a,entry("c","two",10000,kind="unknown")])
     assert not _paired_transfers([a,b,entry("c","three",10000)])
     assert not _paired_transfers([a,entry("c","one",10000)])
@@ -264,3 +264,35 @@ def test_daily_flows_and_reconstructed_balances_per_account(storage, reverse_row
         assert account["points"][1] == {
             "date": DAY.isoformat(), "amount_minor": opening_minor + net_minor, "kind": "reconstructed",
         }
+
+
+def test_flow_review_uses_chart_pairs_and_keeps_shared_references_visible(storage):
+    from household_finance.financial_history import flow_transactions
+
+    db, _ = storage
+    end = date(2030, 12, 1)
+    for bank, letter, day, value in [("seb", "a", "2030-11-30", "-12.00"), ("nordea", "b", "2030-12-01", "12.00")]:
+        import_booked(db, {"version": 1, "transport": "enable-banking",
+            "account": {"alias": bank + "-bank-" + letter * 32, "kind": "bank", "currency": "SEK"},
+            "transactions": [
+                {"source_id": "invented-transfer", "merchant": "Invented transfer", "booked_on": day,
+                 "amount": value, "currency": "SEK", "type": "transfer"},
+                {"source_id": "invented-shared", "merchant": "Invented shop", "booked_on": end.isoformat(),
+                 "amount": "-5.00", "currency": "SEK", "type": "purchase"},
+            ]})
+    report = history_report(db, end, 30)
+    debit = next(a for a in report["accounts"] if a["label"].startswith("SEB"))
+    page = flow_transactions(db, end, 30, "2030-11", debit["id"], match_filter="paired")
+    assert page["total"] == 1
+    outgoing = page["rows"][0]
+    assert outgoing["amount_minor"] == -1200
+    assert outgoing["peer"]["amount_minor"] == 1200
+    assert outgoing["peer"]["date"] == "2030-12-01"
+    assert outgoing["peer"]["account"].startswith("Nordea")
+    shared = flow_transactions(db, end, 30, "", match_filter="shared")
+    assert shared["total"] == 2
+    assert all(r["shared_reference"] and r["peer"] is None for r in shared["rows"])
+    all_rows = flow_transactions(db, end, 30, "")["rows"]
+    assert sum(r["amount_minor"] for r in all_rows if not r["peer"]) == -1000
+    assert sum(m["outgoing_minor"] - m["paired_out_minor"] for m in report["months"]) == 1000
+    assert flow_transactions(db, end, 30, "", offset=2)["rows"] == all_rows[2:]

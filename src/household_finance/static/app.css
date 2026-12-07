@@ -97,3 +97,6 @@
   .brand-logo{width:26px;height:26px}
   .topbar .quiet{padding:7px 5px}
 }
+
+#status-banks{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#status-banks .badge,#status-banks small{white-space:nowrap;font-size:11px;line-height:1.2;padding:3px 5px}
