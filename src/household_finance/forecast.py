@@ -526,6 +526,24 @@ def build_overview(
         if difference and (available_balance.get("reservations_included") is not True or difference != held):
             warn("BALANCE_DIFFERENCE_UNRECONCILED", available_balance)
 
+    # A fully covered actual bank debit resolves a missing status on an
+    # order, but not any other disputed identity or link. Keep this a
+    # projection: the observed bank label remains unchanged in storage.
+    for payment in payments.values():
+        value=_amount(payment)
+        if (_status_only_review(payment) and payment.get("payment_state")=="unknown"
+                and value is not None and value>0 and settled_by_payment[_id(payment)]==value
+                and any(tx.get("linked_payment_id")==_id(payment) and _trusted(tx)
+                        and tx.get("record_type")=="booked_transaction"
+                        and tx.get("evidence_kind")=="statement_import"
+                        and _day(tx.get("booked_date")) is not None
+                        and _day(tx.get("booked_date"))<=as_of
+                        and _amount(tx)==value for tx in actuals)):
+            payment["needs_review"]=False
+            warnings[:]=[warning for warning in warnings if not (
+                warning.get("record_id")==_id(payment)
+                and warning["code"] in {"UNKNOWN_STATUS","MATCH_REVIEW_REQUIRED"})]
+
     scheduled_by_invoice = defaultdict(int)
     linked_payments = defaultdict(list)
     for payment in payments.values():
