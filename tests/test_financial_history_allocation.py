@@ -220,3 +220,47 @@ def test_flow_report_per_account_and_fixed_forecast_subset(storage):
     assert subset["forecast"][0]["amount_minor"]==90000
     assert report["forecast"][0]["amount_minor"] is None
     assert next(a for a in report["accounts"] if a["id"]==account_id)["months"][0]["outgoing_minor"]==10000
+
+
+@pytest.mark.parametrize("reverse_rows", [False, True], ids=["debit-first", "credit-first"])
+def test_daily_flows_and_reconstructed_balances_per_account(storage, reverse_rows):
+    db, _ = storage
+    opening = datetime(2030, 11, 24, 12, tzinfo=timezone.utc)
+    closing = opening + timedelta(days=2)
+    opening_minor = 50000
+    entries = [
+        ("seb-bank-" + "a" * 32, "-100.00", -10000),
+        ("nordea-bank-" + "b" * 32, "100.00", 10000),
+    ]
+    if reverse_rows:
+        entries.reverse()
+
+    expected_by_id = {}
+    for alias, amount, net_minor in entries:
+        import_booked(db, {
+            "version": 1, "transport": "enable-banking",
+            "account": {"alias": alias, "kind": "bank", "currency": "SEK"},
+            "transactions": [{"source_id": "invented-booking", "merchant": "Invented transfer",
+                              "booked_on": DAY.isoformat(), "amount": amount,
+                              "currency": "SEK", "type": "transfer"}],
+        })
+        with db.session() as session:
+            account_id = session.scalar(select(FinancialAccount.id).where(FinancialAccount.alias == alias))
+            expected_by_id[account_id] = net_minor
+            for stamp, balance in [(opening, opening_minor), (closing, opening_minor + net_minor)]:
+                session.add(FinancialBalance(account_id=account_id, observed_at=stamp,
+                                             balance_type="booked", amount_minor=balance))
+            session.add(FinancialCoverage(account_id=account_id, start_on=opening.date(),
+                                          end_on=closing.date() + timedelta(days=1),
+                                          observed_at=closing + timedelta(days=1), accepted=1, skipped=0))
+
+    report = history_report(db, closing.date(), 3)
+    assert [p["net_minor"] for p in report["net_points"]] == [0, 0, 0]
+    assert {a["id"] for a in report["accounts"]} == set(expected_by_id)
+    for account in report["accounts"]:
+        net_minor = expected_by_id[account["id"]]
+        assert [p["net_minor"] for p in account["net_points"]] == [0, net_minor, 0]
+        assert [p["amount_minor"] for p in account["net_points"]] == [0, net_minor, net_minor]
+        assert account["points"][1] == {
+            "date": DAY.isoformat(), "amount_minor": opening_minor + net_minor, "kind": "reconstructed",
+        }

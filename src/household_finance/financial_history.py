@@ -178,7 +178,7 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0,needs=None):
         months=defaultdict(_empty_month)
         account_months=defaultdict(lambda:defaultdict(_empty_month))
         classified=[]
-        for tx,acct in rows:
+        for tx,_ in rows:
             auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
             classified.append((tx,tx.manual_event_type or auto))
         paired=_paired_transfers(classified)
@@ -189,7 +189,7 @@ def history_report(database,end,days,*,forecasts=None,unassigned=0,needs=None):
             reference_accounts[(tx.source_id,tx.currency,tx.amount_minor,tx.booked_on)].add(tx.account_id)
         shared_references=sum(len(v)>1 for v in reference_accounts.values())
         for tx,event in classified:
-            flows[acct.id][tx.booked_on]+=tx.amount_minor
+            flows[tx.account_id][tx.booked_on]+=tx.amount_minor
             month=tx.booked_on.strftime("%Y-%m")
             incoming=tx.amount_minor>0
             suffix="in" if incoming else "out"
