@@ -1,0 +1,153 @@
+"""Historical cash flows for physical bank accounts; never a bill-plan sum."""
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+import re
+from sqlalchemy import select
+from .spending import FinancialAccount, FinancialBalance, FinancialCoverage, SpendingTransaction, LearnedSpendingRule, _learned_key, _automatic
+from .spending_evidence import evidence_for_month, display_alias
+from .import_models import RecordObservation, CurrentRecord
+
+LOCAL=ZoneInfo("Europe/Stockholm")
+BANK_ALIAS=re.compile(r"(?:seb|nordea)-bank-[a-f0-9]{32}")
+
+
+def record_sync(database,batches,snapshots,start,end):
+    """Called only after successful transaction and plan balance imports."""
+    with database.session() as db:
+        accounts={a.alias:a for a in db.scalars(select(FinancialAccount))}
+        for payload,report in batches:
+            a=accounts[payload["account"]["alias"]]
+            if a.kind!="bank":continue
+            db.add(FinancialCoverage(account_id=a.id,start_on=start,end_on=end,
+                observed_at=datetime.now(timezone.utc),accepted=report["accepted"],
+                skipped=report["skipped_or_duplicate"]))
+        for alias,row in snapshots:
+            a=accounts[alias]
+            observed=datetime.fromisoformat(row["observed_at"])
+            exists=db.scalar(select(FinancialBalance).where(FinancialBalance.account_id==a.id,
+                FinancialBalance.observed_at==observed,FinancialBalance.balance_type==row["balance_type"]))
+            if not exists:
+                db.add(FinancialBalance(account_id=a.id,observed_at=observed,
+                    effective_at=datetime.fromisoformat(row["effective_at"]) if row.get("effective_at") else None,
+                    balance_type=row["balance_type"],amount_minor=row["amount_minor"]))
+
+
+def _day(instant):
+    return instant.astimezone(LOCAL).date()
+
+
+def _snapshots(db,accounts,end):
+    by_alias={a.alias:a.id for a in accounts}
+    result=defaultdict(dict)
+    def add(aid,observed,effective,amount):
+        if observed is None or _day(observed)>end:return
+        instant=effective or observed
+        day=_day(instant)
+        if day>end:return
+        previous=result[aid].get(day)
+        candidate=(instant,observed,amount)
+        if not previous or candidate[:2]>previous[:2]:
+            result[aid][day]=candidate
+        elif candidate[:2]==previous[:2] and candidate[2]!=previous[2]:
+            result[aid][day]=(instant,observed,None)
+    for row in db.scalars(select(FinancialBalance).where(FinancialBalance.balance_type=="booked")):
+        if row.account_id in by_alias.values():
+            add(row.account_id,row.observed_at,row.effective_at,row.amount_minor)
+    # Existing immutable import observations can contain older snapshots
+    # for real bank accounts. Never reuse arbitrary manual plan balances.
+    for obs in db.scalars(select(RecordObservation).join(CurrentRecord,
+                RecordObservation.record_id==CurrentRecord.record_id).where(CurrentRecord.record_type=="balance")):
+        row=obs.data
+        source=row.get("source","")
+        if source not in {"enable-banking-seb","enable-banking-nordea"} or row.get("balance_type")!="booked":continue
+        ref=row.get("source_record_id","")
+        if not ref.endswith(":booked"):continue
+        alias=ref.removesuffix(":booked")
+        if alias not in by_alias or not alias.startswith(source.removeprefix("enable-banking-")+"-"):continue
+        try:
+            amount=row["amount_minor"]
+            if type(amount) is not int:continue
+            add(by_alias[alias],datetime.fromisoformat(row["observed_at"]),
+                datetime.fromisoformat(row["effective_at"]) if row.get("effective_at") else None,amount)
+        except (KeyError,ValueError,TypeError):continue
+    return result
+
+
+def _series(snapshots,coverage,flows,start,end):
+    """Only reconstruct between consistent observed anchors, never infer
+    an opening balance or extrapolate an incomplete statement window."""
+    points={}
+    for day,(_,_,amount) in snapshots.items():
+        if amount is not None:points[day]=(amount,"observed")
+    covered=set()
+    for window in coverage:
+        if window.skipped:continue
+        # The current day of a fetch can be partial.
+        first=max(start,window.start_on)
+        last=min(end,window.end_on-timedelta(days=1))
+        if last>=first:
+            covered.update(first+timedelta(days=i) for i in range((last-first).days+1))
+    anchors=sorted(d for d in points if start<=d<=end)
+    for left,right in zip(anchors,anchors[1:]):
+        if (right-left).days<2:continue
+        # Both endpoints must reconcile using daily booked flows, and
+        # there must be coverage for all days in the interval.
+        days=[left+timedelta(days=i) for i in range(1,(right-left).days+1)]
+        if not all(d in covered for d in days):continue
+        if points[left][0]+sum(flows.get(d,0) for d in days)!=points[right][0]:continue
+        value=points[left][0]
+        for day in days[:-1]:
+            value+=flows.get(day,0)
+            points[day]=(value,"reconstructed")
+    return points
+
+
+def history_report(database,end,days):
+    start=end-timedelta(days=days-1)
+    timeline=[start+timedelta(days=i) for i in range(days)]
+    with database.session() as db:
+        accounts=[a for a in db.scalars(select(FinancialAccount).where(FinancialAccount.kind=="bank",
+            FinancialAccount.currency=="SEK").order_by(FinancialAccount.alias)) if BANK_ALIAS.fullmatch(a.alias)]
+        ids=[a.id for a in accounts]
+        snapshots=_snapshots(db,accounts,end)
+        coverage=defaultdict(list)
+        for row in db.scalars(select(FinancialCoverage).where(FinancialCoverage.account_id.in_(ids),
+                FinancialCoverage.end_on>=start)):
+            coverage[row.account_id].append(row)
+        rows=db.execute(select(SpendingTransaction,FinancialAccount).join(FinancialAccount)
+            .where(SpendingTransaction.account_id.in_(ids),SpendingTransaction.transport=="enable-banking",
+                SpendingTransaction.booked_on>=start,SpendingTransaction.booked_on<=end)
+            .limit(100001)).all()
+        if len(rows)>100000:raise ValueError("SPENDING_REPORT_TOO_LARGE")
+        evidence,labels=evidence_for_month(db,rows,accounts)
+        learned={(r.account_id,r.merchant_key,r.direction):r for r in db.scalars(select(LearnedSpendingRule))}
+        flows=defaultdict(lambda:defaultdict(int))
+        months=defaultdict(lambda:{"incoming_minor":0,"outgoing_minor":0,"transfer_in_minor":0,"transfer_out_minor":0,"unknown_in_minor":0,"unknown_out_minor":0})
+        for tx,acct in rows:
+            flows[acct.id][tx.booked_on]+=tx.amount_minor
+            month=tx.booked_on.strftime("%Y-%m")
+            row=months[month]
+            incoming=tx.amount_minor>0
+            suffix="in" if incoming else "out"
+            row["incoming_minor" if incoming else "outgoing_minor"]+=abs(tx.amount_minor)
+            auto,_=_automatic(tx,evidence.get(tx.id),learned.get(_learned_key(tx)))
+            event=tx.manual_event_type or auto
+            if event=="transfer":row["transfer_"+suffix+"_minor"]+=abs(tx.amount_minor)
+            if event=="unknown":row["unknown_"+suffix+"_minor"]+=abs(tx.amount_minor)
+        reports=[]
+        for a in accounts:
+            points=_series(snapshots[a.id],coverage[a.id],flows[a.id],start,end)
+            reports.append({"id":a.id,"label":labels.get(a.id,display_alias(a.alias)),
+                "points":[{"date":d.isoformat(),"amount_minor":points[d][0] if d in points else None,
+                           "kind":points[d][1] if d in points else "missing"} for d in timeline]})
+        total=[]
+        for i,d in enumerate(timeline):
+            values=[a["points"][i] for a in reports]
+            complete=bool(values) and all(v["amount_minor"] is not None for v in values)
+            total.append({"date":d.isoformat(),"amount_minor":sum(v["amount_minor"] for v in values) if complete else None,
+                "kind":("reconstructed" if any(v["kind"]=="reconstructed" for v in values) else "observed") if complete else "missing",
+                "covered_accounts":sum(v["amount_minor"] is not None for v in values)})
+        return {"from":start.isoformat(),"to":end.isoformat(),"accounts":reports,"total":total,
+            "months":[{"month":month,**values} for month,values in sorted(months.items())],
+            "scope_note":"Importerade SEK-bankkonton. Kreditkort ingår inte. Bruttoflöden är inte samma sak som inkomster och konsumtion; klassificerade överföringar visas separat. Täckningen kan vara ofullständig."}

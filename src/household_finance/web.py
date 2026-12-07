@@ -446,6 +446,13 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         except ValueError as exc:
             raise amex_error(exc) from None
 
+    @app.get("/api/financial-history")
+    def history(days: int=90, _user=Depends(current_user)):
+        if days not in {30,90,180,365}:
+            raise WebError("INVALID_FORECAST_SETTINGS")
+        from .financial_history import history_report
+        return _reply(history_report(database,datetime.now(ZoneInfo("Europe/Stockholm")).date(),days))
+
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):
         if not re.fullmatch(r"\d{4}-\d{2}", month):
