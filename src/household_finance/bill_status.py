@@ -26,9 +26,26 @@ def build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_i
                  "direction":"out","booked_dates":[]})
         for item in invoice.get("sources",[]):
             row["evidence"].append({"record_type":"invoice",**item})
+    # A reviewed booked transaction may be the explicit bridge between
+    # a previously unlinked order and a later invoice. Combine the two
+    # display rows only when the bridge is trusted and fully covers both.
+    bridges=defaultdict(set)
+    for tx in actuals:
+        pid,iid=tx.get("linked_payment_id"),tx.get("linked_invoice_id")
+        payment=payments.get(pid)
+        invoice=by_id.get(iid)
+        day=_day(tx.get("booked_date"))
+        if (payment and invoice and iid in index and not payment.get("linked_invoice_id")
+                and _trusted(tx) and _trusted(payment) and day and day<=as_of
+                and tx.get("direction")=="out"
+                and _amount(tx)==_amount(payment)==_amount(invoice)
+                and _amount(tx) is not None and _amount(tx)>0
+                and tx.get("currency","SEK")==payment.get("currency","SEK")==invoice.get("currency","SEK")):
+            bridges[pid].add(iid)
     for payment in payments.values():
         rid=_id(payment)
-        target=index.get(payment.get("linked_invoice_id"))
+        bridge=bridges.get(rid,set())
+        target=index.get(payment.get("linked_invoice_id") or (next(iter(bridge)) if len(bridge)==1 else None))
         # Keep a disputed link visible as separate evidence, not a hidden
         # outgoing payment. The existing forecast remains conservative.
         if target is not None and _trusted(payment):
