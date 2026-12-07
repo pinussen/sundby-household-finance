@@ -106,6 +106,31 @@ def purge_expired_reviews(database):
                 db.delete(row)
 
 
+def _review_scope(db,plan_id,bank):
+    """Include only still-unallocated foreign inbox invoices. Never borrow
+    another plan's payment orders or existing settlement evidence."""
+    from .invoice_allocation import _intake
+    from .invoice_identity import _safe
+    from .models import PlanArchive
+    from .import_service import LINK_TYPES
+    archived=set(db.scalars(select(PlanArchive.account_id)))
+    rows=[{**r.data,"conflicted":r.conflicted} for r in db.scalars(select(CurrentRecord))]
+    linked={r.get(field) for r in rows for _,field in LINK_TYPES.values()}-{None}
+    local=[r for r in rows if r.get("account_id")==plan_id]
+    foreign=[r for r in rows if r.get("account_id")!=plan_id
+        and r.get("account_id") not in archived and _intake(r) and _safe(r)
+        and r.get("source") in {bank,"kivra","amex-pdf"} and r.get("invoice_state")!="cancelled"
+        and r.get("record_id") not in linked
+        and not any(r.get(field) for _,field in LINK_TYPES.values())]
+    # Do not let a second source observation of a local invoice silently
+    # become a separate obligation in another plan.
+    from .invoice_identity import _compatible
+    foreign=[r for r in foreign if not any(other.get("record_type")=="invoice"
+        and other.get("record_id")!=r.get("record_id")
+        and _compatible({**r,"account_id":other.get("account_id")},other) for other in rows)]
+    return local+foreign,{r["record_id"] for r in foreign}
+
+
 def preview_review(database, settings, plan_id, username, *, days=90, environ=None):
     with bank_lock(settings) as root:
         with database.session() as db:
@@ -127,8 +152,7 @@ def preview_review(database, settings, plan_id, username, *, days=90, environ=No
         bank = session.get("bank","seb")
         with database.session() as db:
             revision = db.get(ImportRevision,1).revision
-            current = [{**r.data,"conflicted":r.conflicted} for r in db.scalars(
-                select(CurrentRecord).where(CurrentRecord.account_id==plan_id))]
+            current,foreign = _review_scope(db,plan_id,bank)
             entries = []
             _, counts = match_bookings(payload["transactions"],current,alias=account["alias"],
                                       plan_id=plan_id,observed=observed,bank=bank,review=entries)
@@ -196,7 +220,17 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
             collection=batch["collections"][0]
             collection["records"]=records
             collection["coverage"]["rows_observed"]=len(records)
-            saved=_preview_in_session(db,batch,plan_id,_actor(username),confirm_account_mapping=True)
+            # Recheck the foreign invoice scope under the unchanged import revision.
+            _,foreign=_review_scope(db,plan_id,session.get("bank","seb"))
+            from .import_service import record_identity
+            selected_foreign=set()
+            for record in records:
+                link=record.get("linked_invoice")
+                if not link:continue
+                rid=record_identity(link["source"],link["source_user_alias"],plan_id,"invoice",link["source_record_id"])
+                if rid in foreign:selected_foreign.add(rid)
+            saved=_preview_in_session(db,batch,plan_id,_actor(username),confirm_account_mapping=True,
+                                      cross_plan_invoices=selected_foreign)
             if saved["revision"]!=draft.revision or saved["counts"]["new"]!=len(records):
                 raise ImportError("PREVIEW_STALE")
             if any(r["needs_review"] or r.get("match_state")!="linked" for r in saved["records"]):

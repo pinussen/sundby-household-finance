@@ -161,7 +161,7 @@ def _retain_links(record, previous):
     record["warnings"] = list(dict.fromkeys(record["warnings"]))
 
 
-def _plan(session, batch, account, confirmed_mapping):
+def _plan(session, batch, account, confirmed_mapping, *, cross_plan_invoices=frozenset()):
     scoped_accounts = {
         collection["scope"]["source_account_alias"] for collection in batch["collections"]
         if collection["scope"]["source_account_alias"] is not None
@@ -215,8 +215,15 @@ def _plan(session, batch, account, confirmed_mapping):
                 select(CurrentRecord).where(CurrentRecord.record_id.in_(retained_ids))
             )
         })
-    if any(row.account_id != account.id for row in current.values()):
-        raise ImportError("ACCOUNT_CONFLICT")
+    for row in current.values():
+        if row.account_id==account.id:
+            continue
+        if (row.record_id not in cross_plan_invoices or row.record_type!="invoice"
+                or row.record_id in ids or row.conflicted
+                or any(record["record_type"]!="booked_transaction"
+                       for record in records if record.get("linked_invoice_id")==row.record_id)
+                or not any(record.get("linked_invoice_id")==row.record_id for record in records)):
+            raise ImportError("ACCOUNT_CONFLICT")
     known = set(current) | set(ids)
     counts = Counter({"new": 0, "updated": 0, "unchanged": 0, "older": 0, "conflicts": 0})
     warnings = {"ACCOUNT_MAPPING_CONFIRMED"} if mapping_needed else set()
@@ -266,6 +273,7 @@ def preview_import(
 
 def _preview_in_session(
     session, payload, account_id, actor, *, confirm_account_mapping=False,
+    cross_plan_invoices=frozenset(),
 ):
     """Reuse import planning inside a caller's atomic review transaction."""
     _actor(actor)
@@ -286,7 +294,10 @@ def _preview_in_session(
     revision = session.get(ImportRevision, 1)
     if revision is None:
         raise ImportError("IMPORT_SCHEMA_NOT_READY")
-    plan = _plan(session, batch, account, confirm_account_mapping)
+    if cross_plan_invoices and (batch["parser_version"]!="enable-banking-reconcile-web-v1"
+            or not actor.startswith("bank-review:") or batch["source"] not in {"enable-banking-seb","enable-banking-nordea"}):
+        raise ImportError("ACCOUNT_CONFLICT")
+    plan = _plan(session, batch, account, confirm_account_mapping,cross_plan_invoices=cross_plan_invoices)
     preview = ImportPreview(
         id=str(uuid4()), account_id=account_id, actor=actor, payload_hash=digest,
         revision=revision.revision, payload=batch, plan=plan, created_at=now,
