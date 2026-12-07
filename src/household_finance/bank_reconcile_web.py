@@ -93,6 +93,7 @@ def _public_review(entries,plan_names=None):
     for index, entry in enumerate(entries):
         result.append({"index":index, "transaction":entry["transaction"],
                        "status":entry["status"],"reason":entry["reason"],
+                       "linked":[public_target(r) for r in entry.get("linked",[])],
                        "candidates":[public_target(r) for r in entry["candidates"]],
                        "candidates_truncated":entry.get("candidates_truncated",False),
                        "choices":[{"index":i,"matches":[public_target(r) for r in option["matches"]],"evidence":option["evidence"]}
@@ -237,14 +238,17 @@ def commit_review(database, settings, plan_id, username, preview_id, selections)
             collection["records"]=records
             collection["coverage"]["rows_observed"]=len(records)
             # Recheck the foreign invoice scope under the unchanged import revision.
-            _,foreign,_,_=_review_scope(db,plan_id,session.get("bank","seb"))
+            scoped,foreign,_,_=_review_scope(db,plan_id,session.get("bank","seb"))
             from .import_service import record_identity
             selected_foreign=set()
+            prior_links = {r["source_record_id"]:r.get("linked_invoice_id") for r in scoped
+                           if r.get("account_id")==plan_id and r.get("source")==batch["source"]
+                           and r.get("source_user_alias")==ACTOR and r["record_type"]=="booked_transaction"}
             for record in records:
                 link=record.get("linked_invoice")
                 if not link:continue
                 rid=record_identity(link["source"],link["source_user_alias"],plan_id,"invoice",link["source_record_id"])
-                if rid in foreign:selected_foreign.add(rid)
+                if rid in foreign or prior_links.get(record["source_record_id"])==rid:selected_foreign.add(rid)
             saved=_preview_in_session(db,batch,plan_id,_actor(username),confirm_account_mapping=True,
                                       cross_plan_invoices=selected_foreign)
             if (saved["revision"]!=draft.revision or saved["counts"]["new"]!=len(records)-expected_updates

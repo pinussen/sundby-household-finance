@@ -227,6 +227,29 @@ def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enr
     assert review(debit_id)["counts"]["already_imported"]==3
     with database.session() as db:
         assert all(not p["can_archive"] for p in summaries(db,{}))
+    # The inverse arrival order also preserves the original cross-plan invoice.
+    batch["batch_id"] = "invented-late-draft"
+    batch["collections"][0]["records"][0].update(source_record_id="late-order",
+        counterparty="Invented Optics", amount_minor=20300, payment_state="draft")
+    new_draft = preview_import(database,batch,debit_id,"tester",confirm_account_mapping=True)
+    commit_import(database,new_draft["preview_id"],"tester")
+    later = review(debit_id)
+    row = later["rows"][0]
+    assert row["status"] == "needs_review" and row["reason"] == "existing_booking_order"
+    assert [target["record_type"] for target in row["linked"]] == ["invoice"]
+    assert len(row["choices"]) == 1
+    bank_reconcile_web.commit_review(database,settings,debit_id,"tester",later["preview_id"],
+                                     [{"row":row["index"], "choice":0}])
+    final = review(debit_id)["rows"][0]
+    assert final["status"] == "already_imported" and not final["choices"]
+    assert [target["record_type"] for target in final["linked"]] == ["payment","invoice"]
+    stored = {pid:load_account_data(database,pid) for pid in (inbox_id,debit_id)}
+    assert sum(r["record_type"]=="booked_transaction" for r in stored[debit_id]["records"]) == 3
+    projected,_,_ = project(stored,as_of=today,verified_plans={})
+    final_rows = build_overview(projected[debit_id]["records"],[],as_of=today)["status_rows"]
+    assert len(final_rows) == 3 and all(r["status"]=="booked" for r in final_rows)
+    assert {e["record_type"] for e in next(r for r in final_rows if r["amount_minor"]==20300)["evidence"]} == {
+        "booked_transaction","invoice","payment"}
     # Generic imports still cannot forge a cross-plan settlement.
     with pytest.raises(ImportError,match="ACCOUNT_CONFLICT"):
         put(database,debit_id,"enable-banking-nordea","booked_transaction",

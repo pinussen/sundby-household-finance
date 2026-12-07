@@ -248,9 +248,22 @@ function viewArchivedPlan(id){
   window.financeTabs?.show("overview");
   void safely(refresh);
 }
+const billPriority = {failed:0, needs_review:1, action_required:2, draft:3, status_unknown:4,
+  scheduled:5, cancelled:6, booked:7, paid:7, completed:7};
+function compareBills(a,b){
+  const priority = row => billPriority[row.status] ?? (row.action_required ? 2 : 5);
+  const rank = priority(a);
+  if(rank!==priority(b))return rank-priority(b);
+  const date = row => (rank===7 ? row.booked_dates?.slice().sort().at(-1) : null)
+    || row.invoice_due_date || row.bank_payment_dates?.slice().sort()[0];
+  const left=date(a), right=date(b);
+  if(left && right && left!==right)return rank===7 ? right.localeCompare(left) : left.localeCompare(right);
+  if(Boolean(left)!==Boolean(right))return left ? -1 : 1;
+  return (a.counterparty||"").localeCompare(b.counterparty||"","sv");
+}
 function renderInvoices() {
   const body=$("invoice-rows");body.replaceChildren();const filter=$("invoice-filter").value;
-  for(const item of [...(overview.status_rows||overview.invoices||[]),...(overview.unassigned?.status_rows||overview.unassigned?.invoices||[])]) {
+  for(const item of [...(overview.status_rows||overview.invoices||[]),...(overview.unassigned?.status_rows||overview.unassigned?.invoices||[])].sort(compareBills)) {
     if(filter==="action"&&!item.action_required)continue;
     if(filter==="unassigned"&&item.allocation?.kind!=="unassigned")continue;
     if(filter==="learned"&&item.allocation?.kind!=="learned")continue;
