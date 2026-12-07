@@ -261,11 +261,11 @@ def balance_binding(session, alias, plan_id):
     return {**mappings, alias: plan_id}
 
 
-def balance_batches(client, session):
+def balance_batches(client, session, *, snapshots=None):
     mappings = session.get("balance_bindings", {})
     if not isinstance(mappings, dict) or len(set(mappings.values())) != len(mappings):
         raise ValueError("BANKING_BALANCE_BINDING_CONFLICT")
-    if not mappings:
+    if not mappings and (snapshots is None or session.get("balance_access") is not True):
         return []
     if session.get("balance_access") is not True:
         raise ValueError("BANKING_BALANCE_CONSENT_REQUIRED")
@@ -273,14 +273,31 @@ def balance_batches(client, session):
     if not set(mappings).issubset(accounts):
         raise ValueError("BANKING_BOUND_ACCOUNT_MISSING")
     result = []
-    for alias, plan in sorted(mappings.items()):
-        _uuid(plan)
+    aliases=sorted(accounts) if snapshots is not None else sorted(mappings)
+    for alias in aliases:
+        plan=mappings.get(alias)
+        if plan is not None:
+            _uuid(plan)
         account = accounts[alias]
-        raw = client.balances(account)
+        try:
+            raw = client.balances(account)
+        except Exception as exc:
+            # A missing optional balance must not prevent transaction
+            # imports for this bank. 429 is different: respect the shared
+            # bank cooldown and do not send further requests.
+            if plan is not None or _error_code(exc)=="ENABLE_BANKING_HTTP_429":
+                raise
+            continue
         observed = datetime.now(timezone.utc)
         rows = adapt_balances(raw, alias=alias, currency=account["currency"], observed_at=observed)
         if not rows:
-            raise ValueError("BANKING_NO_SUPPORTED_BALANCES")
+            if plan is not None:
+                raise ValueError("BANKING_NO_SUPPORTED_BALANCES")
+            continue
+        if snapshots is not None:
+            snapshots.extend((alias,row) for row in rows)
+        if plan is None:
+            continue
         timestamp = observed.isoformat()
         result.append((plan, {
             "schema_version":"1", "batch_id":"enable-banking-"+str(uuid4()),
@@ -381,7 +398,8 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
     today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
     start, end = sync_window(session, today, initial_days, overlap_days)
     transactions = fetch_batches(client, session, start, end)
-    balances = balance_batches(client, session)
+    snapshots=[]
+    balances = balance_batches(client, session, snapshots=snapshots)
     # Validate all destination plans before writing any balances.
     with database.session() as db:
         if any(db.get(Account, plan) is None for plan, _ in balances):
@@ -399,6 +417,8 @@ def run_sync(client, database, directory, session, *, initial_days=90, overlap_d
         receipt = commit_import(database, preview["preview_id"], "local-enable-banking")
         if receipt["counts"].get("conflicts", 0):
             raise ValueError("BANKING_BALANCE_IMPORT_CONFLICT")
+    from .financial_history import record_sync
+    record_sync(database,transactions,snapshots,start,end)
     # Atomic owner-only checkpoint; on any error the previous successful
     # checkpoint remains, so retries replay the overlap using stable IDs.
     result = {"result":"BANKING_SYNC_DONE","accounts":len(transactions),"balance_accounts":len(balances),

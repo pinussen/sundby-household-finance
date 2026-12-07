@@ -1,7 +1,7 @@
 """Provider-neutral, idempotent import of synthetic or approved booked transactions."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import re
@@ -11,7 +11,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint, se
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base, _new_id
-from .types import MinorAmount, NonemptyText
+from .types import MinorAmount, NonemptyText, UTCDateTime
 
 IMPORT_VERSION = 1
 
@@ -24,6 +24,32 @@ class FinancialAccount(Base):
     alias: Mapped[str] = mapped_column(NonemptyText(100), nullable=False, unique=True)
     kind: Mapped[str] = mapped_column(String(8), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="SEK")
+
+
+class FinancialBalance(Base):
+    """Observed bank-account balance, independent of any bill plan."""
+    __tablename__ = "financial_balances"
+    __table_args__ = (
+        UniqueConstraint("account_id","observed_at","balance_type",name="uq_financial_balance_observation"),
+    )
+    id: Mapped[str] = mapped_column(NonemptyText(36),primary_key=True,default=_new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime(),nullable=False)
+    effective_at: Mapped[datetime | None] = mapped_column(UTCDateTime(),nullable=True)
+    balance_type: Mapped[str] = mapped_column(String(16),nullable=False)
+    amount_minor: Mapped[int] = mapped_column(MinorAmount(),nullable=False)
+
+
+class FinancialCoverage(Base):
+    """Successful bounded bank fetch; incomplete mappings cannot anchor reconstruction."""
+    __tablename__ = "financial_coverage"
+    id: Mapped[str] = mapped_column(NonemptyText(36),primary_key=True,default=_new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id",ondelete="RESTRICT"),nullable=False,index=True)
+    start_on: Mapped[date] = mapped_column(nullable=False)
+    end_on: Mapped[date] = mapped_column(nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime(),nullable=False)
+    accepted: Mapped[int] = mapped_column(nullable=False)
+    skipped: Mapped[int] = mapped_column(nullable=False)
 
 
 class SpendingTransaction(Base):
