@@ -149,6 +149,35 @@ def _status_only_unknown_order(record):
         and (not record.get("needs_review") or set(record.get("warnings",[]))=={"UNKNOWN_STATUS"}))
 
 
+def _draft_debits(rows, payments, today):
+    """Possible statement debits per usable Nordea draft on the bound account."""
+    drafts = defaultdict(list)
+    candidates = defaultdict(set)
+    for payment in payments:
+        if (payment.get("source") == "nordea" and payment.get("payment_state") == "draft"
+                and payment.get("evidence_kind") == "bank_ui" and payment.get("bank_payment_date")
+                and _usable(payment)):
+            drafts[(payment.get("amount_minor"), payment["currency"])].append(payment)
+    if not drafts:
+        return candidates
+    for row in rows:
+        amount = -int(Decimal(row["amount"]) * 100)
+        day = date.fromisoformat(row["booked_on"])
+        if amount <= 0 or day > today:
+            continue
+        ref = _ref(row.get("payment_reference"))
+        for payment in drafts.get((amount, row["currency"]), ()):
+            if not _booking_day_matches(day, date.fromisoformat(payment["bank_payment_date"])):
+                continue
+            other_ref = _ref(payment.get("reference"))
+            if ref and other_ref and other_ref != ref:
+                continue
+            if (ref and ref == other_ref or
+                    _recipient_match(row["merchant"], payment.get("counterparty"), bank="nordea")):
+                candidates[payment["record_id"]].add(row["source_id"])
+    return candidates
+
+
 def _link(record):
     return {"source_record_id":record["source_record_id"], "source":record["source"],
             "source_user_alias":record["source_user_alias"]}
@@ -164,8 +193,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
 
     Strong invoice evidence requires reference, amount and a close date.
     A signed payment from the same bank can alternatively match a known recipient variant,
-    amount and compatible booking date. Never match an unsigned order,
-    another bank's order, or a numeric amount by itself.
+    amount and compatible booking date. An unsigned Nordea order requires an
+    independent booked debit and an explicit choice in the manual review.
     """
     if bank not in {"seb","nordea"}:
         raise ValueError("BANKING_WRONG_PROVIDER")
@@ -203,6 +232,7 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                 occupied.add(payment["linked_invoice_id"])
     counts = Counter({"matched_payment":0, "matched_invoice":0, "already_imported":0,
                       "needs_review":0, "unmatched":0, "ignored_incoming":0})
+    draft_debits = _draft_debits(rows, payments, observed.astimezone(STOCKHOLM).date()) if review is not None and bank == "nordea" else {}
     proposals = []
     for row in rows:
         minor = int(Decimal(row["amount"]) * 100)
@@ -365,7 +395,14 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
                 manual_unknown=(bank=="nordea" and _status_only_unknown_order(p)
                     and (name_match(p) or ref_match(p)) and p.get("bank_payment_date")
                     and _booking_day_matches(day,date.fromisoformat(p["bank_payment_date"])))
-                if p.get("payment_state")!="scheduled" and p["record_id"] not in executed_without_entry and not manual_unknown:
+                if p.get("payment_state") == "draft":
+                    if ref_conflict(p):return "reference_conflict"
+                    debits = draft_debits.get(p["record_id"], set())
+                    if row["source_id"] not in debits:return "unsigned_order"
+                    if len(debits) > 1:return "multiple_bookings"
+                    if len(plausible_payments) != 1:return "multiple_plausible_orders"
+                    if len(plausible_invoices) > 1:return "invoice_link_review"
+                elif p.get("payment_state")!="scheduled" and p["record_id"] not in executed_without_entry and not manual_unknown:
                     return "unsigned_order"
                 if not _usable(p) and not manual_unknown:return "untrusted_order"
                 if ref_conflict(p):return "reference_conflict"
@@ -459,7 +496,8 @@ def match_bookings(rows, current, *, alias, plan_id, observed, bank="seb", revie
             if len(plausible_payments)>1:
                 entry["reason"]="multiple_plausible_orders"
             elif len(plausible_payments)==1 and not eligible_payments and entry["reason"]=="candidate_review":
-                entry["reason"]="booking_date_or_status"
+                entry["reason"]=("review_booked_draft" if plausible_payments[0].get("payment_state")=="draft"
+                                     else "booking_date_or_status")
             entry["status"]="needs_review" if nearby_payments or plausible_invoices or entry["options"] else "unmatched"
             counts["needs_review" if nearby_payments or plausible_invoices else "unmatched"] += 1
             continue

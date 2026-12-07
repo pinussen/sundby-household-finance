@@ -96,7 +96,9 @@ def evidence_for_month(session, spending_rows, accounts):
         if payment:
             if (not _trusted(payment) or payment.get("direction")!="out"
                 or payment.get("amount_minor")!=row["amount_minor"]
-                or payment.get("payment_state") in {"cancelled","failed","draft"}
+                or payment.get("payment_state") in {"cancelled","failed"}
+                or (payment.get("payment_state")=="draft" and
+                    (payment.get("source")!="nordea" or payment.get("evidence_kind")!="bank_ui"))
                 or payment.get("source")!=key[0].removeprefix("enable-banking-")):
                 continue
             linked=payment.get("linked_invoice_id")

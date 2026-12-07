@@ -1,5 +1,6 @@
 """Integration tests for the authenticated reconciliation review."""
 from contextlib import contextmanager
+import pytest
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
@@ -122,7 +123,8 @@ def test_web_reconciliation_stale_and_unbound_plan(panel,monkeypatch):
     assert response.status_code==400 and response.json()["error"]=="BANKING_RECONCILE_BINDING_REQUIRED"
 
 
-def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enriches(storage,monkeypatch):
+@pytest.mark.parametrize("order_state", ["scheduled", "draft"])
+def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enriches(storage,monkeypatch,order_state):
     from household_finance.invoice_allocation import project
     from household_finance.forecast import build_overview
     from household_finance.import_schema import ImportError
@@ -159,7 +161,7 @@ def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enr
             "scope":{},"coverage":{"state":"partial","rows_observed":1,"pagination_state":"unknown"},
             "records":[{"record_type":"payment","source_record_id":"order","observed_at":stamp,
                 "evidence_kind":"bank_ui","counterparty":"Invented broadband","amount_minor":72600,
-                "currency":"SEK","direction":"out","payment_state":"scheduled","bank_payment_date":day}]}]}
+                "currency":"SEK","direction":"out","payment_state":order_state,"bank_payment_date":day}]}]}
     p=preview_import(database,batch,debit_id,"tester",confirm_account_mapping=True)
     commit_import(database,p["preview_id"],"tester")
     def tx(entry,name,amount,reference):
@@ -181,11 +183,24 @@ def test_foreign_inbox_invoice_settles_on_real_bank_account_and_late_invoice_enr
     def approve(report):
         return bank_reconcile_web.commit_review(database,settings,debit_id,"tester",report["preview_id"],
             [{"row":row["index"],"choice":row["choices"][0]["index"]}
-             for row in report["rows"] if row["status"].startswith("matched_")])
+             for row in report["rows"] if row["status"].startswith("matched_") or row["reason"]=="review_booked_draft"])
     first=review(debit_id)
     assert first["counts"]["matched_invoice"]==2,first
-    assert first["counts"]["matched_payment"]==1,first
+    assert first["counts"]["matched_payment"] == (1 if order_state == "scheduled" else 0)
+    if order_state == "draft":
+        row = first["rows"][2]
+        assert row["status"] == "needs_review" and row["reason"] == "review_booked_draft"
+        assert len(row["choices"]) == 1
+        assert row["choices"][0]["matches"][0]["payment_state"] == "draft"
     assert approve(first)["imported"]==3
+    if order_state == "draft":
+        records = load_account_data(database, debit_id)["records"]
+        assert next(r for r in records if r["record_type"]=="payment")["payment_state"] == "draft"
+        overview = build_overview(records, [], as_of=today)
+        settled = next(r for r in overview["status_rows"] if r["kind"]=="payment")
+        assert settled["status"] == "booked" and settled["remaining_minor"] == 0
+        assert [e["payment_state"] for e in settled["evidence"]] == ["draft", "booked"]
+        assert "UNCONFIRMED_PAYMENT" not in settled["warnings"]
     assert len(load_account_data(database,inbox_id)["records"])==2
     assert len(load_account_data(database,debit_id)["records"])==4
     # Another real account cannot claim the same already settled invoice.
