@@ -290,6 +290,7 @@ function renderInvoices() {
       for(const row of item.evidence||[]){
         const line=document.createElement("small");
         line.textContent=(typeNames[row.record_type]||row.record_type)+" · "+bankName(row.source)+
+          (row.record_type==="payment"&&row.payment_state==="draft"?" · "+(row.status_original||"Ej signerad"):"")+
           (row.date?" · "+day(row.date):"")+(row.amount_minor!=null?" · "+recordMoney(row):"");
         details.append(line);
       }

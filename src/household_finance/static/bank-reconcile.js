@@ -13,6 +13,7 @@
     amount_date:"Belopp och datum – kontrollera mottagaren själv",candidate_review:"Manuell kontroll",
     no_safe_candidate:"Ingen säker valmöjlighet",possible_duplicate:"Möjlig dubbelbokning",
     other_bank:"Betalningsuppdraget hör till annan bank",
+    review_booked_draft:"Senast avläst som osignerat. Kontrollera den bokförda dragningen och välj kopplingen manuellt.",
     unsigned_order:"Betalningsuppdraget saknar bekräftad betalningsstatus",
     untrusted_order:"Betalningsuppdragets underlag behöver granskas",
     reference_conflict:"Referenserna motsäger varandra",

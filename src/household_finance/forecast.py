@@ -565,7 +565,7 @@ def build_overview(
             if reserved > remaining:
                 warn("RESERVATION_AMOUNT_MISMATCH", payment)
             emit(payment, max(0, remaining - reserved), registered=payment.get("evidence_kind") == "bank_ui")
-        elif state != "booked" and not invoice_id:
+        elif state != "booked" and not invoice_id and remaining > 0:
             # An unlinked draft/failed order may be the only observation of a
             # household expense. Preserve it as a planning need, not as signed.
             warn("UNCONFIRMED_PAYMENT", payment)

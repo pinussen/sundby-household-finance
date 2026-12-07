@@ -307,3 +307,27 @@ def test_nordea_not_scheduled_order_can_be_reviewed_with_independent_debit():
     assert len(entries[0]["options"])==1
     assert entries[0]["options"][0]["matches"][0]["payment_state"]=="not_scheduled"
     assert entries[0]["options"][0]["matches"][0]["status_original"]=="Ej inlagd för betalning"
+
+
+def test_unsigned_nordea_order_requires_unique_independent_debit_and_manual_choice():
+    order = payment(source="nordea", payment_state="draft", linked_invoice_id=None, evidence_kind="bank_ui",
+                    reference=None, bank_payment_date="2030-11-24",
+                    counterparty="Konto : PERSONKONTO 000000-0001. Invented Shop")
+    debit = transaction()
+    def choices(rows, orders, **kwargs):
+        review = []
+        automatic, _ = match_bookings(rows, orders, alias="invented", plan_id="plan", bank="nordea",
+                                      observed=NOW, review=review, **kwargs)
+        assert not automatic
+        return [option for entry in review for option in entry["options"]]
+    assert len(choices([debit], [order])) == 1
+    assert len(choices([{**debit, "payment_reference":None}], [order])) == 1
+    assert not choices([debit], [order, {**order, "record_id":"another-order"}])
+    assert not choices([debit, {**debit, "source_id":"another-debit"}], [order])
+    assert not choices([debit], [order], reserved_targets={"payment"})
+    assert not choices([debit], [{**order, "reference":"987654"}])
+    assert not choices([{**debit, "merchant":"Elsewhere"}], [order])
+    assert not choices([{**debit, "booked_on":"2030-11-15"}], [order])
+    assert not choices([debit], [{**order, "conflicted":True}])
+    assert not choices([debit], [{**order, "payment_state":"failed"}])
+    assert not choices([debit], [{**order, "source":"seb"}])

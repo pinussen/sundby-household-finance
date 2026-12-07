@@ -19,7 +19,8 @@ def build_status_rows(invoice_rows,payments,actuals,events,unknown,warnings,by_i
                 "source":row.get("source"),"counterparty":row.get("counterparty"),
                 "amount_minor":_amount(row),"currency":row.get("currency","SEK"),
                 "date":day.isoformat() if day else None,"payment_state":row.get("payment_state"),
-                "reference":row.get("reference"),"observed_at":row.get("observed_at")}
+                "reference":row.get("reference"),"observed_at":row.get("observed_at"),
+                "status_original":row.get("status_original")}
 
     for invoice in invoice_rows:
         row=add({**invoice,"kind":"invoice","evidence":[],
