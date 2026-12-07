@@ -26,7 +26,7 @@ test('bank reconciliation requires explicit choices and sends only choice indexe
      counts:{matched_payment:1,matched_invoice:0,needs_review:1,unmatched:0,already_imported:0,ignored_incoming:0},
      rows:[
       {index:0,transaction:tx,status:'matched_payment',reason:'reference',candidates:[],choices:[{index:0,matches:[target],evidence:'reference'}]},
-      {index:1,transaction:tx,status:'needs_review',reason:'candidate_review',candidates:[target],choices:[{index:0,matches:[target],evidence:'amount_date'}]}]};
+      {index:1,transaction:tx,status:'needs_review',reason:'same_payment_draft',linked:[target],candidates:[target],choices:[{index:0,matches:[target],evidence:'same_payment_draft'}]}]};
    return {imported:1};
  };
  window.eval(source);
@@ -37,9 +37,12 @@ test('bank reconciliation requires explicit choices and sends only choice indexe
  assert.equal($('reconcile-rows').querySelector('img'),null);
  $('reconcile-select-suggested').click();
  assert.equal($('reconcile-commit').disabled,false);
- assert.equal($('reconcile-rows').querySelectorAll('select')[1].value,'');
+ const confirm=$('reconcile-rows').querySelectorAll('select')[1];
+ assert.equal(confirm.value,'');
+ assert.match(confirm.options[1].textContent,/Samma betalning/);
+ confirm.value="0";confirm.dispatchEvent(new window.Event("change"));
  $('reconcile-commit').click();await tick();
- assert.deepEqual(calls[1],[ '/api/bank-reconcile/commit',{account_id:'plan',preview_id:'preview',selections:[{row:0,choice:0}]}]);
+ assert.deepEqual(calls[1],[ '/api/bank-reconcile/commit',{account_id:'plan',preview_id:'preview',selections:[{row:0,choice:0},{row:1,choice:0}]}]);
  assert.match($('reconcile-status').textContent,/1 kopplingar sparade/);
  $('reconcile-preview').click();await tick();
  document.dispatchEvent(new window.Event('finance:signed-out'));
