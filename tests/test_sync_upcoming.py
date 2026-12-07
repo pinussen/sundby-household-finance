@@ -30,13 +30,15 @@ def _payments(database, account=None):
     return _issue(database, account, view_type='payments', source_account_alias='invented-outgoing-account')
 
 
-def test_upcoming_links_invoice_and_keeps_unrelated_fees_and_loan_in_forecast(storage):
+@pytest.mark.parametrize("scope", ["seb_upcoming_domestic","seb_account_upcoming"])
+def test_upcoming_links_invoice_and_keeps_unrelated_fees_and_loan_in_forecast(storage,scope):
     database, _ = storage
     account = _account(database)
     invoices = _issue(database, account)
     upload(database, invoices, payload())
     payments = _payments(database, account)
     value = upcoming(3)
+    value["observation"]["evidence_scope"] = scope
     value['observation']['records'][1].update(counterparty='Invented account service fee', amount_minor='3900')
     value['observation']['records'][2].update(counterparty='Invented loan repayment', amount_minor='543210')
     result = upload(database, payments, value)
@@ -49,9 +51,11 @@ def test_upcoming_links_invoice_and_keeps_unrelated_fees_and_loan_in_forecast(st
     assert sum(row['linked_invoice_id'] == invoice['record_id'] for row in orders) == 1
     assert all(row['payment_state'] == 'scheduled' and row['direction'] == 'out' for row in orders)
     assert all(row['status_original'] is None and row['derived_rule'] is None for row in orders)
-    assert all(UPCOMING_PROVENANCE in row['assumptions'] for row in orders)
+    from household_finance.sync_schema import UPCOMING_EVIDENCE
+    reason, provenance = UPCOMING_EVIDENCE[scope]
+    assert all(provenance in row['assumptions'] for row in orders)
     collection = next(row for row in data['collections'] if row['view_type'] == 'payments')
-    assert collection['coverage']['reason'] == UPCOMING_REASON
+    assert collection['coverage']['reason'] == reason
     assert collection['coverage']['state'] == 'partial'
     overview = build_overview(data['records'], data['collections'], as_of=date(2034, 7, 16))
     assert overview['invoices'][0]['status'] == 'scheduled'
@@ -63,6 +67,7 @@ def test_upcoming_links_invoice_and_keeps_unrelated_fees_and_loan_in_forecast(st
     again = deepcopy(value)
     again['upload_id'] = str(uuid4())
     again['observation']['observed_at'] = upcoming(later=3)['observation']['observed_at']
+    again['observation']['evidence_scope'] = 'seb_upcoming_domestic'
     repeated = upload(database, payments, again)
     assert repeated['summary'] == dict(new=0, updated=0, unchanged=3, needs_review=0)
     assert _count(database, CurrentRecord) == _count(database, RecordObservation) == 4

@@ -15,7 +15,7 @@ const ERROR_MESSAGES = Object.freeze({
   PERMISSION_DENIED: 'Tillägget fick inte läsa den aktiva fliken. Öppna sidan och försök igen.',
   NO_ACTIVE_TAB: 'Ingen aktiv flik hittades. Öppna sidan och försök igen.',
   INVALID_RESULT: 'Läsresultatet kunde inte verifieras och visas därför inte.',
-  MULTIPLE_ACCOUNT_LISTS: 'Flera kontolistor är öppna. Visa bara det konto som kopplingsnyckeln gäller och läs igen.',
+  MULTIPLE_ACCOUNT_LISTS: 'Flera kontolistor är öppna. I SEB: markera ett mottagarnamn i tabellen för det konto som kopplingsnyckeln gäller och läs igen. Du kan också öppna kontots egen transaktionsvy.',
   NO_OUTGOING_PAYMENTS: 'Inga läsbara utbetalningar hittades i den öppna kontolistan. Det betyder inte att alla räkningar är betalda.',
 });
 
@@ -166,7 +166,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
       if (!entry || !Number.isSafeInteger(entry.at) || entry.at < cutoff || entry.at > now()) return [];
       const failure = validateReadResult(entry.failure);
       if (failure.ok) return [];
-      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.9.0'].includes(entry.version) ? entry.version : 'unknown', failure}];
+      return [{at:entry.at, version:['0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.9.0','0.9.1'].includes(entry.version) ? entry.version : 'unknown', failure}];
     });
   }
   async function load() {
@@ -183,7 +183,7 @@ export function createFailureHistory(api = globalThis.chrome, now = () => Date.n
     save: result => serial(async () => {
       const failure = validateReadResult(result);
       if (failure.ok) return load();
-      const entries = [{at:now(),version:'0.9.0',failure}, ...await load()].slice(0,HISTORY_LIMIT);
+      const entries = [{at:now(),version:'0.9.1',failure}, ...await load()].slice(0,HISTORY_LIMIT);
       await storage.set({[HISTORY_KEY]:entries});
       return entries;
     }),
@@ -311,7 +311,8 @@ export function createPopup({ document, capture = captureActiveTab, bulkCapture 
     const records = observation.records;
     const upcoming = observation.schema_version === 'sundby-seb-read-v3';
     const source = ({ seb: 'SEB', nordea: 'Nordea', kivra: 'Kivra' })[observation.source];
-    ui['read-context'].textContent = upcoming ? 'SEB · Kommande transaktioner · Inrikes · Utbetalningar från ett konto'
+    ui['read-context'].textContent = upcoming ? (observation.evidence_scope === 'seb_account_upcoming'
+      ? 'SEB · Kontots kommande transaktioner · Utbetalningar' : 'SEB · Kommande transaktioner · Inrikes · Utbetalningar från ett konto')
       : `${source} · ${observation.view_type === 'payments' ? 'Kommande betalningar · endast uttrycklig radstatus' : 'Fakturor'}`;
     if (observation.source === 'kivra') ui['read-context'].textContent += '. Kivras status visas som underlag; betalningen bekräftas genom en kopplad bankbetalning.';
     ui['read-context'].hidden = false;

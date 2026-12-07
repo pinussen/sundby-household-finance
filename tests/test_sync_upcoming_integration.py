@@ -55,14 +55,22 @@ def test_upcoming_reader_http_and_forecast_link_without_double_counting(sync_pan
           + '<tr><td>2037-06-14</td><td>Exempel Lånekostnad</td><td>−2 035,06</td><td>SYNTHETIC_RUNNING_BALANCE</td><td><button>Mer</button></td></tr>'
           + '<tr><td>2037-06-15</td><td>Exempel Inkomst</td><td>+4 444,44</td><td>SYNTHETIC_RUNNING_BALANCE</td><td><button>Mer</button></td></tr>'
           + '</tbody></table></section><section role="tabpanel" id="foreign-panel" hidden></section></main>';
+        const detail = '<main><h2>Transaktioner</h2><table><thead><tr>'
+          + ['Datum','Kontotext','Insättning','Uttag','Saldo'].map(x=>'<th>'+x+'</th>').join('')
+          + '</tr></thead><tbody><tr><td colspan="5">Kommande transaktioner (3)</td></tr>'
+          + [['2037-06-11','EXEMPEL NORRSKEN EL','-807,42'],['2037-06-13','Exempel Kontotjänst','-27,85'],
+             ['2037-06-14','Exempel Lånekostnad','-2 035,06']].map(([date,name,amount])=>
+               '<tr><td>'+date+'</td><td>'+name+'</td><td>0</td><td>'+amount+'</td><td>SYNTHETIC_BALANCE</td></tr>').join('')
+          + '<tr><td colspan="5">Historik</td></tr></tbody></table></main>';
         const result = {
           invoices: capture(invoices, '/cps/payments/payment-initiation/'),
           payments: capture(upcoming, '/synthetic-upcoming-fixture'),
-          repeat: capture(upcoming, '/synthetic-upcoming-fixture'),
+          repeat: capture(detail, '/synthetic-account-fixture'),
         };
         assert.equal(result.invoices.observation.schema_version, 'sundby-seb-read-v2');
         assert.equal(result.payments.observation.schema_version, 'sundby-seb-read-v3');
         assert.equal(result.payments.observation.records.length, 3);
+        assert.equal(result.repeat.observation.evidence_scope,"seb_account_upcoming");
         assert.ok(result.payments.observation.warnings.includes('INCOMING_OR_ZERO_IGNORED'));
         assert.ok(!JSON.stringify(result).includes('SYNTHETIC_'));
         process.stdout.write(JSON.stringify(result));
