@@ -14,6 +14,7 @@
   <script src="/assets/extension-sync.js" defer></script>
   <script src="/assets/budget.js" defer></script>
   <script src="/assets/spending.js" defer></script>
+  <script src="/assets/spending-trends.js" defer></script>
   <script src="/assets/financial-history.js" defer></script>
   <script src="/assets/amex-import.js" defer></script>
   <script src="/assets/bank-reconcile.js" defer></script>
@@ -143,6 +144,11 @@
           <label>Konto<select id="spending-account"><option value="">Alla konton</option></select></label>
           <button id="spending-reload" type="button">Uppdatera</button>
           <p id="spending-status" role="status" class="muted small"></p>
+          <details id="spending-trends"><summary>Utgiftstrender och månadsbetalningar</summary>
+            <label>Period till vald månad<select id="trends-period"><option value="3">3 månader</option><option value="6">6 månader</option><option value="12">12 månader</option></select></label>
+            <p class="small muted">Visar bokförda SEK-poster för valt konto eller alla konton. Saknade konton och dagar kan påverka utfallet. Tre liknande betalningstillfällen är en kandidat till en återkommande kostnad.</p>
+            <div id="trends-output" aria-live="polite"></div>
+          </details>
           <details id="amex-import">
             <summary>Importera American Express (PDF / CSV)</summary>
             <p class="small muted">Importera en svensk Amex-aktivitetsfil eller faktura. PDF-fakturans totalsummor kontrolleras; samma kortköp ska bara räknas en gång även när källorna överlappar. Kort identifieras genom maskerat kortnummer; kontrollera att kortet är rätt.</p>
