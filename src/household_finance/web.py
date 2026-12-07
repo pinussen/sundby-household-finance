@@ -12,6 +12,9 @@ from functools import partial
 from hashlib import sha256
 from importlib.resources import files
 from typing import Literal
+from uuid import UUID
+
+from . import savings
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Request
@@ -354,6 +357,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  "theme.js": "application/javascript",
                  "logo.svg": "image/svg+xml",
                  "app.css": "text/css"}
+        types["savings.js"] = "application/javascript"
         if name not in types:
             raise WebError("NOT_FOUND", 404)
         return Response(files("household_finance").joinpath("static", name).read_bytes(), media_type=types[name])
@@ -543,6 +547,22 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
     @app.get("/api/budget")
     def budget_report(month: str, _user=Depends(current_user)):
         return _reply(monthly_budget(database, budget_month(month)))
+
+    @app.get("/api/savings")
+    def savings_list(_user=Depends(current_user)):
+        return _reply(savings.list_proposals(database))
+
+    @app.put("/api/savings/{key}")
+    def savings_register(key: UUID, quote: savings.Quote, _user=Depends(current_user)):
+        if not savings.register(database, key, quote):
+            raise WebError("PROPOSAL_ID_CONFLICT", 409)
+        return _reply({"ok": True})
+
+    @app.post("/api/savings/{key}/decision")
+    def savings_decision(key: UUID, body: savings.Decision, _user=Depends(current_user)):
+        if not savings.decide(database, key, body):
+            raise WebError("PROPOSAL_CHANGED", 409)
+        return _reply({"ok": True})
 
     @app.post("/api/budget/targets")
     def budget_target(body: BudgetTargetInput, _user=Depends(current_user)):
