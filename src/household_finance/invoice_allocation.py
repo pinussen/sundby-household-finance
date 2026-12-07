@@ -125,12 +125,17 @@ def project(plans, *, as_of=None, verified_plans=None):
         if len(targets)!=1 or pid in targets:continue
         target=next(iter(targets))
         if target not in result:continue
-        alias=(verified_plans or {}).get(target)
-        if not alias or not all(r.get("record_type")=="booked_transaction"
+        # A confirmed historical link survives consent expiry or rebinding.
+        # The private, revision-bound bank review verified the physical
+        # account when it created this exact booked entry.
+        if not all(r.get("record_type")=="booked_transaction"
                 and r.get("source") in {"enable-banking-seb","enable-banking-nordea"}
+                and r.get("source_user_alias")=="local-enable-banking-reconcile"
                 and r.get("evidence_kind")=="statement_import" and r.get("payment_state")=="booked"
-                and r.get("direction")=="out" and r.get("amount_minor")==invoice.get("amount_minor")
-                and _usable(r) and str(r.get("source_record_id","")).startswith(alias+":")
+                and r.get("match_state")=="linked" and r.get("direction")=="out"
+                and r.get("amount_minor")==invoice.get("amount_minor")
+                and _usable(r) and re.fullmatch(r"(?:seb|nordea)-bank-[a-f0-9]{32}:.+",str(r.get("source_record_id","")))
+                and str(r["source_record_id"]).startswith(r["source"].removeprefix("enable-banking-")+"-")
                 for r in connected):continue
         if len(connected)!=1:continue
         moved={**invoice,"account_id":target}

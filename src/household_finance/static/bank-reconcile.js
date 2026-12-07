@@ -21,6 +21,10 @@
     linked_invoice_review:"Den länkade fakturan behöver granskas",
     linked_invoice_conflict:"Den länkade fakturans belopp eller referens avviker",
     invoice_link_review:"Betalningsuppdraget matchar men fakturakopplingen behöver bekräftas",
+    multiple_plausible_orders:"Flera betalningsuppdrag kan vara samma dragning",
+    booking_date_or_status:"Datum eller betalningsstatus kräver granskning",
+    existing_booking_invoice:"Redan avstämd dragning kan kompletteras med faktura",
+    booking_in_other_plan:"Den här bankdragningen är redan registrerad i en annan plan",
     existing_booking:"Tidigare bokning",future_booking:"Framtida bokningsdatum",
     multiple_bookings:"Flera banktransaktioner kan gälla samma post",already_settled:"Redan kopplad",uncertain:"Osäker"};
   const sourceNames={seb:"SEB",nordea:"Nordea",kivra:"Kivra"};
