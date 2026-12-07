@@ -86,11 +86,16 @@ def _learn(plans, invoices, related, as_of, verified_plans):
                     or r.get("account_id")!=pid or r.get("amount_minor")!=invoice.get("amount_minor")):continue
             # Verify the booking belongs to the currently bound physical account.
             alias=verified_plans.get(pid)
-            if not alias or not str(r.get("source_record_id","")).startswith(alias+":"):continue
             try:day=date.fromisoformat(r["booked_date"])
             except (KeyError,ValueError,TypeError):continue
-            if as_of-timedelta(days=365)<=day<=as_of:valid.append(day)
-        if len(valid)==1:learned[key].append((pid,valid[0],rid))
+            if as_of-timedelta(days=365)<=day<=as_of:
+                verified=bool(alias and str(r.get("source_record_id","")).startswith(alias+":"))
+                valid.append((day,verified))
+        if len(valid)==1:
+            day,verified=valid[0]
+            learned[key].append((pid if verified else None,day,rid))
+        elif valid:
+            learned[key].append((None,max(d for d,_ in valid),rid))
     return learned
 
 
@@ -143,10 +148,12 @@ def project(plans, *, as_of=None, verified_plans=None):
         history=learned.get(_merchant_key(row),[])
         if (not matches and _safe(row) and row.get("invoice_state")!="cancelled"
                 and len({d for _,d,_ in history})>=2 and len({p for p,_,_ in history})==1
+                and all(p is not None for p,_,_ in history)
                 and not row.get("bank_payment_date")
                 and row.get("payment_state") in {None,"unknown","not_scheduled"}
-                and not any(p.get("counterparty")==row.get("counterparty") and
-                    p.get("amount_minor")==row.get("amount_minor") for _,p in payments)):
+                and not any(p.get("amount_minor")==row.get("amount_minor") and
+                    _recipient_match(row.get("counterparty"),p.get("counterparty"),bank=p.get("source"))
+                    for _,p in payments)):
             target=history[0][0]
             moved={**row,"account_id":target,"allocation_estimated":True}
             result[pid]["records"]=[r for r in result[pid]["records"] if r["record_id"]!=rid]
