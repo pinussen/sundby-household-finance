@@ -344,6 +344,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
         types = {"app.js": "application/javascript", "image-import.js": "application/javascript",
                  "extension-sync.js": "application/javascript", "panel-tabs.js": "application/javascript",
                  "budget.js": "application/javascript",
+                 "spending-trends.js": "application/javascript",
                  "spending.js": "application/javascript",
                  "financial-history.js": "application/javascript",
                  "amex-import.js": "application/javascript",
@@ -550,6 +551,14 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
             raise WebError("INVALID_REQUEST")
         set_target(database, budget_month(body.month), category, body.amount_minor)
         return _reply({"ok": True})
+
+    @app.get("/api/spending-trends")
+    def trends(month: str, periods: int = 3, account_id: str | None = None, _user=Depends(current_user)):
+        from .spending_trends import spending_trends
+        try:
+            return _reply(spending_trends(database, budget_month(month), periods, account_id))
+        except ValueError:
+            raise WebError("INVALID_SPENDING_REPORT") from None
 
     @app.get("/api/spending")
     def spending_report(month: str, _user=Depends(current_user)):
