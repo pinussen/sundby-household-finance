@@ -3,6 +3,10 @@ on:
   push:
     branches:
       - work/combined-bank-edge-test-20261124
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
