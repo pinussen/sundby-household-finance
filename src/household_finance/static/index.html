@@ -19,7 +19,22 @@
   <script src="/assets/bank-admin.js" defer></script>
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="/"><img class="brand-logo" src="/assets/logo.svg" alt="" width="38" height="38"> Ekonomikontroll</a><div class="topbar-actions"><label class="theme-label"><span>Tema</span><select id="theme-choice" aria-label="Färgtema"><option value="system">System</option><option value="light">Ljust</option><option value="dark">Mörkt</option></select></label><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></div></header>
+  <header class="topbar">
+    <div class="brand-summary">
+      <a class="brand" href="/"><img class="brand-logo" src="/assets/logo.svg" alt="" width="38" height="38"> Ekonomikontroll</a>
+      <div id="banner-status" role="group" aria-label="Räkningar och saldo" hidden>
+        <div class="status-counts" role="group" aria-label="Räkningsstatus" aria-describedby="status-bill-note">
+          <span class="status-count observed" title="Observerade räkningar"><span class="count-label">Observerade</span><strong id="status-observed">—</strong></span>
+          <span class="status-count scheduled" title="Inlagda för betalning"><span class="count-label">Inlagda</span><strong id="status-scheduled">—</strong></span>
+          <span class="status-count paid" title="Betalda de senaste 30 dagarna"><span class="count-label">Betalda · 30 d</span><strong id="status-paid">—</strong></span>
+        </div>
+        <span id="status-bill-note" class="visually-hidden"></span>
+        <div id="status-sparkline" class="forecast-chart" aria-describedby="status-chart-note"></div>
+        <span id="status-chart-note" class="visually-hidden"></span>
+      </div>
+    </div>
+    <div class="topbar-actions"><label class="theme-label"><span>Tema</span><select id="theme-choice" aria-label="Färgtema"><option value="system">System</option><option value="light">Ljust</option><option value="dark">Mörkt</option></select></label><div id="identity" hidden><span id="username"></span><button id="logout" class="quiet">Logga ut</button></div></div>
+  </header>
   <main>
     <section id="login-panel" class="login-card">
       <span class="eyebrow">HUSHÅLLETS GEMENSAMMA ÖVERSIKT</span>
@@ -29,14 +44,7 @@
     </section>
     <p id="message" role="status" aria-live="polite" hidden></p>
     <div id="dashboard" hidden>
-      <div class="page-heading"><div><span class="eyebrow">EKONOMIN FRAMÅT</span><h1>Vad behöver göras?</h1><p class="muted">Räkningar, kommande uttag och utrymmet på kontot.</p></div><span class="privacy-tag">Privat översikt</span></div>
-      <section id="household-status" class="status-strip" aria-label="Hushållets status idag">
-        <div class="status-card"><div class="eyebrow">RÄKNINGAR · IDAG</div><div class="status-counts">
-          <div class="status-count observed"><strong id="status-observed">—</strong><small>Observerade</small></div>
-          <div class="status-count scheduled"><strong id="status-scheduled">—</strong><small>Inlagda</small></div>
-          <div class="status-count paid"><strong id="status-paid">—</strong><small>Betalda · 30 d</small></div>
-        </div><p id="status-bill-note" class="small muted"></p></div>
-        <div class="status-card"><div class="eyebrow">SALDO · HISTORIK OCH PROGNOS</div><div id="status-sparkline" class="forecast-chart"></div><small id="status-chart-note">Hämtar lokalt underlag…</small></div>
+      <section id="household-status" class="status-strip" aria-label="Bankkopplingar">
         <div class="status-card"><div class="eyebrow">BANKKOPPLINGAR</div><div id="status-banks"></div><small id="status-bank-note"></small></div>
         <p id="status-strip-message" role="status" class="small muted" hidden></p>
       </section>

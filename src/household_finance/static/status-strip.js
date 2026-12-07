@@ -10,12 +10,15 @@
    epoch++;
    for(const id of ["status-observed","status-scheduled","status-paid"])$(id).textContent="—";
    for(const id of ["status-sparkline","status-banks","status-bill-note","status-chart-note","status-bank-note"])$(id).replaceChildren();
+   $("status-sparkline").removeAttribute("title");
    $("status-strip-message").hidden=true;$("status-strip-message").textContent="";
  }
  function renderChart(history,today){
    const host=$("status-sparkline");host.replaceChildren();
    const points=history.points||[],valid=points.filter(p=>p.amount_minor!=null);
-   if(!valid.length){element("small","Inget känt saldo för hela urvalet.",host);$("status-chart-note").textContent="Se Ekonomi för individuella konton.";return;}
+   if(!valid.length){element("small","Saldo saknas",host);
+     $("status-chart-note").textContent="Inget känt saldo för hela urvalet. Se Ekonomi för individuella konton.";
+     host.title=$("status-chart-note").textContent;return;}
    const amounts=valid.map(p=>BigInt(p.amount_minor)),min=amounts.reduce((a,b)=>a<b?a:b),max=amounts.reduce((a,b)=>a>b?a:b);
    const x=i=>8+i*304/Math.max(1,points.length-1),y=v=>max===min?40:70-Number((BigInt(v)-min)*60n/(max-min));
    const chart=svg("svg",{viewBox:"0 0 320 80",role:"img","aria-label":"Saldohistorik och prognos"});
@@ -32,6 +35,7 @@
    host.append(chart);
    $("status-chart-note").textContent=(history.accounts<history.total_accounts?history.accounts+" av "+history.total_accounts+" konton · ":"")+history.scope+
       (points.some(p=>p.kind==="forecast")?" · 30 dagar framåt":" · Prognosunderlag saknas");
+   host.title=$("status-chart-note").textContent;
  }
  function render(data){
    const c=data.counts;
@@ -58,8 +62,8 @@
    try{const data=await api("/api/status-summary");if(active&&n===epoch){render(data);$("status-strip-message").hidden=true;}}
    catch{if(active&&n===epoch){clear();$("status-strip-message").textContent="Sammanfattningen kunde inte hämtas."; $("status-strip-message").hidden=false;}}
  }
- document.addEventListener("finance:signed-in",()=>{active=true;});
- document.addEventListener("finance:signed-out",()=>{active=false;clear();});
+ document.addEventListener("finance:signed-in",()=>{active=true;$("banner-status").hidden=false;});
+ document.addEventListener("finance:signed-out",()=>{active=false;$("banner-status").hidden=true;clear();});
  document.addEventListener("finance:overview-updated",load);
  document.addEventListener("finance:spending-updated",load);
 })();
