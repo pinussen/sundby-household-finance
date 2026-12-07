@@ -350,7 +350,7 @@ def create_app(settings: Settings | None = None, *, database=None, environ=None,
                  "bank-reconcile.js": "application/javascript",
                  "bank-admin.js": "application/javascript",
                  "status-strip.js": "application/javascript",
-                 "theme.js": "application/javascript",
+                 "theme.js": "application/javascript", "preparedness.js": "application/javascript",
                  "logo.svg": "image/svg+xml",
                  "app.css": "text/css"}
         if name not in types:
