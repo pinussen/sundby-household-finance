@@ -10,12 +10,13 @@
   function buttons(){
     $("amex-pdf-options").hidden=!isPdf();
     $("amex-csv-options").hidden=isPdf();
-    const account=$("account");
-    $("amex-plan-label").textContent="Vald räkningsplan: "+(account.selectedOptions[0]?.textContent||"Ingen");
+    const account=$("amex-plan-select");
+    $("amex-plan-field").hidden=!isPdf()||!$("amex-include-invoice").checked;
+    $("amex-plan-label").textContent="En importplan är inte en bekräftelse på betalningskonto.";
     $("amex-preview").disabled=!active||busy||!$("amex-file").files[0]||
       (isPdf()&&$("amex-include-invoice").checked&&!account.value);
     $("amex-commit").disabled=!active||busy||!prepared||!$("amex-confirm").checked;
-    for(const id of ["amex-file","amex-date-order","amex-sign","amex-confirm","amex-include-invoice"])$(id).disabled=busy;
+    for(const id of ["amex-file","amex-date-order","amex-sign","amex-confirm","amex-include-invoice","amex-plan-select"])$(id).disabled=busy;
   }
   function reset(){
     epoch++;busy=false;prepared=null;$("amex-review").hidden=true;$("amex-rows").replaceChildren();
@@ -28,7 +29,7 @@
   async function preview(){
     if(!active||busy)return;
     const file=$("amex-file").files[0];if(!file)return;
-    const pdf=isPdf(),plan=pdf&&$("amex-include-invoice").checked?$("account").value:null;
+    const pdf=isPdf(),plan=pdf&&$("amex-include-invoice").checked?$("amex-plan-select").value:null;
     reset();const current=epoch;busy=true;buttons();status(pdf?"Läser PDF och kontrollerar totalsummor…":"Läser CSV…");
     try{
       if(file.size>(pdf?5:2)*1024*1024)throw Error("Filen är för stor.");
@@ -87,7 +88,7 @@
     finally{if(current===epoch){busy=false;buttons();}}
   }
   for(const id of ["amex-file","amex-date-order","amex-sign","amex-include-invoice"])$(id).addEventListener("change",reset);
-  $("account").addEventListener("change",reset);
+  $("amex-plan-select").addEventListener("change",reset);
   $("amex-confirm").addEventListener("change",buttons);
   $("amex-preview").addEventListener("click",preview);
   $("amex-commit").addEventListener("click",commit);

@@ -16,6 +16,15 @@
       panels.get(tab.dataset.tab).hidden = !selected;
       if (selected && focus) tab.focus();
     }
+    const planForecast=["overview","bills"].includes(name);
+    const planAction=["import","reconcile"].includes(name);
+    document.getElementById("controls").hidden=!(planForecast||planAction);
+    for(const id of ["overview-scope-control","as-of-control","days-control","overview-refresh"])
+      document.getElementById(id).hidden=!planForecast;
+    document.getElementById("buffer-control").hidden=name!=="overview"||document.getElementById("buffer").disabled;
+    document.getElementById("plan-scope-note").hidden=!(planForecast||planAction);
+    const empty=document.getElementById("empty-account");
+    empty.hidden=!(planForecast||planAction)||document.getElementById("account").options.length>0;
     if (current !== name) {
       current = name;
       document.dispatchEvent(new CustomEvent("finance:tab-changed", { detail: { name } }));
