@@ -10,7 +10,7 @@ from hashlib import sha256
 import re
 import unicodedata
 
-import pymupdf
+from pypdf import PdfReader
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 20
@@ -127,22 +127,52 @@ def parse_pdf(raw):
     if not isinstance(raw,bytes) or not raw.startswith(b"%PDF-") or len(raw)>MAX_PDF_BYTES:
         raise ValueError("AMEX_PDF_INVALID")
     try:
-        with pymupdf.open(stream=raw,filetype="pdf") as doc:
-            if doc.needs_pass or not 2<=len(doc)<=MAX_PAGES:
+        import io
+        doc=PdfReader(io.BytesIO(raw),strict=False)
+        if doc.is_encrypted or not 2<=len(doc.pages)<=MAX_PAGES:
+            raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+        summary=doc.pages[0].extract_text() or ""
+        if len(summary)>200_000:
+            raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+        columns=[]
+        if sum(len(page.get_contents().get_data()) if page.get_contents() else 0 for page in doc.pages)>8*1024*1024:
+            raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+        for page in doc.pages[1:]:
+            # pypdf emits text operators in content-stream order. Preserve
+            # the established Amex semantics by classifying each glyph to a
+            # fixed physical column and sorting within that column by y,x.
+            width=float(page.mediabox.width); height=float(page.mediabox.height)
+            rotation=int(page.get("/Rotate",0) or 0)%360
+            if rotation or not 0.68<width/height<0.74:
                 raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
-            summary=doc[0].get_text(sort=True)
-            columns=[]
-            for page in list(doc)[1:]:
-                # Known A4 two-column statement: left starts ~14pt,
-                # right starts ~281pt. Scale cut with page width.
-                width,height=page.rect.width,page.rect.height
-                if page.rotation or not 0.68<width/height<0.74:
-                    raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
-                cut=width*273/595.2
-                top=height*100/841.68
-                for left,right in [(0,cut),(cut,width)]:
-                    columns.append(page.get_text(clip=pymupdf.Rect(left,top,right,height),sort=True))
-            return parse_text(summary,columns)
+            cut=width*273/595.2
+            top=height*100/841.68
+            lines=[[],[]]
+            glyphs=0
+            try:
+                def visitor(text, cm, tm, font_dict, font_size):
+                    nonlocal glyphs
+                    glyphs+=len(text)
+                    if glyphs>100_000:
+                        raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+                    x=float(tm[4]); y=float(tm[5])
+                    if not text.strip() or y<top:
+                        return
+                    col=0 if x<cut else 1
+                    lines[col].append((round(y,1),round(x,1),text))
+                page.extract_text(visitor_text=visitor) or ""
+            except Exception:
+                raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED") from None
+            for items in lines:
+                items.sort(key=lambda item:(-item[0],item[1]))
+                grouped=[]
+                for y,x,text in items:
+                    if not grouped or abs(grouped[-1][0]-y)>2.0:
+                        grouped.append([y,[(x,text)]])
+                    else:
+                        grouped[-1][1].append((x,text))
+                columns.append("\n".join(" ".join(t for _,t in sorted(parts)) for _,parts in grouped))
+        return parse_text(summary,columns)
     except ValueError:
         raise
     except Exception:
