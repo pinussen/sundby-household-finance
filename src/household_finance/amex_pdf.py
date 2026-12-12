@@ -7,7 +7,10 @@ as complete. The raw card number, member names and addresses are discarded.
 from collections import Counter
 from datetime import date
 from hashlib import sha256
+import multiprocessing
+import resource
 import re
+import signal
 import unicodedata
 
 from pypdf import PdfReader
@@ -16,6 +19,8 @@ from pypdf._text_extraction import mult
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 20
 MAX_ROWS = 1000
+PARSE_TIMEOUT_SECONDS = 8
+PARSE_MEMORY_BYTES = 512 * 1024 * 1024
 DATE = r"[0-9]{2}\.[0-9]{2}\.[0-9]{2}"
 AMOUNT = r"-?(?:[0-9]{1,14}|[0-9]{1,3}(?:\.[0-9]{3}){1,4}),[0-9]{2}"
 ROW = re.compile(r"^\s*("+DATE+r")\s+("+DATE+r")\s+(.+?)\s+("+AMOUNT+r")\s*(?:CR)?\s*$")
@@ -124,7 +129,7 @@ def parse_text(summary, columns):
             "reference":reference,"rows":rows}
 
 
-def parse_pdf(raw):
+def _parse_pdf_untrusted(raw):
     if not isinstance(raw,bytes) or not raw.startswith(b"%PDF-") or len(raw)>MAX_PDF_BYTES:
         raise ValueError("AMEX_PDF_INVALID")
     try:
@@ -132,15 +137,8 @@ def parse_pdf(raw):
         doc=PdfReader(io.BytesIO(raw),strict=False)
         if doc.is_encrypted or not 2<=len(doc.pages)<=MAX_PAGES:
             raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
-        # Check compressed and decoded page streams before text extraction; the
-        # file-size limit alone does not bound decompression work or output.
-        stream_bytes = 0
-        for page in doc.pages:
-            contents = page.get_contents()
-            if contents:
-                stream_bytes += len(contents.get_data())
-                if stream_bytes > 8 * 1024 * 1024:
-                    raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+        # Object parsing and stream decompression both happen inside the
+        # resource-limited worker. Do not pre-decode streams in the parent.
         summary=doc.pages[0].extract_text() or ""
         if len(summary)>200_000:
             raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
@@ -186,6 +184,58 @@ def parse_pdf(raw):
         raise
     except Exception:
         raise ValueError("AMEX_PDF_INVALID") from None
+
+
+def _pdf_worker(raw, output):
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (6, 6))
+        resource.setrlimit(resource.RLIMIT_AS, (PARSE_MEMORY_BYTES, PARSE_MEMORY_BYTES))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        signal.signal(signal.SIGXCPU, signal.SIG_DFL)
+        output.send((True, _parse_pdf_untrusted(raw)))
+    except ValueError as exc:
+        output.send((False, str(exc)))
+    except BaseException:
+        # Never serialize parser internals, tracebacks, or document content.
+        try:
+            output.send((False, "AMEX_PDF_INVALID"))
+        except Exception:
+            pass
+    finally:
+        output.close()
+
+
+def parse_pdf(raw):
+    if not isinstance(raw, bytes) or not raw.startswith(b"%PDF-") or len(raw) > MAX_PDF_BYTES:
+        raise ValueError("AMEX_PDF_INVALID")
+    # Fork avoids copying the bounded upload into an intermediate file. The
+    # worker has no file output and is terminated if it exceeds wall time.
+    ctx = multiprocessing.get_context("fork")
+    receiver, sender = ctx.Pipe(duplex=False)
+    process = ctx.Process(target=_pdf_worker, args=(raw, sender), daemon=True)
+    process.start()
+    sender.close()
+    try:
+        if not receiver.poll(PARSE_TIMEOUT_SECONDS):
+            process.terminate()
+            process.join()
+            raise ValueError("AMEX_PDF_TIMEOUT")
+        ok, result = receiver.recv()
+        process.join(timeout=1)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        if ok:
+            return result
+        raise ValueError(result if result in {"AMEX_PDF_INVALID", "AMEX_PDF_LAYOUT_UNSUPPORTED", "AMEX_PDF_TIMEOUT", "AMEX_PDF_DATE_INVALID", "AMEX_PDF_AMOUNT_INVALID", "AMEX_PDF_SUMMARY_INVALID", "AMEX_PDF_TOTAL_MISMATCH", "AMEX_PDF_CARD_INVALID", "AMEX_PDF_ROW_INVALID"} else "AMEX_PDF_INVALID")
+    except (EOFError, OSError):
+        process.join(timeout=1)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        raise ValueError("AMEX_PDF_INVALID") from None
+    finally:
+        receiver.close()
 
 
 def invoice_batch(statement):

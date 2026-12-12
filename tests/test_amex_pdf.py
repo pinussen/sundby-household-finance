@@ -106,6 +106,14 @@ def test_decoded_stream_budget_is_checked_before_text_extraction():
         parse_pdf(output.getvalue())
 
 
+def test_parser_worker_timeout_is_bounded(monkeypatch):
+    import household_finance.amex_pdf as module
+    monkeypatch.setattr(module, "PARSE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(module, "_parse_pdf_untrusted", lambda raw: __import__("time").sleep(5))
+    with pytest.raises(ValueError, match="AMEX_PDF_TIMEOUT"):
+        module.parse_pdf(b"%PDF-1.7 synthetic")
+
+
 def test_permissive_pdf_reads_summary_and_two_columns():
     from household_finance.amex_pdf import parse_pdf
     from pypdf.generic import DecodedStreamObject, NameObject
