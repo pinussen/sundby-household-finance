@@ -74,6 +74,38 @@ def test_pdf_page_and_byte_limits():
         parse_pdf(_pdf(["x"]*21))
 
 
+def test_decoded_stream_budget_is_checked_before_text_extraction():
+    from household_finance.amex_pdf import parse_pdf
+    from household_finance.amex_pdf import MAX_PDF_BYTES
+    # A compact Flate stream can expand well beyond the total decoded-stream
+    # budget; PDF input remains synthetic and well under the byte-size limit.
+    import zlib
+    from pypdf.generic import NameObject, DictionaryObject, StreamObject
+    writer=PdfWriter()
+    for index in range(3):
+        page=writer.add_blank_page(width=595.2,height=841.68)
+        if index == 0:
+            commands=["BT", "/F1 8 Tf", "14 800 Td"]
+            commands.extend(f"({line}) Tj 0 -12 Td" for line in SUMMARY.splitlines())
+            commands.append(f"({('x'*20000)}) Tj")
+            commands.extend(["q", "1 0 0 1 14 700 cm", "BT", "/F1 8 Tf"])
+            commands.extend(f"({('x'*20000)}) Tj" for _ in range(50))
+            commands.append("ET Q")
+            commands.append("ET")
+            content="\n".join(commands).encode()
+            page[NameObject("/Resources")]=DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):writer._add_object(DictionaryObject({NameObject("/Type"):NameObject("/Font"),NameObject("/Subtype"):NameObject("/Type1"),NameObject("/BaseFont"):NameObject("/Helvetica")}))})})
+        else:
+            content=("%"+"x"*(4*1024*1024)).encode()
+        # Build a normal stream through pypdf's encoded data API.
+        encoded=StreamObject();encoded.set_data(zlib.compress(content))
+        encoded[NameObject("/Filter")]=NameObject("/FlateDecode")
+        page[NameObject("/Contents")]=writer._add_object(encoded)
+    output=BytesIO();writer.write(output)
+    assert len(output.getvalue()) < MAX_PDF_BYTES
+    with pytest.raises(ValueError,match="AMEX_PDF_LAYOUT_UNSUPPORTED"):
+        parse_pdf(output.getvalue())
+
+
 def test_permissive_pdf_reads_summary_and_two_columns():
     from household_finance.amex_pdf import parse_pdf
     from pypdf.generic import DecodedStreamObject, NameObject
