@@ -121,3 +121,12 @@ minimikrav finns i [PUBLIC_READINESS.md](PUBLIC_READINESS.md). Metadatafel i
 befintliga commits kan identifieras utan att privata adresser återges, men
 åtgärdas inte av en ändrad standardidentitet eller av `.mailmap`. Ingen ny
 historikomskrivning eller ändrad synlighet ingår i granskningsuppdraget.
+# Privacy and data placement
+
+Treat the checkout, Git history, CI logs and artifacts as potentially public. Only source, generic schemas/documentation and wholly invented demo/test data belong here.
+
+Actual account numbers and aliases, household identities, invoices, OCR references, balances, transactions, imports, database files, secrets, logs and backups belong only in the installation's private runtime locations or its separately hosted private PostgreSQL instance. Masked or redacted real exports and screenshots remain private; do not commit them or upload them to issues, CI, reviews or external AI tools. See `.gitignore` for defense-in-depth only: it cannot sanitize already tracked content.
+
+Never include bank cookies, tokens, BankID material, raw bank-page HTML, HAR captures or session URLs in output or artifacts. Use independently invented demo identifiers; a real account suffix or unsalted account-number hash is not a synthetic identifier. Do not mix the bundled demo with an actual household installation.
+
+For source-history review and the staged remediation procedure, see [HISTORY_REMEDIATION_PLAN.md](HISTORY_REMEDIATION_PLAN.md). No public-release or history-rewrite authorization is implied by this document.

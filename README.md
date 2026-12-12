@@ -1,4 +1,54 @@
-# Sundby – gemensam hushållsekonomi
+# Sundby Household Finance
+
+**A private, self-hosted household finance dashboard with separate personal logins and shared financial visibility.** This project is a synthetic-data runnable panel; it is not a bank, does not initiate payments, and is not a production deployment recipe.
+
+## What it does
+
+- Previewed, idempotent imports and a date-based forecast.
+- SQLite or separately hosted PostgreSQL storage, selected explicitly.
+- Personal panel accounts, a synthetic demonstration dataset, and optional read-only import adapters.
+- Human-reviewed imports. Payments are authorized only at the bank.
+
+## Quick start
+
+Requires Python 3.12+. From a fresh checkout:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+household-finance demo-init --without-balance
+household-finance serve
+```
+
+The demo is synthetic. Follow [docs/RUNNING.md](docs/RUNNING.md) for private local configuration, database upgrade, login setup and shutdown. For hosted installations, review [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and its security prerequisites before exposing any service. Do not put credentials, imports or database files in this checkout.
+
+## Documentation
+
+- [Current install and run guide](docs/RUNNING.md)
+- [Privacy and data placement](docs/PRIVACY.md)
+- [Design and verified scope](docs/DESIGN.md)
+- [Synthetic demo](docs/DEMO.md)
+- [Deployment prerequisites](docs/DEPLOYMENT.md)
+- [Security reporting](SECURITY.md)
+
+## Development
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+PostgreSQL-specific tests are enabled with `--require-postgres` when local PostgreSQL test binaries are installed. Tests use synthetic data and isolated databases; never point them at an existing household database.
+
+## Project status
+
+The feature set includes bank-source readers and Amex CSV/PDF import, but real bank DOMs, provider access and installation-specific operations have separate verification requirements. Read the status and limitations in [docs/DESIGN.md](docs/DESIGN.md); automated synthetic tests do not establish that a real provider currently works.
+
+## License
+
+No project license is granted yet. A permissive license is being considered, subject to approval by the verified copyright holder(s). See the repository issue/PR discussion before reuse.
+
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar och kommande autogiron. Utan saldo visar den utgifter per datum och ackumulerat; med saldo visar den också saldoprognos och påfyllningsbehov. Betalningar hanteras i banken.
 
@@ -35,3 +85,5 @@ Tillägget känner dessutom igen en avgränsad **Kommande transaktioner · Inrik
 Repot förbereds för möjlig framtida publicering. Kod och helt syntetiska exempel hör hemma här. Verkliga kontonummer, kontomappning, fakturor och saldon hör hemma i den valda privata databasen; exporter, lokala inställningar, loggar och säkerhetskopior hålls också utanför kodträdet. Med separat PostgreSQL finns databasraderna på den servern och behöver egen backup. Även maskerade verkliga underlag stannar i den privata installationen. Bankcookies och BankID-data samlas inte in. Enable Banking-integrationen sparar däremot sitt eget medgivande, API-sessionsuppgifter och kontokopplingar privat; se [bankintegrationen](docs/ENABLE_BANKING.md).
 
 Publicering är ett separat beslut. Nya commits ska använda granskad offentlig identitet och GitHub `noreply` för både författare och committer. Det är en policy, inte ett påstående att hela historiken redan uppfyller den; även kvarvarande gamla GitHub-objekt och äldre kloner måste beaktas före publicering. Se [integritetsgranskningen](docs/PRIVACY.md). Använd en ny klon för fortsatt utveckling efter omskrivningen.
+
+No screenshots are included: no current, synthetic-only panel capture was produced in this task. The bundled demo PNGs are synthetic import inputs, not application screenshots.
