@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from pypdf import PdfReader
+from pypdf._text_extraction import mult
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 20
@@ -131,12 +132,19 @@ def parse_pdf(raw):
         doc=PdfReader(io.BytesIO(raw),strict=False)
         if doc.is_encrypted or not 2<=len(doc.pages)<=MAX_PAGES:
             raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
+        # Check compressed and decoded page streams before text extraction; the
+        # file-size limit alone does not bound decompression work or output.
+        stream_bytes = 0
+        for page in doc.pages:
+            contents = page.get_contents()
+            if contents:
+                stream_bytes += len(contents.get_data())
+                if stream_bytes > 8 * 1024 * 1024:
+                    raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
         summary=doc.pages[0].extract_text() or ""
         if len(summary)>200_000:
             raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
         columns=[]
-        if sum(len(page.get_contents().get_data()) if page.get_contents() else 0 for page in doc.pages)>8*1024*1024:
-            raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
         for page in doc.pages[1:]:
             # pypdf emits text operators in content-stream order. Preserve
             # the established Amex semantics by classifying each glyph to a
@@ -155,7 +163,8 @@ def parse_pdf(raw):
                     glyphs+=len(text)
                     if glyphs>100_000:
                         raise ValueError("AMEX_PDF_LAYOUT_UNSUPPORTED")
-                    x=float(tm[4]); y=float(tm[5])
+                    txt=mult(tm, cm)
+                    x=float(txt[4]); y=float(txt[5])
                     if not text.strip() or y<top:
                         return
                     col=0 if x<cut else 1
