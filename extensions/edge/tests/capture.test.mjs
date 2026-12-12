@@ -338,7 +338,8 @@ test("bulk requests only Kivra permission, reads current-window main frames and 
 test("SEB account picker binds the popup choice to its tab and original document", async () => {
   const url = "https://apps.seb.se/invented-route";
   const api = browser(url);
-  const token = "4e2efe54-f16c-4203-b9df-0e89c7f92c03";
+  // Independently invented popup-choice identifier, never a bank/session token.
+  const token = "00000000-0000-4000-8000-000000000001";
   const injections = [];
   api.scripting.executeScript = async args => {
     injections.push(args);
