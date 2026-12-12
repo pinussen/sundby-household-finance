@@ -9,8 +9,11 @@ Utgå från en ny klon av nuvarande `main` och Python 3.12 eller senare. Från r
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
+python -m pip install --upgrade 'pip==26.3.1'
 python -m pip install '.[postgres]'
 ```
+
+Pip-versionen ovan är granskningslägets byggverktygspinning, inte en global installation. Om den ändras ska beroendegranskningen köras om.
 
 `postgres` lägger till PostgreSQL-drivrutinen; samma installation kan fortfarande använda SQLite. Ingen databas eller användare skapas på en extern server av paketinstallationen. Pillow för bildvalidering installeras med appen. Bildimporten och tabellrättningen i 0.4.1 använde befintligt databasschema. **Källstöd i 0.9.0 kräver migration `0006_provider_sources` (inklusive tidigare nyckelmigration)**, även vid uppdatering av en fungerande installation; se avsnittet nedan.
 

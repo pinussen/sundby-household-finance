@@ -76,7 +76,7 @@ En maskerad bankbild eller export kan fortfarande avslöja verkliga belopp, datu
 
 Samma gräns gäller kodassistenter, felrapporter, PR-kommentarer, issues, CI-loggar, skärmbilder, releases och test-artifakter. CI får bara syntetiska fixtures och behöver ingen bank- eller driftåtkomst. Ett privat repo är inte ett godkänt förvar för verklig hushållsdata.
 
-Bankcookies, BankID-data, bankens autentiseringsheaders och banksessioner ska inte samlas in alls. Panelens egna lösenordshashar, sessionsuppgifter och uppladdningsnycklar är separata från bankens autentisering. Lösenordshasharna ligger i en privat användarfil; inloggade sessioner finns i tjänstens minne och avslutas vid omstart. Uppladdningsnycklar hanteras enligt avsnittet ovan. Inga förvalda lösenord, nycklar eller användarfiler läggs i Git.
+Bankcookies, BankID-data och webbläsarens autentiseringsheaders/sessionsdata ska inte samlas in. Enable Banking-integrationen är ett separat, uttryckligen auktoriserat API-flöde: dess sessionsidentifierare, medgivandets giltighet och kontokopplingar sparas i privat runtime, aldrig i Git eller publika loggar. Se [ENABLE_BANKING.md](ENABLE_BANKING.md). Panelens egna lösenordshashar, sessionsuppgifter och uppladdningsnycklar är separata från bankens autentisering. Lösenordshasharna ligger i en privat användarfil; inloggade sessioner finns i tjänstens minne och avslutas vid omstart. Uppladdningsnycklar hanteras enligt avsnittet ovan. Inga förvalda lösenord, nycklar eller användarfiler läggs i Git.
 
 ## 4. Loggar och fel
 
@@ -92,7 +92,7 @@ Privata revisionsuppgifter som behövs för hushållets granskning sparas i den 
 
 `.gitignore` utesluter kända typer av driftdata, databassidofiler, lokala konfigurationer, exporter, loggar, säkerhetskopior och browserdiagnostik. Det minskar misstag men granskar inte innehåll och påverkar inte redan spårade filer eller äldre commits. Se [Gits dokumentation](https://git-scm.com/docs/gitignore).
 
-Före varje commit granskas exakt diff och filnamn. Endast avsedda filer läggs till. Framtida automatiserad hemlighetsskanning är ett komplement; den kan inte bevisa att en bankexport eller ett verkligt fakturabelopp är ofarligt.
+Före varje commit granskas exakt diff och filnamn. Endast avsedda filer läggs till. Automatiserad hemlighetsskanning är ett komplement; den kan inte bevisa att en bankexport eller ett verkligt fakturabelopp är ofarligt.
 
 Använd publiceringslämplig Git-identitet och `noreply` för nya commits. En ändrad inställning ändrar inte äldre commitmetadata; se [GitHubs dokumentation om commitadress](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).
 
@@ -111,3 +111,13 @@ Inga gamla e-postadresser eller länkar till gamla commitobjekt återges i dokum
 Fortsatt utveckling ska använda en ny klon. Äldre kloner ska inte mergeas/pushas tillbaka; behåll eventuella oincheckade ändringar privat och flytta bara granskade filändringar till den nya klonen.
 
 När publicering blir aktuell omfattar granskningen alla dåvarande grenar/taggar och nåbar historik, borttagna filer, commitmeddelanden, metadata samt eventuella issues, releases och CI-artifakter. Ett rent aktuellt filträd räcker inte ensamt.
+
+
+### Ny publiceringsgranskning 2026-12-12
+
+2026-11-21 års kontroll och metadata-sanering ovan är historiskt avgränsade. De
+intygar inte innehållet eller identiteterna i senare commits. Aktuell process och
+minimikrav finns i [PUBLIC_READINESS.md](PUBLIC_READINESS.md). Metadatafel i
+befintliga commits kan identifieras utan att privata adresser återges, men
+åtgärdas inte av en ändrad standardidentitet eller av `.mailmap`. Ingen ny
+historikomskrivning eller ändrad synlighet ingår i granskningsuppdraget.
