@@ -1,5 +1,7 @@
 import pytest
 from household_finance.amex_pdf import parse_text, invoice_batch
+from pypdf import PdfWriter
+from io import BytesIO
 
 SUMMARY="""Faktura Fakturadatum: 02.12.30
 Kortnummer som slutar på: 12345
@@ -38,3 +40,58 @@ def test_statement_missing_row_and_invalid_total_rejected():
         parse_text(SUMMARY,COLS[:1])
     with pytest.raises(ValueError,match="AMEX_PDF_TOTAL_MISMATCH"):
         parse_text(SUMMARY.replace("125,50 SEK","125,51 SEK"),COLS)
+
+
+def _pdf(pages):
+    writer=PdfWriter()
+    for text in pages:
+        page=writer.add_blank_page(width=595.2,height=841.68)
+        from pypdf.generic import DecodedStreamObject, NameObject
+        commands=["BT", "/F1 8 Tf", "14 700 Td"]
+        for line in text.splitlines():
+            safe=line.replace("\\","\\\\").replace("(","\\(").replace(")","\\)")
+            commands.extend([f"({safe}) Tj", "0 -12 Td"])
+        commands.append("ET")
+        stream=DecodedStreamObject();stream.set_data("\n".join(commands).encode("latin-1"))
+        page[NameObject("/Contents")]=writer._add_object(stream)
+        from pypdf.generic import DictionaryObject
+        font=DictionaryObject({NameObject("/Type"):NameObject("/Font"),NameObject("/Subtype"):NameObject("/Type1"),NameObject("/BaseFont"):NameObject("/Helvetica")})
+        page[NameObject("/Resources")]=DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):writer._add_object(font)})})
+    out=BytesIO();writer.write(out);return out.getvalue()
+
+
+def test_malformed_pdf_is_rejected_without_internal_details():
+    with pytest.raises(ValueError,match="AMEX_PDF_INVALID"):
+        from household_finance.amex_pdf import parse_pdf
+        parse_pdf(b"%PDF-1.7\ntruncated")
+
+
+def test_pdf_page_and_byte_limits():
+    from household_finance.amex_pdf import parse_pdf, MAX_PDF_BYTES
+    with pytest.raises(ValueError,match="AMEX_PDF_INVALID"):
+        parse_pdf(b"%PDF-"+b"x"*(MAX_PDF_BYTES-5))
+    with pytest.raises(ValueError,match="AMEX_PDF_LAYOUT_UNSUPPORTED"):
+        parse_pdf(_pdf(["x"]*21))
+
+
+def test_permissive_pdf_reads_summary_and_two_columns():
+    from household_finance.amex_pdf import parse_pdf
+    from pypdf.generic import DecodedStreamObject, NameObject
+    writer=PdfWriter()
+    for text,y in ((SUMMARY,800),(COLS[0]+"\n"+COLS[1],700)):
+        page=writer.add_blank_page(width=595.2,height=841.68)
+        commands=["BT", "/F1 8 Tf", f"14 {y} Td"]
+        for line in text.splitlines():
+            safe=line.replace("\\","\\\\").replace("(","\\(").replace(")","\\)")
+            commands.extend([f"({safe}) Tj", "0 -12 Td"])
+        commands.append("ET")
+        stream=DecodedStreamObject();stream.set_data("\n".join(commands).encode("latin-1"))
+        page[NameObject("/Contents")]=writer._add_object(stream)
+        from pypdf.generic import DictionaryObject, NumberObject
+        font=DictionaryObject({NameObject("/Type"):NameObject("/Font"),NameObject("/Subtype"):NameObject("/Type1"),NameObject("/BaseFont"):NameObject("/Helvetica")})
+        resources=DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):writer._add_object(font)})})
+        page[NameObject("/Resources")]=resources
+    output=BytesIO();writer.write(output)
+    parsed=parse_pdf(output.getvalue())
+    assert parsed["balance_minor"]==12550
+    assert [row["card"] for row in parsed["rows"]]==["12345","12345","23456"]
