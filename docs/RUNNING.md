@@ -191,3 +191,39 @@ Utan `--require-postgres` kan saknade PostgreSQL-binärer ge överhoppade tester
 Användaren har godkänt panelprovet, SEB-bildläsningen, Edge-läsningen, VM-kopplingen, fakturaimport, kommande uppdrag och omläsning utan dubbletter även efter ytterligare godkännanden. Dessa prov är avslutade. Aktuell kodleverans är 0.9.0/0.6.0 med migration `0006_provider_sources`; det nya lokala provet gäller Kivra och Nordea. Utvecklingsproven har inte uppdaterat den verkliga VM:n och verifierar inte installationens backup/återläsning.
 
 Både SEB och Nordea finns som bankkällor. Ett avgränsat lokalt avläsningsprov av rättningen har delat upp den provade SEB-listans synliga rader och läst belopp och rådatum. Datumens betydelse, status och namn behöver fortfarande jämföras med originalet; övriga bankvyer och Nordeas verkliga layout återstår enligt [MOBILE_IMPORT.md](MOBILE_IMPORT.md#minsta-lokala-prov-för-båda-bankerna). Det är inte en generell bankacceptans. Håll testdata och riktig hushållsdata i separata installationer/databaser.
+# Current installation and run guide
+
+This guide covers a fresh, synthetic-data local install. It is not a migration or deployment procedure for an existing household installation.
+
+## Requirements
+
+- Python 3.12 or newer.
+- SQLite locally, or a separately hosted PostgreSQL database when explicitly configured.
+- A private runtime directory outside the Git checkout for configuration, database, imports, logs and backups.
+
+## Fresh local demo
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+household-finance demo-init --without-balance
+household-finance serve
+```
+
+Use the application's account setup process to create personal logins. The bundled demo contains only invented data; do not combine it with an actual household installation. Review CLI help (`household-finance --help`) for supported setup commands.
+
+## Private configuration and storage
+
+Keep `.env`, secrets, SQLite files, PostgreSQL connection strings, uploads and backups outside the checkout and restrict access to the operating-system account that runs the app. Follow [PRIVACY.md](PRIVACY.md) for path requirements and database selection. PostgreSQL errors do not silently select SQLite, and selecting a different database does not migrate existing data.
+
+Before using any existing household data, separately back up the installation and rehearse the supported database upgrade in a disposable synthetic environment. Do not run this guide's demo or tests against an existing household database.
+
+## Tests and updates
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+Use the documented deployment guide for TLS, reverse proxy and service hardening. Do not expose the development server directly to the Internet. Bank reads are observational; payment approval stays with the bank.
