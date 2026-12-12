@@ -98,6 +98,7 @@ def test_private_secret_file_and_ambiguous_configuration(tmp_path):
 def test_existing_public_directory_or_database_is_not_silently_chmodded(tmp_path):
     private = tmp_path / "private"
     private.mkdir(mode=0o755)
+    private.chmod(0o755)  # Test the unsafe mode regardless of the runner's umask.
     settings = Settings.from_env({"HOUSEHOLD_FINANCE_DATA_DIR": str(private)})
     with pytest.raises(ConfigurationError, match="CONFIG_DATA_DIR_MUST_BE_PRIVATE"):
         settings.prepare_runtime()
