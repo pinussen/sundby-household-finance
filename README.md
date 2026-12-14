@@ -17,11 +17,14 @@ Requires Python 3.12+. From a fresh checkout:
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[test]'
+export HOUSEHOLD_FINANCE_DATA_DIR="$HOME/.local/share/household-finance-quickstart"
+unset HOUSEHOLD_FINANCE_DATABASE_URL HOUSEHOLD_FINANCE_DATABASE_URL_FILE
 household-finance demo-init --without-balance
-household-finance serve
+household-finance user-set demo-user
+household-finance serve --host 127.0.0.1 --port 8000
 ```
 
-The demo is synthetic. Follow [docs/RUNNING.md](docs/RUNNING.md) for private local configuration, database upgrade, login setup and shutdown. For hosted installations, review [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and its security prerequisites before exposing any service. Do not put credentials, imports or database files in this checkout.
+Choose a password when prompted, then open `http://127.0.0.1:8000/?as_of=2030-11-21` and sign in as `demo-user`. This binds to loopback only; do not expose this development server to a network. The demo is synthetic. The data directory is outside this checkout; never put real imports, account mappings, credentials or database files in Git. For installation guidance, see [docs/RUNNING.md](docs/RUNNING.md). Review [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and its security prerequisites before exposing any service.
 
 ## Documentation
 
@@ -47,7 +50,7 @@ The feature set includes bank-source readers and Amex CSV/PDF import, but real b
 
 ## License
 
-No project license is granted yet. A permissive license is being considered, subject to approval by the verified copyright holder(s). See the repository issue/PR discussion before reuse.
+This project is licensed under the [MIT License](LICENSE). Third-party software retains its own licenses and notices; see dependency metadata and upstream package notices. The optional `psycopg` extra, test dependencies and Edge extension development dependencies are separately licensed.
 
 
 Privat projekt för en gemensam ekonomipanel på hushållets intranät. Panelen visar fakturor som kräver åtgärd, planerade betalningar och kommande autogiron. Utan saldo visar den utgifter per datum och ackumulerat; med saldo visar den också saldoprognos och påfyllningsbehov. Betalningar hanteras i banken.
